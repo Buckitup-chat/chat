@@ -13,7 +13,7 @@ check: too_long
 	mix sobelow
 	MIX_ENV=test mix dialyzer
 
-## Files over 300 lines: fails on new or grown ones (baseline: .too_long_baseline)
+## Files over 300 lines: fails on any lib/ or test/ file over the limit
 too_long:
 	mix too_long
 

@@ -42,11 +42,19 @@ config :phoenix_sync,
 # No HTTP server in tests — sandbox LiveViews read shapes via the embedded client
 config :chat, :sync_stream_client, {Phoenix.Sync, :client!}
 
+# MIX_TEST_PARTITION prefixes every test database (`p1_…`), so test runs in parallel worktrees
+# don't collide. A prefix, not a suffix: cleanup matches databases/slots by name prefix.
+db_prefix =
+  case System.get_env("MIX_TEST_PARTITION", "") do
+    "" -> ""
+    n -> "p#{n}_"
+  end
+
 config :chat, Chat.Repo,
   username: "postgres",
   password: "postgres",
   hostname: "localhost",
-  database: "chat_test",
+  database: "#{db_prefix}chat_test",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 10,
   ownership_timeout: 60_000,
@@ -59,8 +67,8 @@ config :chat, Chat.Repo,
 # Two-database PG pair for sync/replication tests (Chat.Test.PgPairCase).
 # Created, migrated and dropped by Chat.Test.PgPairHelper — not in :ecto_repos.
 for {repo, database} <- [
-      {Chat.Test.UnitARepo, "chat_test_unit_a"},
-      {Chat.Test.UnitBRepo, "chat_test_unit_b"}
+      {Chat.Test.UnitARepo, "#{db_prefix}chat_test_unit_a"},
+      {Chat.Test.UnitBRepo, "#{db_prefix}chat_test_unit_b"}
     ] do
   config :chat, repo,
     username: "postgres",

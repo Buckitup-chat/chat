@@ -100,6 +100,9 @@ defmodule Chat.KeyShare do
           nil -> :user_keystring_broken
         end
 
+      {:ok, _other} ->
+        :user_keystring_broken
+
       :error ->
         :user_keystring_broken
     end
@@ -168,19 +171,34 @@ defmodule Chat.KeyShare do
 
   def broken?(share), do: Map.has_key?(share, :broken)
 
-  def keystring_selection(shares, 1 = _tries), do: run_selection(shares, 1)
-
   def keystring_selection(shares, tries) do
-    Enum.reduce_while(1..tries, [], fn try_number, _acc ->
-      case run_selection(shares, try_number) do
-        [] -> {:cont, []}
-        [_ | _] = shares -> {:halt, shares}
-      end
-    end)
+    if recoverable?(shares) do
+      []
+    else
+      select_broken(shares, tries)
+    end
   end
 
   def client_name(%Identity{name: name, public_key: pub_key} = _me),
     do: "This is my ID #{name}-#{Enigma.short_hash(pub_key)}.social_part"
+
+  defp select_broken(shares, 1), do: run_selection(shares, 1)
+
+  defp select_broken(shares, tries) do
+    Enum.reduce_while(1..tries, [], fn try_number, _acc ->
+      case run_selection(shares, try_number) do
+        [] -> {:cont, []}
+        [_ | _] = found -> {:halt, found}
+      end
+    end)
+  end
+
+  defp recoverable?(shares) do
+    case build_keypair_without({shares, []}) do
+      :error -> false
+      keypair -> match?({:ok, _}, user_in_share(keypair))
+    end
+  end
 
   defp run_selection(shares, try_number) do
     try_number
@@ -230,8 +248,8 @@ defmodule Chat.KeyShare do
     |> Enigma.recover_secret_from_shares()
   rescue
     RuntimeError -> :error
+    MatchError -> :error
   end
 
   defp exclude_check_list(exclude) when is_list(exclude), do: exclude
-  defp exclude_check_list(exclude), do: [exclude]
 end

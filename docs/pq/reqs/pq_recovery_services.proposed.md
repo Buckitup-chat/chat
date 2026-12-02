@@ -150,8 +150,10 @@ threshold instead: a secret split *k*-of-*n* across nodes survives the loss of
 
 **Storage.**
 - Shares go in a local Postgres table outside the Electric registry, each
-  encrypted at rest under a node key.
-- The node key, the share-encryption key and the node's id live in the node's
+  stored as it arrived: the deposit's ECIES to the node key (§ Endpoints,
+  messages and gates). There is no separate share-encryption key; the node
+  opens a share only to check a deposit and to answer a release.
+- The node key and the node's id live in the node's
   **key store**, apart from the shares, so a Postgres dump alone yields
   nothing. The key store is AdminDB when the node runs in the chat VM, and the
   node's own CubDB file when it runs as its own process (§ Two ways to run).
@@ -164,13 +166,13 @@ threshold instead: a secret split *k*-of-*n* across nodes survives the loss of
 
 **The node id is derived from the node key**: `n_` + lowercase hex of the first
 16 bytes of `SHA3-256(node public key)`. The key is a secp256k1 key the node
-generates and keeps in its key store with the share-encryption key. Nobody can
+generates and keeps in its key store. Nobody can
 claim another node's id without its key, and a node that loses its key loses
 its id together with its shares — the threshold covers both.
 
 ### Endpoints, messages and gates
 
-The protocol is the TypeScript node's v2 with four changes, which make it v3:
+The protocol is the TypeScript node's v2 with five changes, which make it v3:
 
 - **`GET /recovery/node/info`** returns the node's descriptor (§ Choosing nodes).
 - **`GET /recovery/node/shares/:id`** answers `{version}` while the node holds a promoted
@@ -183,6 +185,15 @@ The protocol is the TypeScript node's v2 with four changes, which make it v3:
   the SDK's ECIES. A signed request relayed to the node by anyone else yields
   that relay nothing. Overview §4 already says it: nodes encrypt their share to
   the ephemeral key.
+- **A deposit is encrypted to the node.** In v2 the share travels in the
+  clear inside TLS, so whatever terminates TLS — chat, which proxies
+  `/recovery/node/*`, or a reverse proxy in front of it — reads every share
+  deposited through it, and the own-process mode would protect only shares
+  already stored. In v3 the client encrypts the share with the SDK's ECIES to
+  `node_pubkey` from the descriptor it has already verified (§ Choosing
+  nodes). Whoever carries the deposit sees ciphertext only. The node key is
+  used both to sign descriptors and to decrypt deposits; a separate deposit
+  key would add a field and buy nothing here.
 - **Messages name the key-derived id.** The SDK's
   `Backitup node share deposit v2` and `… request v2` become `… v3`, otherwise
   unchanged: the node id, a single-use nonce, a timestamp and, for a deposit,
@@ -219,6 +230,12 @@ client — produces and checks exactly these:
   texts with `v3` and the key-derived id: `Backitup node share deposit v3`
   and `Backitup node share request v3`, each line as in v2, signed as an
   EIP-191 personal message.
+- **A deposit** is `{"id", "version", "share_ecies", "ts", "nonce", "sig"}`.
+  `share_ecies` is the SDK's ECIES of the share's UTF-8 to `node_pubkey`, in
+  the same form as a release's below. The signed message still carries
+  `sha256` of the **plaintext** share, as in v2. The node decrypts,
+  checks the digest, and stores `share_ecies` unchanged. A deposit it cannot
+  decrypt, or whose digest does not match, is `400`.
 - **A release** answers `{"nodeId", "version", "share_ecies"}`. `share_ecies`
   is the SDK's ECIES (eccrypto) of the share's UTF-8 to the public key
   recovered from the request's signature, as lowercase hex of
@@ -300,7 +317,7 @@ changes what a node runs.
   "I run this node" and "it runs this code". There is no separate approval
   record. A vouch token is not used: it is a delegable trust edge between
   identities, and approving code is neither.
-- **The loader** checks, before starting a node: the endorsement verifies under
+- **The loader** (§ The loader) checks, before starting a node: the endorsement verifies under
   the owner's card; the endorsement's `code_hash` equals the computed hash of a
   carried version; that version is not on the stop list. Otherwise the node
   does not start, and `/recovery/node/info` answers that no version is approved.
@@ -317,7 +334,117 @@ changes what a node runs.
   a newer node version migrates it forward only, and an older version refuses
   a store newer than it knows.
 - **The owner UI** lists the carried versions with their hashes and marks the
-  ones in our published list of reproducible builds (Open question 4).
+  ones in our published list of reproducible builds (Open question 3). How
+  the owner signs and how the signature reaches the node: § The owner's
+  endorsement.
+
+### The owner's endorsement
+
+The owner endorses a node from a **chat-frontend screen**, because the
+owner's ML-DSA key lives in the browser. The LiveView admin has no access to
+that key. The endorsement goes over HTTP:
+
+```
+1. GET  /recovery/node/endorsement/draft
+        → {id, url, chain, contract, node_pubkey,
+           versions: [{code_version, code_hash, stopped}], current}
+2. the owner picks a version on the screen
+3. the client builds the signed bytes itself and signs them with ML-DSA-87
+4. POST /recovery/node/endorsement
+        {operator, code_version, code_hash, issued_at, operator_sig}
+5. the loader checks, stores, switches (§ The loader)
+6. GET  /recovery/node/info → the descriptor with both signatures
+```
+
+- **The owner picks the version.** The screen lists the carried versions
+  with their hashes. It marks which versions are in our list of reproducible
+  builds, which are on the stop list, and which one is running. The owner
+  chooses one explicitly. There is no "approve the latest" button, so an
+  update cannot pass through a click the owner did not think about.
+- **The client builds the bytes.** It builds the signed bytes (§ Choosing
+  nodes) from the fields it shows. It never signs bytes the server prepared.
+  Otherwise a compromised chat could get a different `code_hash` signed under
+  the name of the one on screen.
+- **The endorsement authenticates itself.** The POST needs no session and no
+  proof of possession, because only the owner can produce a valid one. The
+  loader accepts it only when all of these hold:
+  - `operator` is the device owner of `pq_access_gating`;
+  - `operator_sig` verifies under the `sign_pkey` of that owner's card over
+    bytes built from **the node's own** id, url, chain and contract;
+  - `code_hash` is a carried version and not on the stop list;
+  - `issued_at` is newer than the stored endorsement's.
+
+  Anything else is refused and changes nothing. A replayed endorsement is
+  never newer than the stored one.
+- **Only the device owner is the operator.** An endorsement by any other
+  account is refused. On our servers, the owner is the account of our set
+  that owns the server, and it endorses through the same screen.
+- **A new version waits for the owner.** When a chat or firmware update
+  brings a version the owner has not approved, the owner gets an in-app
+  notice. The node keeps running the approved version until the owner picks
+  another.
+- **In the own-process mode** chat proxies both routes to the node's local
+  endpoint (§ Two ways to run). The endorsement authenticates itself, so the
+  proxy cannot forge or change one.
+- **Later:** an endorsed descriptor could also travel as a signed PQ record
+  through Electric. Then a node could be approved while its host is offline,
+  and clients could find nodes through a shape. Nothing in this flow depends
+  on that.
+
+### The loader
+
+Every version's modules carry the version in their name, so several versions
+can be loaded side by side and one of them runs:
+
+```
+Custodian.Loader                  GenServer: checks, loads, switches
+Custodian.Slot                    DynamicSupervisor: at most one child
+  └─ Custodian.V112.Supervisor    the approved version's tree
+       ├─ Custodian.V112.Store
+       └─ Custodian.V112.Api      registered as the active node
+
+ChatWeb recovery node controller → Custodian.call/2 → the active node
+```
+
+- **The prefix covers everything the node runs**, its dependencies included.
+  A version that calls a module it does not carry — chat's `Curvy`, say — runs
+  code its hash does not cover. Cryptographic dependencies (secp256k1,
+  Keccak-256, ECIES, SHA3) are vendored under the version's prefix
+  (`Custodian.V112.Secp256k1`), NIFs included: each version loads its own
+  shared object into its own prefixed module. Only OTP and ERTS are shared.
+- **Loading.** The loader reads each file of the version once, computes the
+  manifest hash from those bytes, and, if it matches the endorsement, loads the
+  same bytes with `:code.load_binary/3`. A file is never hashed and then loaded
+  again from disk, which would let it change in between. A version's files live
+  in a directory of the chat release (or of the firmware), outside the code
+  path, so nothing loads them except the loader.
+- **The active node** is registered under one local name, through a
+  `Registry` (`{:via, Registry, {Custodian.Registry, :active}}`). Not
+  `:global`: that belongs to distributed Erlang, which chat and the node do
+  not share (§ Two ways to run).
+- **The facade.** Controllers call `Custodian.call/2` and never name a version.
+  Each version implements the `Custodian.Api` behaviour with the same messages;
+  that behaviour is the contract between chat and the node, and it changes only
+  compatibly. With no active node, `Custodian.call/2` answers `503` for
+  deposits and releases, and `/info` says no version is approved.
+- **Switching.** On a newer endorsement the loader stops the running child,
+  migrates the store forward with the new version's migration, starts the new
+  tree under `Custodian.Slot` and registers it. A failed migration or start
+  leaves no node running, never the old one: the owner approved the new
+  version and the old one is replaced. The old version's modules may be
+  purged (`:code.purge/1`, `:code.delete/1`) or left loaded; their prefix keeps
+  them out of the way.
+- **Restarts.** The loader re-runs the checks on every boot from the stored
+  endorsement and the files on disk, so a change of either while the host was
+  down is caught before anything starts.
+
+In the chat-VM mode the loader runs in chat. In the own-process mode the same
+loader runs in the node's own BEAM and receives the endorsement over the local
+endpoint.
+
+The scheme gives versioning and a checked hash, not isolation: in the chat VM,
+chat can still call `Custodian.V112.Store` directly. § The trust ceiling holds
+as it is.
 
 ### Two ways to run
 
@@ -326,7 +453,7 @@ and the loader are the same in both.
 
 | | **Own process** (our servers) | **In the chat VM** (devices) |
 |---|---|---|
-| Process | a separate BEAM, started by the loader, **not connected to chat by distributed Erlang** | an OTP application started by the loader in the chat VM |
+| Process | a separate BEAM running the loader, **not connected to chat by distributed Erlang** | the loader and the active version's tree in the chat VM |
 | Postgres | its own connection under **its own Postgres role**, granted only its share table; chat's role cannot read that table | `Chat.Repo` |
 | Key store | the node's own CubDB file | AdminDB |
 | Talks to chat | HTTP on localhost only: the `/recovery/node/*` proxy and a local endpoint that takes the owner's endorsement | function calls |
@@ -573,6 +700,14 @@ avoids.
   - each node gate of § Nodes refuses what it should (the ported tests);
   - a release request relayed by a third party yields it only ciphertext,
     which the candidate's key opens;
+  - a deposit carries no plaintext share: what chat proxies and what the
+    share table holds open only under the node key; a deposit whose digest
+    does not match its decrypted share is refused;
+  - an endorsement is refused, and the running version kept, when it is
+    signed by an account other than the device owner, signs another node's
+    id, url, chain or contract, names a hash that is not carried or is
+    stopped, or is not newer than the stored one; an owner's valid
+    endorsement is accepted without a session;
   - `/recovery/node/info` verifies under the node key and the operator's card, and a node
     serving another contract is not offered;
   - `GET /recovery/node/shares/:id` reports a wiped node as not holding;
@@ -581,6 +716,10 @@ avoids.
     list; a file of the package changed by one byte changes the hash;
   - an older endorsement replayed after a newer one does not bring its
     version back;
+  - two versions load side by side and only the endorsed one is registered as
+    active; a version that references a module outside its prefix, other than
+    OTP and ERTS, fails a build check;
+  - a failed migration on a switch leaves no node active, not the old version;
   - in the own-process mode, chat's Postgres role cannot read the share table,
     and chat and the node are not connected by distributed Erlang;
   - a relayer restart in the middle of a batch leaves no nonce gap and no
@@ -599,7 +738,7 @@ made again on v3.
 2. **The TypeScript backend stays on Railway as it is**, relayer, indexer and
    notifications together: it is one process with one key, and it is not
    split.
-3. **Node protocol v3** in the SDK (messages, ECIES release, `/info` with
+3. **Node protocol v3** in the SDK (messages, ECIES deposit and release, `/info` with
    `code_version` and `code_hash` in its signed bytes), the harness, and the
    Elixir node package with its loader. Elixir nodes go up on our servers and
    operators' devices, each started in the version its operator approved; the
@@ -625,14 +764,17 @@ Proposed.
    but the owner should be told which secrets lose a node. That needs the
    device to know its depositors, which today it knows only as wallet
    addresses.
-3. **A deposit is plaintext to chat.** Chat terminates TLS and proxies
-   `/recovery/node/*`, so it sees every deposited share in the clear; only a
-   release is ECIES. That undoes the own-process mode's isolation for every
-   deposit. Encrypting the deposit to `node_pubkey` from `/info` closes it, and
-   changes the v3 deposit message in the SDK.
-4. **The list of reproducible builds and the stop list:** where we publish
+3. **The list of reproducible builds and the stop list:** where we publish
    them, who signs them, and how the client and the owner UI fetch and check
    them.
+4. **The share table and storage units.** In the chat-VM mode the node writes
+   through `Chat.Repo`, the `Default` unit. Open: what happens to the share
+   table on `Default.switch_to/1` and when a drive is pulled, and which `Link`
+   plans carry it — main and backup only, never cargo or onliners — or none.
+5. **Which contract and chain.** The pinned contracts `main` lacks the open
+   contracts v2 PR, the acceptance runs on OP Mainnet and the descriptor
+   example names Sepolia. Open: the contract revision the services follow, and
+   whether one server indexes and serves one chain and contract or several.
 
 ## References
 

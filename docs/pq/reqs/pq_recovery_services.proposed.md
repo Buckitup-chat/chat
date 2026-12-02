@@ -266,8 +266,35 @@ The `backitup-node` tests port with it.
 ### Who runs nodes
 
 Every BuckitUp device can run the node module, and a device belongs to its
-owner. Our own servers run nodes too. A node needs the internet to release,
-because a release reads `canDecrypt`. Without the internet it still holds.
+owner. Our own servers run nodes too.
+
+**A node needs the internet both ways.**
+- **Inbound:** clients reach it at its canonical `https://` name. A node
+  with no such name is never offered (§ Choosing nodes).
+- **Outbound:** it reads the chain. A deposit checks the round state and a
+  release reads `canDecrypt`. Each answers `503` while the chain is
+  unreachable.
+
+A device with no internet therefore runs no node. It would never be offered
+and could accept no deposit.
+
+A node that goes offline for a while keeps what it holds and serves again
+once it is back. If it is offline during a recovery round, it is absent from
+that round, and the threshold covers that (*n − k*).
+
+**A device behind NAT** has the internet but no public name. How it gets one
+is open (Open question 6). The candidates:
+- a reverse tunnel the device opens to our servers, under a name such as
+  `<id>.nodes.buckitup.xyz`;
+- a port forward with dynamic DNS and an ACME certificate, set up by the
+  owner.
+
+A tunnel through our servers learns no share and cannot impersonate the node:
+- a deposit is ECIES to the node key, and a release is ECIES to the
+  requester;
+- `node_pubkey` hashes to the `id` that the descriptor's signatures bind.
+
+What it can do is cut the node off, and log who called it and when.
 
 Two different risks bound what a node set is worth, and they have different
 answers.
@@ -775,6 +802,14 @@ Proposed.
    contracts v2 PR, the acceptance runs on OP Mainnet and the descriptor
    example names Sepolia. Open: the contract revision the services follow, and
    whether one server indexes and serves one chain and contract or several.
+6. **How a device behind NAT gets a canonical name.** Open:
+   - a reverse tunnel through our servers or the owner's own port forward,
+     or both;
+   - how the device obtains and renews the name and the certificate;
+   - whether the client counts nodes reached through one tunnel provider as
+     sharing a point of failure. Those nodes have different operators, so
+     the provider cannot read their shares, but it can take them all offline
+     at once. The operator rules (§ Choosing nodes) do not see that.
 
 ## References
 

@@ -12,6 +12,13 @@ import Config
 #   config :chat, ChatWeb.Endpoint, server: true
 # end
 
+# Firmware encryption keys for server deploys (validated by Chat.Firmware.Keys at boot).
+# Unset → keep the compile-time value. Devices get keys from platform config, not from here.
+with env when env != :test <- config_env(),
+     raw when is_binary(raw) <- System.get_env("BUCKITUP_FW_KEYS") do
+  config :chat, :firmware_keys_raw, raw
+end
+
 if config_env() == :dev do
   data_dir = System.get_env("DATA_DIR") || "priv/db"
 

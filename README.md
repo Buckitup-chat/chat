@@ -7,6 +7,18 @@
 5. Run `make iex` in project dir to start server on [`localhost:4444`](http://localhost:4444) and shell. You can exit shell with double `Ctrl-C` and stop the server.
 
 
+# Server deploy environment
+
+Runtime env vars read by `config/runtime.exs` (server deploys only; devices use platform config):
+
+| Var | Purpose |
+|---|---|
+| `SECRET_KEY_BASE` | Cookie/session signing secret (prod, required) |
+| `DATABASE_URL` | PostgreSQL URL (prod, required), `POOL_SIZE` optional |
+| `PHX_HOST`, `PORT`, `APP_NAME` | Endpoint host, port, Gigalixir app name |
+| `BUCKITUP_FW_KEYS` | Firmware encryption keys: comma-separated 64-char hex, append-only, last key = current release key. Unset → compile-time value kept. Invalid value stops the server at boot. Never log it. |
+
+
 # CSS class naming conventions
 
 1. `x-` prefixed classes are for logic binding, not for layout

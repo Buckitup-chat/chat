@@ -63,6 +63,24 @@ defmodule ChatWebTest.MainLive.Admin.FirmwareUpgradeFormTest do
     assert render(view) =~ "Upgrading..."
   end
 
+  test "accepts encrypted .fw.enc firmware" do
+    view = mount_form()
+
+    view
+    |> start_upload("platform.0.0.1.630dcd.fw.enc")
+    |> render_upload("platform.0.0.1.630dcd.fw.enc")
+
+    assert has_element?(view, "button", "Upgrade")
+  end
+
+  test "platform error shows a readable message" do
+    view = mount_form()
+
+    send_update(view.pid, FirmwareUpgradeForm, id: :firmware_upgrade_form, error: :corrupt)
+
+    assert render(view) =~ "Upgrade failed: firmware file is corrupt"
+  end
+
   # Helpers
 
   defp mount_form do
@@ -78,10 +96,10 @@ defmodule ChatWebTest.MainLive.Admin.FirmwareUpgradeFormTest do
     view
   end
 
-  defp start_upload(view) do
+  defp start_upload(view, name \\ "image.fw") do
     upload =
       file_input(view, "#firmware-upgrade-form", :config, [
-        %{name: "image.fw", content: @firmware, type: "application/octet-stream"}
+        %{name: name, content: @firmware, type: "application/octet-stream"}
       ])
 
     view |> form("#firmware-upgrade-form") |> render_change()

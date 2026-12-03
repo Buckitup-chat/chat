@@ -97,10 +97,12 @@ defmodule EnigmaPq do
   # Used for: content_b64, refs_map_b64, type_b64, peer_wrapped_msg_key_b64
 
   @doc """
-  Encrypts plaintext with AES-256-GCM under a 32-byte key.
+  Encrypts plaintext with AES-256-GCM under a 32-byte key, binding `aad`.
   Returns `nonce(12) || ciphertext || tag(16)`.
   """
-  def aes_gcm_encrypt(plaintext, <<key::binary-32>>) do
+  def aes_gcm_encrypt(plaintext, key, aad \\ <<>>)
+
+  def aes_gcm_encrypt(plaintext, <<key::binary-32>>, aad) do
     nonce = :crypto.strong_rand_bytes(@aes_gcm_nonce_size)
 
     {ciphertext, tag} =
@@ -109,7 +111,7 @@ defmodule EnigmaPq do
         key,
         nonce,
         plaintext,
-        <<>>,
+        aad,
         @aes_gcm_tag_size,
         true
       )
@@ -118,13 +120,15 @@ defmodule EnigmaPq do
   end
 
   @doc """
-  Decrypts an AES-256-GCM blob (`nonce || ciphertext || tag`) under a 32-byte key.
-  Returns plaintext or `:error`.
+  Decrypts an AES-256-GCM blob (`nonce || ciphertext || tag`) under a 32-byte key,
+  checking `aad`. Returns plaintext or `:error`.
   """
-  def aes_gcm_decrypt(<<nonce::binary-12, ciphertext_and_tag::binary>>, <<key::binary-32>>) do
+  def aes_gcm_decrypt(blob, key, aad \\ <<>>)
+
+  def aes_gcm_decrypt(<<nonce::binary-12, ciphertext_and_tag::binary>>, <<key::binary-32>>, aad) do
     ct_size = byte_size(ciphertext_and_tag) - @aes_gcm_tag_size
     <<ciphertext::binary-size(^ct_size), tag::binary-16>> = ciphertext_and_tag
-    :crypto.crypto_one_time_aead(:aes_256_gcm, key, nonce, ciphertext, <<>>, tag, false)
+    :crypto.crypto_one_time_aead(:aes_256_gcm, key, nonce, ciphertext, aad, tag, false)
   end
 
   # --- HMAC ---

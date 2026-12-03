@@ -48,6 +48,29 @@ defmodule EnigmaPq.SymmetricPrimitivesTest do
     end
   end
 
+  describe "aes_gcm_encrypt/3 and aes_gcm_decrypt/3" do
+    @aad "header" <> <<7::32, 1::8>>
+
+    test "round-trips with non-empty AAD" do
+      blob = EnigmaPq.aes_gcm_encrypt("chunk", @aes_key, @aad)
+      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, @aad) == "chunk"
+    end
+
+    test "different AAD returns :error" do
+      blob = EnigmaPq.aes_gcm_encrypt("chunk", @aes_key, @aad)
+      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, "header" <> <<8::32, 1::8>>) == :error
+      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key) == :error
+    end
+
+    test "2-arity blobs are compatible with empty AAD" do
+      blob = EnigmaPq.aes_gcm_encrypt("secret", @aes_key)
+      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, <<>>) == "secret"
+
+      blob = EnigmaPq.aes_gcm_encrypt("secret", @aes_key, <<>>)
+      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key) == "secret"
+    end
+  end
+
   describe "hmac_sha3_256/2" do
     test "produces 32-byte MAC" do
       mac = EnigmaPq.hmac_sha3_256("key", "data")

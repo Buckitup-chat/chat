@@ -32,6 +32,12 @@ defmodule ChatWeb.MainLive.Page.AdminPanel.Firmware do
     |> put_flash(:info, "Firmware upgraded")
   end
 
+  def firmware_upgrade_failed(socket, reason) do
+    send_update(FirmwareUpgradeForm, id: :firmware_upgrade_form, error: reason)
+
+    socket
+  end
+
   def github_upgrade_firmware_confirmation(socket, release) do
     socket
     |> open_modal(ChatWeb.MainLive.Modals.ConfirmGithubFirmwareUpgrade, %{release: release})

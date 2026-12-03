@@ -2,6 +2,9 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
   @moduledoc "Firmware upgrade from GitHub releases"
   use ChatWeb, :live_component
 
+  alias Chat.Firmware.Crypt
+  alias Chat.Firmware.Keys
+  alias ChatWeb.MainLive.Admin.FirmwareError
   alias Phoenix.PubSub
 
   @github_releases_url "https://api.github.com/repos/Buckitup-chat/platform/releases"
@@ -80,19 +83,41 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
     _ -> {:error, "Failed to fetch releases"}
   end
 
+  # Encrypted asset wins over plain one: `false < true` puts key_id-bearing assets first
   defp parse_release(%{"tag_name" => tag, "assets" => assets}) do
     assets
-    |> Enum.find(&fw_asset?/1)
+    |> Enum.map(&fw_asset/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min_by(&is_nil(&1.key_id), fn -> nil end)
     |> case do
-      %{"browser_download_url" => url} -> %{tag: tag, url: url}
-      _ -> nil
+      nil -> nil
+      asset -> Map.put(asset, :tag, tag)
     end
   end
 
   defp parse_release(_), do: nil
 
-  defp fw_asset?(%{"name" => name}), do: String.ends_with?(name, ".fw")
-  defp fw_asset?(_), do: false
+  defp fw_asset(%{"name" => name, "browser_download_url" => url}) do
+    cond do
+      String.ends_with?(name, ".fw.enc") -> encrypted_asset(name, url)
+      String.ends_with?(name, ".fw") -> %{url: url, key_id: nil}
+      true -> nil
+    end
+  end
+
+  defp fw_asset(_), do: nil
+
+  defp encrypted_asset(name, url) do
+    with {:ok, %{key_id: key_id}} <- Crypt.parse_asset_name(name),
+         {:known_key, true} <- {:known_key, Keys.known?(key_id)} do
+      %{url: url, key_id: key_id}
+    else
+      _ -> nil
+    end
+  end
+
+  defp release_label(%{tag: tag, key_id: nil}), do: tag
+  defp release_label(%{tag: tag, key_id: key_id}), do: "#{tag} (encrypted, key #{key_id})"
 
   defp handle_platform_response(socket, {:github_firmware_upgrade, payload}) do
     case payload do
@@ -113,7 +138,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
       {:error, reason} ->
         socket
         |> assign(:substep, :error)
-        |> assign(:error_message, "Upgrade failed: #{inspect(reason)}")
+        |> assign(:error_message, FirmwareError.message(reason))
     end
   end
 
@@ -147,7 +172,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
         <select name="release" class="w-full p-2 rounded bg-white/50">
           <%= for release <- @releases do %>
             <option value={release.tag} selected={release.tag == @selected_release.tag}>
-              {release.tag}
+              {release_label(release)}
             </option>
           <% end %>
         </select>

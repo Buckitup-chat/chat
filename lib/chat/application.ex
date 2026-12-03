@@ -8,6 +8,7 @@ defmodule Chat.Application do
   require Logger
 
   alias Chat.AdminDb.AdminLogger
+  alias Chat.Firmware
   alias Chat.Firmware.Keys
   alias Chat.NetworkSynchronization
   alias Chat.NetworkSynchronization.Retrieval
@@ -18,6 +19,7 @@ defmodule Chat.Application do
     Logger.put_application_level(:ssl, :error)
     log_version()
     Keys.validate!()
+    Firmware.sweep()
     Config.setup()
 
     children =
@@ -29,6 +31,7 @@ defmodule Chat.Application do
         {Registry, name: Chat.Data.File.ChunkPipelineRegistry, keys: :unique},
         Chat.Storage.Units,
         Chat.Storage.Links,
+        Chat.Firmware.DownloadTokens,
         Chat.TimeKeeper |> if_on_host(),
         {DynamicSupervisor, name: Chat.RepoDynamicSupervisor, strategy: :one_for_one},
         # Start DB

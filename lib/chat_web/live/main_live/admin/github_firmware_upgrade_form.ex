@@ -2,9 +2,9 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
   @moduledoc "Firmware upgrade from GitHub releases"
   use ChatWeb, :live_component
 
-  alias Chat.Firmware.Crypt
-  alias Chat.Firmware.Keys
+  alias Chat.Firmware.Download
   alias ChatWeb.MainLive.Admin.FirmwareError
+  alias ChatWeb.MainLive.Admin.GithubFirmwareReleases
   alias Phoenix.PubSub
 
   @github_releases_url "https://api.github.com/repos/Buckitup-chat/platform/releases"
@@ -17,6 +17,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
     |> assign(:selected_release, nil)
     |> assign(:download_progress, 0)
     |> assign(:error_message, nil)
+    |> assign(:download_path, nil)
     |> ok()
   end
 
@@ -44,6 +45,9 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
 
       %{action: :start_download} ->
         socket |> start_download()
+
+      %{decrypted_download: event} ->
+        socket |> handle_decrypted_download(event)
 
       _other ->
         socket
@@ -77,47 +81,10 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
   defp fetch_releases do
     Req.get!(@github_releases_url, headers: [{"user-agent", "BuckitUp-Chat"}])
     |> Map.get(:body)
-    |> Enum.map(&parse_release/1)
-    |> Enum.reject(&is_nil/1)
+    |> GithubFirmwareReleases.parse()
   rescue
     _ -> {:error, "Failed to fetch releases"}
   end
-
-  # Encrypted asset wins over plain one: `false < true` puts key_id-bearing assets first
-  defp parse_release(%{"tag_name" => tag, "assets" => assets}) do
-    assets
-    |> Enum.map(&fw_asset/1)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.min_by(&is_nil(&1.key_id), fn -> nil end)
-    |> case do
-      nil -> nil
-      asset -> Map.put(asset, :tag, tag)
-    end
-  end
-
-  defp parse_release(_), do: nil
-
-  defp fw_asset(%{"name" => name, "browser_download_url" => url}) do
-    cond do
-      String.ends_with?(name, ".fw.enc") -> encrypted_asset(name, url)
-      String.ends_with?(name, ".fw") -> %{url: url, key_id: nil}
-      true -> nil
-    end
-  end
-
-  defp fw_asset(_), do: nil
-
-  defp encrypted_asset(name, url) do
-    with {:ok, %{key_id: key_id}} <- Crypt.parse_asset_name(name),
-         {:known_key, true} <- {:known_key, Keys.known?(key_id)} do
-      %{url: url, key_id: key_id}
-    else
-      _ -> nil
-    end
-  end
-
-  defp release_label(%{tag: tag, key_id: nil}), do: tag
-  defp release_label(%{tag: tag, key_id: key_id}), do: "#{tag} (encrypted, key #{key_id})"
 
   defp handle_platform_response(socket, {:github_firmware_upgrade, payload}) do
     case payload do
@@ -139,6 +106,23 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
         socket
         |> assign(:substep, :error)
         |> assign(:error_message, FirmwareError.message(reason))
+    end
+  end
+
+  defp handle_decrypted_download(socket, event) do
+    case event do
+      {:progress, percent} ->
+        socket |> assign(:download_progress, percent)
+
+      {:ok, token} ->
+        socket
+        |> assign(:substep, :decrypted)
+        |> assign(:download_path, ~p"/admin/firmware/#{token}")
+
+      {:error, reason} ->
+        socket
+        |> assign(:substep, :error)
+        |> assign(:error_message, FirmwareError.download_message(reason))
     end
   end
 
@@ -172,7 +156,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
         <select name="release" class="w-full p-2 rounded bg-white/50">
           <%= for release <- @releases do %>
             <option value={release.tag} selected={release.tag == @selected_release.tag}>
-              {release_label(release)}
+              {GithubFirmwareReleases.label(release)}
             </option>
           <% end %>
         </select>
@@ -184,14 +168,49 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
       >
         Install
       </button>
+      <button
+        :if={@selected_release.key_id}
+        class="w-full h-11 mt-2 bg-grayscale text-white py-2 px-4 rounded-lg"
+        phx-click="download-decrypted"
+        phx-target={@myself}
+      >
+        Download decrypted
+      </button>
+      <a
+        :if={!@selected_release.key_id}
+        class="block w-full h-11 mt-2 bg-grayscale text-white text-center py-2 px-4 rounded-lg"
+        href={@selected_release.url}
+      >
+        Download
+      </a>
     </div>
     """
   end
 
-  def render(%{substep: :downloading} = assigns) do
+  def render(%{substep: :decrypted} = assigns) do
     ~H"""
     <div>
-      <div class="p-2">Downloading firmware...</div>
+      <a
+        class="block w-full h-11 mt-2 bg-grayscale text-white text-center py-2 px-4 rounded-lg"
+        href={@download_path}
+        download
+      >
+        Save platform.{@selected_release.version}.fw
+      </a>
+      <div class="p-2 text-sm">The link works once, for 10 minutes.</div>
+      <button class="w-full h-11 mt-2 py-2 px-4 rounded-lg" phx-click="back" phx-target={@myself}>
+        Back
+      </button>
+    </div>
+    """
+  end
+
+  def render(%{substep: substep} = assigns) when substep in [:downloading, :decrypting] do
+    ~H"""
+    <div>
+      <div class="p-2">
+        {if @substep == :decrypting, do: "Downloading and decrypting", else: "Downloading"} firmware...
+      </div>
       <div class="mt-2 w-full flex flex-row items-center space-x-2">
         <progress class="w-full" value={@download_progress} max="100">
           {@download_progress}%
@@ -227,6 +246,30 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
     )
 
     socket |> noreply()
+  end
+
+  def handle_event("download-decrypted", _, socket) do
+    lv_pid = self()
+    %{id: id, selected_release: release} = socket.assigns
+    notify = &Phoenix.LiveView.send_update(lv_pid, __MODULE__, id: id, decrypted_download: &1)
+
+    Task.Supervisor.start_child(Chat.TaskSupervisor, fn ->
+      release
+      |> Download.run(&notify.({:progress, &1}))
+      |> notify.()
+    end)
+
+    socket
+    |> assign(:substep, :decrypting)
+    |> assign(:download_progress, 0)
+    |> noreply()
+  end
+
+  def handle_event("back", _, socket) do
+    socket
+    |> assign(:substep, :ready)
+    |> assign(:download_path, nil)
+    |> noreply()
   end
 
   def handle_event("retry-fetch", _, socket) do

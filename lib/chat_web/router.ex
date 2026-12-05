@@ -250,6 +250,11 @@ defmodule ChatWeb.Router do
     get "/:nonce", ReviewTokenController, :show
   end
 
+  scope "/admin", ChatWeb do
+    pipe_through :browser
+    get "/firmware/:token", FirmwareDownloadController, :show
+  end
+
   scope "/app", ChatWeb do
     pipe_through :browser
     get "/", FrontendController, :app

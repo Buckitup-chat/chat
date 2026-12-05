@@ -96,6 +96,44 @@ defmodule Chat.KeyShareTest do
 
       assert :user_keystring_broken == KeyShare.user_in_share(keystring)
     end
+
+    test "user in share is broken for wrong-length base64" do
+      assert :user_keystring_broken == KeyShare.user_in_share(Base.encode64(<<1, 2, 3>>))
+    end
+
+    test "filter out broken marks no share when all shares are valid" do
+      me = "Extra" |> User.login()
+      pub_key = User.register(me)
+      User.await_saved(pub_key)
+
+      # Five valid shares (threshold is 4) — extras must not be flagged broken.
+      users = ["A", "B", "C", "D", "E"]
+      user_cards = Enum.map(users, &User.login/1) |> Enum.map(&Card.from_identity/1)
+      decoded = KeyShare.generate_key_shares({me, user_cards}) |> Enum.map(&decoded_share/1)
+
+      assert [] ==
+               decoded
+               |> KeyShare.filter_out_broken()
+               |> Enum.filter(&KeyShare.broken?/1)
+    end
+
+    test "filter out broken treats a truncated share as broken, not raised", %{shares: shares} do
+      decoded = shares |> Enum.map(&decoded_share/1)
+      [good | _] = decoded
+
+      truncated = %{
+        good
+        | key: binary_part(good.key, 0, max(byte_size(good.key) - 1, 1)),
+          ref: "truncated"
+      }
+
+      broken =
+        (decoded ++ [truncated])
+        |> KeyShare.filter_out_broken()
+        |> Enum.filter(&KeyShare.broken?/1)
+
+      assert Enum.any?(broken, &(&1.ref == "truncated"))
+    end
   end
 
   defp decoded_share(share) do
@@ -112,6 +150,11 @@ defmodule Chat.KeyShareTest do
 
     test "user in share is broken for invalid base64" do
       assert :user_keystring_broken == KeyShare.user_in_share("not base64!")
+    end
+
+    test "user in share is broken for valid base64 of the wrong length" do
+      assert :user_keystring_broken ==
+               KeyShare.user_in_share(Base.encode64(:crypto.strong_rand_bytes(10)))
     end
 
     test "read content decodes every line or fails as a whole" do

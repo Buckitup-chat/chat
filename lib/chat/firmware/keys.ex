@@ -26,7 +26,7 @@ defmodule Chat.Firmware.Keys do
   @spec validate!() :: :ok
   def validate! do
     all()
-    |> Enum.map(&KeyId.of/1)
+    |> Enum.map(&key_id/1)
     |> Enum.with_index(1)
     |> Enum.group_by(fn {id, _} -> id end, fn {_, position} -> position end)
     |> Enum.find(fn {_id, positions} -> length(positions) > 1 end)
@@ -40,6 +40,7 @@ defmodule Chat.Firmware.Keys do
     end
   end
 
+  @doc "Empty entries (blank value, trailing or doubled commas) are skipped: no keys = no encryption."
   @spec parse!(String.t() | nil) :: [binary()]
   def parse!(nil), do: []
 
@@ -47,10 +48,13 @@ defmodule Chat.Firmware.Keys do
     raw
     |> String.split(",")
     |> Enum.map(&String.trim/1)
-    |> case do
-      [""] -> []
-      entries -> entries |> Enum.with_index(1) |> Enum.map(&decode_entry!/1)
-    end
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.with_index(1)
+    |> Enum.map(&decode_entry!/1)
+  end
+
+  def parse!(_raw) do
+    raise ArgumentError, "firmware keys: config must be a comma-separated string of hex keys"
   end
 
   defp decode_entry!({hex, position}) do

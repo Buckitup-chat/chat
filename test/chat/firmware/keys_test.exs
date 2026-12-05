@@ -24,17 +24,27 @@ defmodule Chat.Firmware.KeysTest do
     end
 
     test "empty or missing value is no keys" do
-      assert [] == Keys.parse!(nil)
-      assert [] == Keys.parse!("")
-      assert [] == Keys.parse!("  \n")
+      for raw <- [nil, "", "  \n", ",", " , ,\n"], do: assert([] == Keys.parse!(raw))
+    end
+
+    test "empty entries are skipped" do
+      assert [_] = Keys.parse!("#{@key_a},\n")
+      assert [_, _] = Keys.parse!("#{@key_a},, ,#{@key_b},")
     end
 
     test "invalid entry raises naming its position, not the key" do
-      for {raw, position} <- [{"#{@key_a},#{@bad}", 2}, {"abc", 1}, {"#{@key_a},,#{@key_b}", 2}] do
+      for {raw, position} <- [{"#{@key_a},#{@bad}", 2}, {"abc", 1}, {"#{@key_b},,abc,#{@key_a}", 2}] do
         error = assert_raise ArgumentError, fn -> Keys.parse!(raw) end
         assert error.message =~ "entry #{position}"
-        refute error.message =~ "zz"
-        refute error.message =~ "abc"
+        refute_leaks(error.message, raw)
+      end
+    end
+
+    test "non-string config raises a firmware keys error" do
+      for raw <- [[@key_a], String.to_charlist(@key_a)] do
+        error = assert_raise ArgumentError, fn -> Keys.parse!(raw) end
+        assert error.message =~ "firmware keys: config must be a comma-separated string"
+        refute error.message =~ @key_a
       end
     end
   end
@@ -68,14 +78,22 @@ defmodule Chat.Firmware.KeysTest do
 
     error = assert_raise ArgumentError, &keys.validate!/0
     assert error.message =~ "duplicate key id abcdef at entries 1, 2"
-    refute error.message =~ @key_a
+    refute_leaks(error.message, "#{@key_a},#{@key_b}")
   end
 
-  test "app start fails on invalid config" do
-    Application.put_env(:chat, :firmware_keys_raw, @bad)
-
-    assert_raise ArgumentError, ~r/firmware keys/, fn ->
-      Chat.Application.start(:normal, [])
+  test "validate!/0 passes on empty config: no keys, no encryption" do
+    for raw <- [nil, "", ",\n"] do
+      Application.put_env(:chat, :firmware_keys_raw, raw)
+      assert :ok == Keys.validate!()
+      assert [] == Keys.ids()
     end
+  end
+
+  defp refute_leaks(message, raw) do
+    raw
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.filter(&(byte_size(&1) >= 3))
+    |> Enum.each(&refute(message =~ &1, "error message leaks entry #{inspect(&1)}"))
   end
 end

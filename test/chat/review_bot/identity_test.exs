@@ -94,6 +94,14 @@ defmodule Chat.ReviewBot.IdentityTest do
       assert {:error, :decryption_failed} = Identity.unwrap_nonce(enc, other.crypt_skey)
     end
 
+    test "truncated or missing ciphertext fails", %{bot: bot} do
+      enc = Identity.wrap_nonce("some_nonce", bot.crypt_skey)
+
+      for bad <- [<<1, 2, 3>>, binary_part(enc, 0, 27), nil] do
+        assert {:error, :decryption_failed} = Identity.unwrap_nonce(bad, bot.crypt_skey)
+      end
+    end
+
     test "derived key survives identity encode/decode", %{bot: bot} do
       {:ok, restored} = bot |> Identity.encode() |> Identity.decode()
 

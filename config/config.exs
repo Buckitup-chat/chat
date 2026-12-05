@@ -97,6 +97,7 @@ config :chat,
 config :mime, :types, %{
   "text/plain" => ["social_part", "data"],
   "application/zip" => ["fw"],
+  "application/x-buckitup-fw-enc" => ["enc"],
   "text/event-stream" => ["event-stream"]
 }
 

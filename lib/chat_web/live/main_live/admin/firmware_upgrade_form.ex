@@ -2,10 +2,12 @@ defmodule ChatWeb.MainLive.Admin.FirmwareUpgradeForm do
   @moduledoc "Firmwares upload and upgrade"
   use ChatWeb, :live_component
 
+  alias ChatWeb.MainLive.Admin.FirmwareError
   alias Phoenix.PubSub
 
+  # LiveView checks only the last extension, so `.fw.enc` is accepted as `.enc`
   @upload_options [
-    accept: ~w(.fw),
+    accept: ~w(.fw .enc),
     max_entries: 1,
     max_file_size: 1_024_000_000,
     auto_upload: true,
@@ -17,6 +19,7 @@ defmodule ChatWeb.MainLive.Admin.FirmwareUpgradeForm do
     socket
     |> assign(:step, :upload)
     |> assign(:substep, :pending)
+    |> assign(:error, nil)
     |> assign(assigns)
     |> handle_upload()
     |> handle_upgrade()
@@ -64,6 +67,7 @@ defmodule ChatWeb.MainLive.Admin.FirmwareUpgradeForm do
           />
         <% end %>
       </.form>
+      <div :if={@error} class="text-red-500 p-2">{FirmwareError.message(@error)}</div>
       <%= if @substep == :inprogress  do %>
         <div class="mt-3">Uploading...</div>
       <% end %>

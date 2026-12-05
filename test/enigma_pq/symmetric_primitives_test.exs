@@ -50,25 +50,64 @@ defmodule EnigmaPq.SymmetricPrimitivesTest do
 
   describe "aes_gcm_encrypt/3 and aes_gcm_decrypt/3" do
     @aad "header" <> <<7::32, 1::8>>
+    @other_aad "header" <> <<8::32, 1::8>>
 
     test "round-trips with non-empty AAD" do
-      blob = EnigmaPq.aes_gcm_encrypt("chunk", @aes_key, @aad)
-      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, @aad) == "chunk"
+      assert chunk_blob() |> EnigmaPq.aes_gcm_decrypt(@aes_key, @aad) == "chunk"
     end
 
-    test "different AAD returns :error" do
-      blob = EnigmaPq.aes_gcm_encrypt("chunk", @aes_key, @aad)
-      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, "header" <> <<8::32, 1::8>>) == :error
+    test "different or missing AAD returns :error" do
+      blob = chunk_blob()
+
+      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, @other_aad) == :error
       assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key) == :error
     end
 
     test "2-arity blobs are compatible with empty AAD" do
-      blob = EnigmaPq.aes_gcm_encrypt("secret", @aes_key)
-      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, <<>>) == "secret"
+      two_arity_blob = EnigmaPq.aes_gcm_encrypt("secret", @aes_key)
+      empty_aad_blob = EnigmaPq.aes_gcm_encrypt("secret", @aes_key, <<>>)
 
-      blob = EnigmaPq.aes_gcm_encrypt("secret", @aes_key, <<>>)
-      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key) == "secret"
+      assert EnigmaPq.aes_gcm_decrypt(two_arity_blob, @aes_key, <<>>) == "secret"
+      assert EnigmaPq.aes_gcm_decrypt(empty_aad_blob, @aes_key) == "secret"
     end
+
+    test "iodata AAD matches the same bytes as a binary" do
+      blob = EnigmaPq.aes_gcm_encrypt("chunk", @aes_key, ["header", <<7::32>>, [1]])
+
+      assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, @aad) == "chunk"
+    end
+
+    test "malformed blob returns :error" do
+      empty_blob = EnigmaPq.aes_gcm_encrypt("", @aes_key, @aad)
+
+      for blob <- [
+            <<1, 2, 3, 4, 5>>,
+            binary_part(empty_blob, 0, 20),
+            binary_part(empty_blob, 0, 27),
+            nil
+          ] do
+        assert EnigmaPq.aes_gcm_decrypt(blob, @aes_key, @aad) == :error
+      end
+    end
+
+    test "bad key is rejected by the function clause" do
+      short_key = binary_part(@aes_key, 0, 16)
+
+      assert_raise FunctionClauseError, fn ->
+        EnigmaPq.aes_gcm_decrypt(chunk_blob(), short_key, @aad)
+      end
+    end
+
+    test "nil AAD is rejected by the function clause" do
+      for {fun, data} <- [aes_gcm_encrypt: "chunk", aes_gcm_decrypt: chunk_blob()] do
+        assert_raise FunctionClauseError, fn -> call_with_nil_aad(fun, data) end
+      end
+    end
+
+    # apply/3 avoids the compile-time type warning a literal nil argument triggers
+    defp call_with_nil_aad(fun, data), do: apply(EnigmaPq, fun, [data, @aes_key, nil])
+
+    defp chunk_blob, do: EnigmaPq.aes_gcm_encrypt("chunk", @aes_key, @aad)
   end
 
   describe "hmac_sha3_256/2" do

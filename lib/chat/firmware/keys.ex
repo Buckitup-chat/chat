@@ -11,7 +11,7 @@ defmodule Chat.Firmware.Keys do
   alias Chat.Firmware.KeyId
 
   @spec all() :: [binary()]
-  def all, do: Application.get_env(:chat, :firmware_keys_raw) |> parse!()
+  def all, do: :chat |> Application.get_env(:firmware_keys_raw) |> parse!()
 
   @spec ids() :: [String.t()]
   def ids, do: all() |> Enum.map(&key_id/1)
@@ -25,11 +25,10 @@ defmodule Chat.Firmware.Keys do
   @doc "Raises `ArgumentError` on malformed config or duplicate key ids. Called at app start."
   @spec validate!() :: :ok
   def validate! do
-    all()
-    |> Enum.map(&key_id/1)
+    ids()
     |> Enum.with_index(1)
     |> Enum.group_by(fn {id, _} -> id end, fn {_, position} -> position end)
-    |> Enum.find(fn {_id, positions} -> length(positions) > 1 end)
+    |> Enum.find(&match?({_id, [_, _ | _]}, &1))
     |> case do
       nil ->
         :ok
@@ -42,29 +41,24 @@ defmodule Chat.Firmware.Keys do
 
   @doc "Empty entries (blank value, trailing or doubled commas) are skipped: no keys = no encryption."
   @spec parse!(String.t() | nil) :: [binary()]
-  def parse!(nil), do: []
-
   def parse!(raw) when is_binary(raw) do
     raw
     |> String.split(",")
     |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
     |> Enum.with_index(1)
+    |> Enum.reject(&match?({"", _}, &1))
     |> Enum.map(&decode_entry!/1)
   end
 
-  def parse!(_raw) do
-    raise ArgumentError, "firmware keys: config must be a comma-separated string of hex keys"
-  end
+  def parse!(nil), do: []
+
+  def parse!(_raw),
+    do: raise(ArgumentError, "firmware keys: config must be a comma-separated string of hex keys")
 
   defp decode_entry!({hex, position}) do
-    with true <- byte_size(hex) == 64,
-         {:ok, key} <- Base.decode16(hex, case: :mixed) do
-      key
-    else
-      _ ->
-        raise ArgumentError,
-              "firmware keys: entry #{position} is not a 64-char hex key"
+    case Base.decode16(hex, case: :mixed) do
+      {:ok, <<_::binary-size(32)>> = key} -> key
+      _ -> raise ArgumentError, "firmware keys: entry #{position} is not a 64-char hex key"
     end
   end
 end

@@ -12,10 +12,7 @@ defmodule Chat.Firmware.KeysTest do
     def of(_raw_key), do: "abcdef"
   end
 
-  setup do
-    original = Application.get_env(:chat, :firmware_keys_raw)
-    on_exit(fn -> Application.put_env(:chat, :firmware_keys_raw, original) end)
-  end
+  setup :restore_keys_config_on_exit
 
   describe "parse!/1" do
     test "decodes single and multiple keys, trimming whitespace" do
@@ -36,11 +33,11 @@ defmodule Chat.Firmware.KeysTest do
       for {raw, position} <- [
             {"#{@key_a},#{@bad}", 2},
             {"abc", 1},
-            {"#{@key_b},,abc,#{@key_a}", 2}
+            {"#{@key_b},,abc,#{@key_a}", 3}
           ] do
         error = assert_raise ArgumentError, fn -> Keys.parse!(raw) end
         assert error.message =~ "entry #{position}"
-        refute_leaks(error.message, raw)
+        assert [] == leaked_entries(error.message, raw)
       end
     end
 
@@ -58,46 +55,52 @@ defmodule Chat.Firmware.KeysTest do
   end
 
   test "all/0, ids/0 and known?/1 follow runtime config" do
-    Application.put_env(:chat, :firmware_keys_raw, @key_a)
+    put_keys_config(@key_a)
     assert ["630dcd"] == Keys.ids()
     refute Keys.known?("af9613")
 
-    Application.put_env(:chat, :firmware_keys_raw, "#{@key_a},#{@key_b}")
+    put_keys_config("#{@key_a},#{@key_b}")
     assert 2 == length(Keys.all())
     assert ["630dcd", "af9613"] == Keys.ids()
     assert Keys.known?("af9613")
   end
 
   test "validate!/0 passes on valid keys and fails on malformed ones" do
-    Application.put_env(:chat, :firmware_keys_raw, "#{@key_a},#{@key_b}")
+    put_keys_config("#{@key_a},#{@key_b}")
     assert :ok == Keys.validate!()
 
-    Application.put_env(:chat, :firmware_keys_raw, @bad)
+    put_keys_config(@bad)
     assert_raise ArgumentError, ~r/entry 1 is not a 64-char hex key/, &Keys.validate!/0
   end
 
   test "validate!/0 rejects duplicate key ids naming the id and entries" do
-    Application.put_env(:chat, :firmware_keys_raw, "#{@key_a},#{@key_b}")
+    put_keys_config("#{@key_a},#{@key_b}")
     keys = rewire(Keys, [{Chat.Firmware.KeyId, SameIdMock}])
 
     error = assert_raise ArgumentError, &keys.validate!/0
     assert error.message =~ "duplicate key id abcdef at entries 1, 2"
-    refute_leaks(error.message, "#{@key_a},#{@key_b}")
+    assert [] == leaked_entries(error.message, "#{@key_a},#{@key_b}")
   end
 
   test "validate!/0 passes on empty config: no keys, no encryption" do
     for raw <- [nil, "", ",\n"] do
-      Application.put_env(:chat, :firmware_keys_raw, raw)
+      put_keys_config(raw)
       assert :ok == Keys.validate!()
       assert [] == Keys.ids()
     end
   end
 
-  defp refute_leaks(message, raw) do
+  defp restore_keys_config_on_exit(_ctx) do
+    original = Application.get_env(:chat, :firmware_keys_raw)
+    on_exit(fn -> put_keys_config(original) end)
+  end
+
+  defp put_keys_config(raw), do: Application.put_env(:chat, :firmware_keys_raw, raw)
+
+  defp leaked_entries(message, raw) do
     raw
     |> String.split(",")
     |> Enum.map(&String.trim/1)
-    |> Enum.filter(&(byte_size(&1) >= 3))
-    |> Enum.each(&refute(message =~ &1, "error message leaks entry #{inspect(&1)}"))
+    |> Enum.filter(&(byte_size(&1) >= 3 and message =~ &1))
   end
 end

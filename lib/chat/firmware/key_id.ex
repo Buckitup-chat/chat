@@ -7,7 +7,8 @@ defmodule Chat.Firmware.KeyId do
 
   @spec of(binary()) :: String.t()
   def of(raw_key) when is_binary(raw_key) do
-    :crypto.hash(:sha256, raw_key)
+    raw_key
+    |> then(&:crypto.hash(:sha256, &1))
     |> Base.encode16(case: :lower)
     |> binary_part(0, 6)
   end

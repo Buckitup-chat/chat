@@ -33,7 +33,11 @@ defmodule Chat.Firmware.KeysTest do
     end
 
     test "invalid entry raises naming its position, not the key" do
-      for {raw, position} <- [{"#{@key_a},#{@bad}", 2}, {"abc", 1}, {"#{@key_b},,abc,#{@key_a}", 2}] do
+      for {raw, position} <- [
+            {"#{@key_a},#{@bad}", 2},
+            {"abc", 1},
+            {"#{@key_b},,abc,#{@key_a}", 2}
+          ] do
         error = assert_raise ArgumentError, fn -> Keys.parse!(raw) end
         assert error.message =~ "entry #{position}"
         refute_leaks(error.message, raw)

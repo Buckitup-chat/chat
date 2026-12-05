@@ -8,6 +8,7 @@ defmodule Chat.Application do
   require Logger
 
   alias Chat.AdminDb.AdminLogger
+  alias Chat.Firmware.Keys
   alias Chat.NetworkSynchronization
   alias Chat.NetworkSynchronization.Retrieval
   alias Chat.Turn.Config
@@ -16,6 +17,7 @@ defmodule Chat.Application do
   def start(_type, _args) do
     Logger.put_application_level(:ssl, :error)
     log_version()
+    Keys.validate!()
     Config.setup()
 
     children =

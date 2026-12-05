@@ -18,6 +18,11 @@ config :phoenix, :plug_init_mode, :runtime
 
 config :chat, :admin_cub_db_file, "priv/test_admin_db"
 
+# Fixed firmware key (Chat.Firmware.Keys); real keys come from BUCKITUP_FW_KEYS in platform
+config :chat,
+       :firmware_keys_raw,
+       "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
 # Internal CubDB stays at priv/test_db/v.10.1
 config :chat, Chat.Storage,
   internal_root: "priv",

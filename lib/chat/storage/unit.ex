@@ -14,6 +14,7 @@ defmodule Chat.Storage.Unit do
       pg/            :pg         PG cluster, not versioned
       pq_files/      :pq_files   chunk blobs, not versioned
       electric/      :electric   Electric shape cache (Default unit only)
+      firmware/      :firmware   downloaded `.fw.enc` of the admin panel (internal unit only)
 
   The internal role dir is `"db"`; `config :chat, Chat.Storage, internal_dir: ...`
   overrides it to keep legacy locations (`priv/data` standalone, `priv/test_db` in tests).
@@ -33,7 +34,7 @@ defmodule Chat.Storage.Unit do
   defstruct [:id, :role, :root, :system_id]
 
   @type id :: :internal | String.t()
-  @type resource :: :cub_db | :cub_files | :pg | :pq_files | :electric
+  @type resource :: :cub_db | :cub_files | :pg | :pq_files | :electric | :firmware
   @type t :: %__MODULE__{
           id: id(),
           role: Role.t(),
@@ -68,6 +69,7 @@ defmodule Chat.Storage.Unit do
         :pg -> "pg"
         :pq_files -> "pq_files"
         :electric -> "electric"
+        :firmware -> "firmware"
       end
 
     [unit.root, role_dir(unit), segment] |> Path.join()

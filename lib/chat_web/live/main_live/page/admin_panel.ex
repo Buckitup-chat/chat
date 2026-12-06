@@ -51,6 +51,7 @@ defmodule ChatWeb.MainLive.Page.AdminPanel do
 
   defdelegate upgrade_firmware_confirmation(socket), to: Firmware
   defdelegate upgrade_firmware(socket), to: Firmware
+  defdelegate firmware_upgrade_failed(socket, reason), to: Firmware
   defdelegate notify_firmware_upgraded(socket), to: Firmware
   defdelegate github_upgrade_firmware_confirmation(socket, release), to: Firmware
   defdelegate github_upgrade_firmware(socket), to: Firmware

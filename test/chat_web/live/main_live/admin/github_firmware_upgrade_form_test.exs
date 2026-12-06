@@ -38,6 +38,17 @@ defmodule ChatWebTest.MainLive.Admin.GithubFirmwareUpgradeFormTest do
             ]
           },
           %{
+            "tag_name" => "v0.3.2",
+            "assets" => [
+              asset("platform.v0.3.2.buckitup.app.fw"),
+              asset("platform.0.3.2.630dcd.fw.enc")
+            ]
+          },
+          %{
+            "tag_name" => "v0.3.1",
+            "assets" => [asset("platform.0.3.1.ffffff.fw.enc")]
+          },
+          %{
             "tag_name" => "v0.3.0",
             "assets" => [
               %{
@@ -50,6 +61,9 @@ defmodule ChatWebTest.MainLive.Admin.GithubFirmwareUpgradeFormTest do
         ]
       }
     end
+
+    defp asset(name),
+      do: %{"name" => name, "browser_download_url" => "https://example.test/#{name}"}
   end
 
   rewire(GithubFirmwareUpgradeForm, [{Req, ReqMock}])
@@ -68,11 +82,25 @@ defmodule ChatWebTest.MainLive.Admin.GithubFirmwareUpgradeFormTest do
       html = render(view)
       assert html =~ "v0.4.1"
       assert html =~ "v0.4.0"
-      # v0.3.0 has no .fw asset, so it should not appear
+      # v0.3.0 has no .fw asset, v0.3.1 only a .fw.enc with an unknown key
       refute html =~ "v0.3.0"
+      refute html =~ "v0.3.1"
 
       assert has_element?(view, "select[name=\"release\"]")
       assert has_element?(view, "button", "Install")
+    end
+
+    test "prefers .fw.enc with a known key and shows its key id" do
+      view = mount_form()
+      assert has_element?(view, "option[value=\"v0.3.2\"]", "v0.3.2 (encrypted, key 630dcd)")
+
+      view |> form("form", %{"release" => "v0.3.2"}) |> render_change()
+      view |> element("button", "Install") |> render_click()
+
+      assert_receive {:__live_isolated_component_handle_info_received__, _pid,
+                      {:admin,
+                       {:github_upgrade_firmware_confirmation,
+                        %{url: "https://example.test/platform.0.3.2.630dcd.fw.enc"}}}}
     end
 
     test "can select a different release" do
@@ -211,6 +239,17 @@ defmodule ChatWebTest.MainLive.Admin.GithubFirmwareUpgradeFormTest do
 
       html = render(view)
       assert html =~ "Upgrade failed"
+    end
+
+    test "decrypt errors render readable messages" do
+      view = mount_form()
+
+      Phoenix.LiveView.send_update(view.pid, GithubFirmwareUpgradeForm,
+        id: :github_firmware_upgrade_form,
+        platform_response: {:github_firmware_upgrade, {:error, {:unknown_key, "abcdef"}}}
+      )
+
+      assert render(view) =~ "encrypted with an unknown key (abcdef)"
     end
   end
 

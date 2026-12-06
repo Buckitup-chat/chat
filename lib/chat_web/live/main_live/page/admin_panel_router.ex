@@ -94,6 +94,9 @@ defmodule ChatWeb.MainLive.Page.AdminPanelRouter do
       :firmware_upgraded ->
         socket |> AdminPanel.notify_firmware_upgraded()
 
+      {:firmware_upgrade, {:error, reason}} ->
+        socket |> AdminPanel.firmware_upgrade_failed(reason)
+
       {:create_cargo_user, data} ->
         socket |> AdminPanel.create_cargo_user(data)
 

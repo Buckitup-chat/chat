@@ -101,13 +101,14 @@ defmodule Chat.Firmware.Download do
     _ -> {:error, :download_failed}
   end
 
-  # Only the 200 body is the firmware: bodies of redirects and error responses are skipped
+  # Only the 200 body is the firmware: bodies of redirects and error responses are skipped.
+  # `:file.write/2` returns write errors (e.g. `:enospc`), `IO.binwrite/2` raises them.
   defp write_chunk(file, chunk, {req, resp}, on_progress) do
     cond do
       resp.status != 200 ->
         {:cont, {req, resp}}
 
-      IO.binwrite(file, chunk) == :ok ->
+      :file.write(file, chunk) == :ok ->
         {:cont, {req, track_progress(resp, byte_size(chunk), on_progress)}}
 
       true ->

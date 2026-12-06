@@ -6,6 +6,7 @@ defmodule Chat.Data.File.ChunkStore do
   `Unit.path(unit, :pq_files)` as `<shard>/f_<hex>/<index>`.
   """
 
+  alias Chat.Db.Maintenance
   alias Chat.Storage.Unit
 
   @index_padding 10
@@ -60,23 +61,10 @@ defmodule Chat.Data.File.ChunkStore do
   end
 
   def available_space(%Unit{} = unit) do
-    path = existing_ancestor(Unit.path(unit, :pq_files))
-
-    case System.cmd("df", ["-B1", "--output=avail", path], stderr_to_stdout: true) do
-      {output, 0} ->
-        output
-        |> String.split("\n", trim: true)
-        |> List.last()
-        |> String.trim()
-        |> Integer.parse()
-        |> case do
-          {bytes, _} -> {:ok, bytes}
-          :error -> {:error, :parse_error}
-        end
-
-      _ ->
-        {:error, :df_failed}
-    end
+    unit
+    |> Unit.path(:pq_files)
+    |> existing_ancestor()
+    |> Maintenance.path_available()
   end
 
   def sync_dir(%Unit{} = unit, file_id) do

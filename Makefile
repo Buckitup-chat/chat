@@ -18,8 +18,10 @@ too_long:
 	mix too_long
 
 ## CI lint (dialyzer runs as its own CI step, with a cached PLT)
-ci-check: too_long
+# cached _build may hold mime compiled with stale :mime types; rebuild before anything compiles
+ci-check:
 	mix deps.clean mime --build
+	mix too_long
 	mix compile --warnings-as-errors --all-warnings
 	mix format --check-formatted
 	mix credo --strict
@@ -28,6 +30,7 @@ ci-check: too_long
 
 ## CI tests on a clean checkout: assets, fresh test DBs, coverage gates
 ci-test:
+	mix deps.clean mime --build
 	npm ci --prefix ./assets
 	mix assets.deploy
 	@# priv/static/app/ is the chat-frontend build (gitignored); SPA-serving tests only need a page

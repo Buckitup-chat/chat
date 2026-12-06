@@ -8,18 +8,38 @@ defmodule Chat.Db.Maintenance do
   end
 
   def path_free_space(path) do
-    File.exists?(path) or raise "Path #{inspect(path)} doesn't exist"
+    case path_available(path) do
+      {:ok, bytes} -> bytes
+      {:error, _} -> 0
+    end
+  end
 
-    System.cmd("df", ["-Pk", path])
-    |> elem(0)
-    |> String.split("\n", trim: true)
-    |> List.last()
-    |> String.split(" ", trim: true)
-    |> Enum.at(3)
-    |> String.to_integer()
-    |> Kernel.*(1024)
+  @doc "Bytes available on the filesystem holding `path` (POSIX `df`, works with BusyBox)."
+  @spec path_available(Path.t()) :: {:ok, non_neg_integer()} | {:error, :df_failed}
+  def path_available(path) do
+    with {output, 0} <- System.cmd("df", ["-Pk", "--", path], stderr_to_stdout: true),
+         {:ok, kbytes} <- parse_available_kbytes(output) do
+      {:ok, kbytes * 1024}
+    else
+      _ -> {:error, :df_failed}
+    end
   rescue
-    _ -> 0
+    ErlangError -> {:error, :df_failed}
+  end
+
+  defp parse_available_kbytes(df_output) do
+    df_output
+    |> String.split("\n", trim: true)
+    |> List.last("")
+    |> String.split(" ", trim: true)
+    |> case do
+      [_device, _total, _used, available | _] -> Integer.parse(available)
+      _ -> :error
+    end
+    |> case do
+      {kbytes, ""} -> {:ok, kbytes}
+      _ -> :error
+    end
   end
 
   def path_to_device(path) do

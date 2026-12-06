@@ -13,7 +13,7 @@ defmodule Chat.Db.MaintenanceTest do
   end
 
   defmodule SystemMock do
-    def cmd("df", _),
+    def cmd("df", _args, _opts \\ []),
       do:
         {"""
          Filesystem     1024-blocks      Used Available Capacity  Mounted on
@@ -30,6 +30,10 @@ defmodule Chat.Db.MaintenanceTest do
     writeble = Maintenance.path_writable_size("/tmp")
 
     assert writeble + 100 * 1024 * 1024 == total
+  end
+
+  test "available space comes from the 4th POSIX column, in KiB" do
+    assert {:ok, 18_496_604 * 1024} == Maintenance.path_available("/fake")
   end
 
   test "check size" do

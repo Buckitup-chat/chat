@@ -14,7 +14,12 @@ defmodule Chat.Firmware.Crypt do
   @default_chunk_size 1024 * 1024
 
   @type decrypt_error ::
-          :bad_magic | :unsupported_version | {:unknown_key, String.t()} | :corrupt | :truncated
+          :bad_magic
+          | :unsupported_version
+          | {:unknown_key, String.t()}
+          | :corrupt
+          | :truncated
+          | {:write_failed, File.posix()}
 
   @spec encrypt_file(Path.t(), Path.t(), binary(), keyword()) :: {:ok, Path.t()}
   def encrypt_file(src, dst, key, opts \\ []) do
@@ -93,8 +98,8 @@ defmodule Chat.Firmware.Crypt do
          {:length_in_bounds, true} <-
            {:length_in_bounds, length in Format.blob_overhead()..ctx.max_blob},
          {:ok, blob} <- read_exact(ctx.in, length, :truncated),
-         {:ok, plain, last?} <- open_blob(ctx, blob, index) do
-      IO.binwrite(ctx.out, plain)
+         {:ok, plain, last?} <- open_blob(ctx, blob, index),
+         :ok <- write_plain(ctx.out, plain) do
       if last?, do: expect_eof(ctx.in), else: decrypt_chunks(ctx, index + 1)
     else
       {:length_in_bounds, false} -> {:error, :corrupt}
@@ -110,6 +115,13 @@ defmodule Chat.Firmware.Crypt do
         :error -> nil
       end
     end)
+  end
+
+  defp write_plain(out, plain) do
+    case :file.write(out, plain) do
+      :ok -> :ok
+      {:error, reason} -> {:error, {:write_failed, reason}}
+    end
   end
 
   defp expect_eof(input) do

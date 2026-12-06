@@ -91,6 +91,10 @@ defmodule Chat.Firmware.CryptTest do
       refute File.exists?(out)
     end
 
+    test "write failure (disk full, /dev/full) is reported", %{tmp_dir: dir, bytes: bytes} do
+      assert {:error, {:write_failed, :enospc}} = decrypt(dir, bytes, "/dev/full")
+    end
+
     defp split_chunks(<<header::binary-16, chunks::binary>>), do: [header | split_frames(chunks)]
 
     defp split_frames(<<>>), do: []

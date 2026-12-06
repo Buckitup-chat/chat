@@ -37,6 +37,14 @@ defmodule Chat.Firmware.DownloadTokens do
     end
   end
 
+  @doc "Revokes a token and removes its file (the admin left without downloading). `nil` is a no-op."
+  @spec drop(String.t() | nil) :: :ok
+  def drop(token) do
+    @table
+    |> :ets.take(token)
+    |> Enum.each(fn {_, entry} -> discard(entry) end)
+  end
+
   @spec sweep_expired() :: :ok
   def sweep_expired do
     now = now()

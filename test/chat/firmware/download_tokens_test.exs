@@ -36,6 +36,16 @@ defmodule Chat.Firmware.DownloadTokensTest do
     assert {:ok, %{path: ^live}} = DownloadTokens.take(live_token)
   end
 
+  test "drop revokes the token and removes its file", %{tmp_dir: dir} do
+    path = write(dir, "e.fw")
+    token = DownloadTokens.put(path, "platform.fw")
+
+    assert :ok == DownloadTokens.drop(token)
+    refute File.exists?(path)
+    assert :error == DownloadTokens.take(token)
+    assert :ok == DownloadTokens.drop(nil)
+  end
+
   test "lock allows one owner and is freed on release or exit" do
     assert :ok == DownloadTokens.acquire()
     assert {:error, :busy} == Task.async(&DownloadTokens.acquire/0) |> Task.await()

@@ -5,8 +5,11 @@ defmodule Chat.Firmware.Download do
   a single-use token served by `ChatWeb.FirmwareDownloadController`.
 
   One run at a time. The `.fw.enc` is always removed; the plain `.fw` is removed on every
-  failure, and after download or on expiry by `Chat.Firmware.DownloadTokens`.
+  failure, and after download or on expiry by `Chat.Firmware.DownloadTokens`. `run/2`
+  never raises: a crash is logged and reported as `{:error, :crashed}`.
   """
+
+  require Logger
 
   alias Chat.Db.Maintenance
   alias Chat.Firmware
@@ -17,7 +20,13 @@ defmodule Chat.Firmware.Download do
   @space_margin 20 * 1024 * 1024
 
   @type error ::
-          :busy | :download_failed | :no_tmp_space | :decrypt_failed | Crypt.decrypt_error()
+          :busy
+          | :crashed
+          | :download_failed
+          | :no_download_space
+          | :no_tmp_space
+          | :decrypt_failed
+          | Crypt.decrypt_error()
 
   @spec run(%{url: String.t(), version: String.t()}, (0..100 -> any())) ::
           {:ok, String.t()} | {:error, error()}
@@ -29,6 +38,13 @@ defmodule Chat.Firmware.Download do
         DownloadTokens.release()
       end
     end
+  catch
+    kind, reason ->
+      Logger.error(
+        "Firmware download crashed: " <> Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      {:error, :crashed}
   end
 
   defp decrypt_release(%{url: url, version: version}, on_progress) do
@@ -64,20 +80,39 @@ defmodule Chat.Firmware.Download do
 
     path
     |> File.open!([:write, :binary], fn file ->
+      # No retries: every attempt would stream into the same file
       Req.get!(url,
         headers: [{"user-agent", "BuckitUp-Chat"}],
-        into: fn {:data, chunk}, {req, resp} ->
-          IO.binwrite(file, chunk)
-          {:cont, {req, track_progress(resp, byte_size(chunk), on_progress)}}
-        end
+        retry: false,
+        into: fn {:data, chunk}, acc -> write_chunk(file, chunk, acc, on_progress) end
       )
     end)
     |> case do
-      %Req.Response{status: 200} -> :ok
-      _ -> {:error, :download_failed}
+      %Req.Response{status: 200} = resp ->
+        case Req.Response.get_private(resp, :write_error) do
+          nil -> :ok
+          reason -> {:error, reason}
+        end
+
+      _ ->
+        {:error, :download_failed}
     end
   rescue
     _ -> {:error, :download_failed}
+  end
+
+  # Only the 200 body is the firmware: bodies of redirects and error responses are skipped
+  defp write_chunk(file, chunk, {req, resp}, on_progress) do
+    cond do
+      resp.status != 200 ->
+        {:cont, {req, resp}}
+
+      IO.binwrite(file, chunk) == :ok ->
+        {:cont, {req, track_progress(resp, byte_size(chunk), on_progress)}}
+
+      true ->
+        {:halt, {req, Req.Response.put_private(resp, :write_error, :no_download_space)}}
+    end
   end
 
   defp track_progress(resp, chunk_size, on_progress) do
@@ -105,9 +140,10 @@ defmodule Chat.Firmware.Download do
     File.mkdir_p!(dir)
     needed = File.stat!(enc).size + @space_margin
 
+    # Unknown free space counts as not enough: the plain file goes to RAM on device
     case Maintenance.path_available(dir) do
-      {:ok, free} when free < needed -> {:error, :no_tmp_space}
-      _ -> :ok
+      {:ok, free} when free >= needed -> :ok
+      _ -> {:error, :no_tmp_space}
     end
   end
 

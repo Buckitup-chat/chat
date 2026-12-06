@@ -4,6 +4,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
 
   alias Chat.Firmware.Download
   alias ChatWeb.MainLive.Admin.FirmwareError
+  alias ChatWeb.MainLive.Admin.GithubFirmwareDecryptedDownload, as: DecryptedDownload
   alias ChatWeb.MainLive.Admin.GithubFirmwareReleases
   alias Phoenix.PubSub
 
@@ -17,7 +18,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
     |> assign(:selected_release, nil)
     |> assign(:download_progress, 0)
     |> assign(:error_message, nil)
-    |> assign(:download_path, nil)
+    |> assign(:download_token, nil)
     |> ok()
   end
 
@@ -47,7 +48,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
         socket |> start_download()
 
       %{decrypted_download: event} ->
-        socket |> handle_decrypted_download(event)
+        socket |> DecryptedDownload.handle(event)
 
       _other ->
         socket
@@ -106,23 +107,6 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
         socket
         |> assign(:substep, :error)
         |> assign(:error_message, FirmwareError.message(reason))
-    end
-  end
-
-  defp handle_decrypted_download(socket, event) do
-    case event do
-      {:progress, percent} ->
-        socket |> assign(:download_progress, percent)
-
-      {:ok, token} ->
-        socket
-        |> assign(:substep, :decrypted)
-        |> assign(:download_path, ~p"/admin/firmware/#{token}")
-
-      {:error, reason} ->
-        socket
-        |> assign(:substep, :error)
-        |> assign(:error_message, FirmwareError.download_message(reason))
     end
   end
 
@@ -192,7 +176,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
     <div>
       <a
         class="block w-full h-11 mt-2 bg-grayscale text-white text-center py-2 px-4 rounded-lg"
-        href={@download_path}
+        href={~p"/admin/firmware/#{@download_token}"}
         download
       >
         Save platform.{@selected_release.version}.fw
@@ -217,6 +201,14 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
         </progress>
         <span class="text-sm">{@download_progress}%</span>
       </div>
+      <button
+        :if={@substep == :decrypting}
+        class="w-full h-11 mt-2 py-2 px-4 rounded-lg"
+        phx-click="back"
+        phx-target={@myself}
+      >
+        Back
+      </button>
     </div>
     """
   end
@@ -265,12 +257,7 @@ defmodule ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm do
     |> noreply()
   end
 
-  def handle_event("back", _, socket) do
-    socket
-    |> assign(:substep, :ready)
-    |> assign(:download_path, nil)
-    |> noreply()
-  end
+  def handle_event("back", _, socket), do: socket |> DecryptedDownload.back() |> noreply()
 
   def handle_event("retry-fetch", _, socket) do
     lv_pid = self()

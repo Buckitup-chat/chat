@@ -22,7 +22,9 @@ defmodule ChatWeb.MainLive.Admin.FirmwareError do
   defp describe(:bad_magic), do: "file is not an encrypted BuckitUp firmware"
   defp describe(:unsupported_version), do: "encrypted firmware format is not supported"
   defp describe(:busy), do: "another firmware download is in progress, try again later"
+  defp describe(:crashed), do: "unexpected error, see the logs"
   defp describe(:download_failed), do: "could not download the release"
+  defp describe(:no_download_space), do: "not enough free space to download the firmware"
   defp describe(:no_tmp_space), do: "not enough free space to decrypt the firmware"
   defp describe(:decrypt_failed), do: "could not write the decrypted firmware"
   defp describe(reason), do: inspect(reason)

@@ -7,6 +7,7 @@ defmodule Chat.Firmware.DownloadTest do
   alias Chat.Firmware.Crypt
   alias Chat.Firmware.Download
   alias Chat.Firmware.DownloadTokens
+  alias Chat.Storage.Unit
 
   @fixture "test/fixtures/firmware/platform.0.0.1.630dcd.fw.enc"
   @fixture_plain "test/fixtures/firmware/sample.fw"
@@ -14,7 +15,12 @@ defmodule Chat.Firmware.DownloadTest do
   @moduletag :tmp_dir
 
   defmodule ReqMock do
+    # A redirect body comes first, like GitHub's asset URL; it must not reach the file
     def get!("file://" <> path, opts) do
+      false = Keyword.fetch!(opts, :retry)
+      into = Keyword.fetch!(opts, :into)
+      {:cont, _} = into.({:data, "<html>redirect</html>"}, {nil, %Req.Response{status: 302}})
+
       data = File.read!(path)
       resp = %Req.Response{status: 200, headers: %{"content-length" => ["#{byte_size(data)}"]}}
 
@@ -22,7 +28,7 @@ defmodule Chat.Firmware.DownloadTest do
       |> :binary.bin_to_list()
       |> Enum.chunk_every(100)
       |> Enum.reduce({nil, resp}, fn chunk, acc ->
-        {:cont, acc} = Keyword.fetch!(opts, :into).({:data, :binary.list_to_bin(chunk)}, acc)
+        {:cont, acc} = into.({:data, :binary.list_to_bin(chunk)}, acc)
         acc
       end)
       |> elem(1)
@@ -34,6 +40,14 @@ defmodule Chat.Firmware.DownloadTest do
 
   defmodule NoSpace do
     def path_available(_path), do: {:ok, 1024}
+  end
+
+  defmodule UnknownSpace do
+    def path_available(_path), do: {:error, :df_failed}
+  end
+
+  defmodule SpaceCrash do
+    def path_available(_path), do: raise("boom")
   end
 
   rewire(Download, [{Req, ReqMock}])
@@ -81,6 +95,27 @@ defmodule Chat.Firmware.DownloadTest do
 
     assert {:error, :no_tmp_space} = download.run(release(@fixture), & &1)
     assert no_files_left?()
+  end
+
+  test "unknown tmp space decrypts nothing" do
+    download = rewire(Download, [{Req, ReqMock}, {Chat.Db.Maintenance, UnknownSpace}])
+
+    assert {:error, :no_tmp_space} = download.run(release(@fixture), & &1)
+    assert no_files_left?()
+  end
+
+  @tag :capture_log
+  test "a crash is reported, frees the lock and leaves no files" do
+    download = rewire(Download, [{Req, ReqMock}, {Chat.Db.Maintenance, SpaceCrash}])
+
+    assert {:error, :crashed} = download.run(release(@fixture), & &1)
+    assert :ok = DownloadTokens.acquire()
+    assert :ok = DownloadTokens.release()
+    assert no_files_left?()
+  end
+
+  test "the .fw.enc goes to the internal unit unless configured" do
+    assert Firmware.download_dir() == Unit.internal() |> Unit.path(:firmware)
   end
 
   test "a second run is rejected while one is in progress" do

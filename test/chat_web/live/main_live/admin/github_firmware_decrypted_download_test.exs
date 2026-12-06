@@ -6,6 +6,7 @@ defmodule ChatWebTest.MainLive.Admin.GithubFirmwareDecryptedDownloadTest do
   import Support.Rewire
   import Support.RetryHelper
 
+  alias Chat.Firmware.DownloadTokens
   alias ChatWeb.MainLive.Admin.GithubFirmwareUpgradeForm
 
   defmodule ReqMock do
@@ -35,6 +36,18 @@ defmodule ChatWebTest.MainLive.Admin.GithubFirmwareDecryptedDownloadTest do
       on_progress.(40)
       Process.sleep(1000)
       {:error, :busy}
+    end
+  end
+
+  defmodule LateDownloadMock do
+    @path Path.join(System.tmp_dir!(), "late_download_mock.fw")
+
+    def path, do: @path
+
+    def run(_release, _on_progress) do
+      File.write!(@path, "plain firmware")
+      Process.sleep(300)
+      {:ok, DownloadTokens.put(@path, "platform.fw")}
     end
   end
 
@@ -70,6 +83,20 @@ defmodule ChatWebTest.MainLive.Admin.GithubFirmwareDecryptedDownloadTest do
       assert html =~ "Downloading and decrypting firmware..."
       assert html =~ "40%"
     end)
+  end
+
+  test "back while decrypting drops the late result and its file" do
+    view =
+      GithubFirmwareUpgradeForm
+      |> rewire([{Req, ReqMock}, {Chat.Firmware.Download, LateDownloadMock}])
+      |> mount_form()
+
+    view |> element("button", "Download decrypted") |> render_click()
+    retry_until(2000, fn -> assert File.exists?(LateDownloadMock.path()) end)
+    view |> element("button", "Back") |> render_click()
+
+    retry_until(2000, fn -> refute File.exists?(LateDownloadMock.path()) end)
+    assert has_element?(view, "button", "Download decrypted")
   end
 
   test "plain release only links its asset" do

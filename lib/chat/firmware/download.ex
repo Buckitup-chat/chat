@@ -8,9 +8,9 @@ defmodule Chat.Firmware.Download do
   failure, and after download or on expiry by `Chat.Firmware.DownloadTokens`.
   """
 
+  alias Chat.Db.Maintenance
   alias Chat.Firmware
   alias Chat.Firmware.Crypt
-  alias Chat.Firmware.Disk
   alias Chat.Firmware.DownloadTokens
   alias Chat.Firmware.Keys
 
@@ -105,7 +105,7 @@ defmodule Chat.Firmware.Download do
     File.mkdir_p!(dir)
     needed = File.stat!(enc).size + @space_margin
 
-    case Disk.available(dir) do
+    case Maintenance.path_available(dir) do
       {:ok, free} when free < needed -> {:error, :no_tmp_space}
       _ -> :ok
     end

@@ -33,7 +33,7 @@ defmodule Chat.Firmware.DownloadTest do
   end
 
   defmodule NoSpace do
-    def available(_path), do: {:ok, 1024}
+    def path_available(_path), do: {:ok, 1024}
   end
 
   rewire(Download, [{Req, ReqMock}])
@@ -77,7 +77,7 @@ defmodule Chat.Firmware.DownloadTest do
   end
 
   test "not enough tmp space decrypts nothing" do
-    download = rewire(Download, [{Req, ReqMock}, {Chat.Firmware.Disk, NoSpace}])
+    download = rewire(Download, [{Req, ReqMock}, {Chat.Db.Maintenance, NoSpace}])
 
     assert {:error, :no_tmp_space} = download.run(release(@fixture), & &1)
     assert no_files_left?()

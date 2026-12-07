@@ -10,6 +10,64 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 Here we write upgrading notes for brands. It's a team effort to make them as
 straightforward as possible.
 
+## 2026-12-07_ba5a2d3\_\_\_2026-12-06_cc50fabc\_\_\_2026-12-04_4bbf04f
+
+### Added
+
+- Encrypted firmware releases: `Chat.Firmware.Keys` (runtime keys from `BUCKITUP_FW_KEYS`, validated at boot) and `Chat.Firmware.Crypt` (chunked AES-GCM `.fw.enc` format)
+- Admin panel: upload and accept encrypted `.fw.enc` releases; download decrypted firmware with a fail-closed tmp space check and crash-safe cleanup
+- `EnigmaPq.aes_gcm_encrypt/decrypt` take AAD
+- TURN: allocation limits per credential, per client IP and globally
+- Review write tokens keyed by `nonce_hash` with the nonce stored bot-encrypted; review ingest gates on the exact bind vouch; `POST /r/api/token/bind` rate-limited per IP and user_hash
+- Sandboxes: own token links shown via the bot and decrypted client-side
+- CI: PR pipeline rebuilt on the current stack (lint, tests, per-directory coverage gates), ubuntu-26.04 runners for OpenSSL 3.5, docs-only PRs skip lint and tests
+- CODEOWNERS: owner review required on all files
+- Documentation: external client guide, partner venue messaging and partner server (proposed), recovery services (node loader, encrypted deposit, owner endorsement, node reachability), firmware encryption spec (done)
+- [platform] Encrypted firmware: keys from `BUCKITUP_FW_KEYS` in target config, key/encrypt/decrypt mix tasks, release artifacts and SD card zip encrypted when keys are set
+- [platform] Encrypted firmware is decrypted to tmpfs before `fwup`, with space check, write-error handling and crash-safe cleanup; `.enc` MIME type registered for upload
+- [frontend] Notes to self: notes UI, sending, revisions, whole-note deletion, access modes, recovered notes, store and sync; note dialogs restricted and attachments limited to supported kinds
+- [frontend] Device link: type the middle digits of the code on the sending device
+
+### Changed
+
+- Every file over 300 lines fails `too_long` (baseline removed); oversized LiveView, sandbox, core and test modules split
+- Tests: flaky full-suite tests fixed by root cause, deterministic Rewire module names, `MIX_TEST_PARTITION` prefixes test databases, much wider coverage
+- Single `dialog_hash` pair implementation, asserted against conformance vectors
+- Token bind serialized in the bot Worker instead of `:global`
+- [platform] Cap slot WAL retention with `max_slot_wal_keep_size=4GB`
+- [platform] Frontend build in the Makefile
+- [frontend] Migrated to the standalone `@buckitup/pq-client` SDK (1.4.0), including SDK file uploads with cancellation and SDK contact access controls
+- [frontend] Notes UI and messaging aligned with chats and contacts
+- [frontend] Removed the "Local app connect" button from the sign-in screen
+
+### Fixed
+
+- Security: only dialog participants can write into a dialog
+- Security: write gate on file chunk PUT; `file_id` bound to its uploader, chunk overwrite refused
+- Security: TURN rate limit counted only after PoP passes
+- Security: `review_password_candidate` refused on `/shapes`
+- Sandbox identity import verifies the secret key matches `sign_pkey` and the crypt and contact key pairs
+- `TokenBinder` refuses bound copies and rebinding; `review_write_token` update keeps `user_hash`/`review_hash` set-once
+- Vouch tokens: an older row from a peer no longer overwrites a newer one; on an equal `owner_timestamp` the revocation wins
+- `EnigmaPq` AES-GCM returns `:error` on malformed blobs; `unwrap_nonce` hardened against truncated input
+- `PhoenixSyncPatch` reports transport failures instead of crashing
+- `WriteQueue` passes value-less keys to `ChangeTracker` as a list
+- `UsbDriveDumpRoom` ignores progress updates when not dumping
+- Key ring export page assigns `monotonic_offset`; feed legal notice gets an id inside the stream container
+- [platform] PQ reset refuses symlinks and touches `pg/` only when `PG_VERSION` is present
+- [frontend] Recover from chunk PUT 409 and 403 refusals
+- [frontend] Uploads: keep a composed message until stored, send a batch only as its own account, refresh records while chunks land, read a re-picked file once, expire every account's unfinished uploads
+- [frontend] Wipe all: no database recreated during wipe, other tabs end their sessions, service worker forgets playing videos, databases removed by name where they cannot be listed
+- [frontend] Keep on this device follow-ups: a kept copy that does not open is refused as unverified
+- [frontend] Outbox: owner hold for derived cards ends only on an answer and is never stacked
+- [frontend] Verify dialog keys before granting gallery access; contact avatar loading and sync
+
+## 2026-11-14_fcab3a7\_\_\_2026-11-17_e919793c\_\_\_2026-11-13_b44f63e
+
+### Changed
+
+- Rebuild with the updated changelog; no functional changes
+
 ## 2026-11-14_fcab3a7\_\_\_2026-11-16_265505a0\_\_\_2026-11-13_b44f63e
 
 ### Added

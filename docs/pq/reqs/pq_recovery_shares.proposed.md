@@ -498,8 +498,9 @@ learning only that the vault did not open.
   other signed value carries them: the contract's quorum is a different number,
   and the owner chooses the nodes (`pq_recovery_services` § Choosing nodes).
 - **`node_set_hash`** is `SHA3-512(u8(node_threshold) || u8(n) || entry_1 || … || entry_n)`,
-  each entry `u16be(len) || utf8("<id>@<url>")`, in the order `node_set` lists
-  them. With it in the root, a guardian who rewrites `node_set` in a return
+  each entry `u16be(len) || utf8("<id>@<urls>")`, in the order `node_set` lists
+  them. `<urls>` is the node descriptor's `urls` joined by a single space, in
+  its order (`pq_recovery_node_gateway` § `node_set` carries the URLs). With it in the root, a guardian who rewrites `node_set` in a return
   fails the root check like one who rewrites a share.
 - **`split_proof`** is `[leaf_b64, …]`: all `total` leaves in index order,
   unpadded base64. A split is a handful of shares, so the list is short, and a

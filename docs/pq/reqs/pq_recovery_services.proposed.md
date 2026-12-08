@@ -19,8 +19,8 @@ They run on Railway. This requirement moves them to Elixir:
 - the relayer as its own release on its own machine;
 - the indexer, read API and notifications inside the chat release on every
   server;
-- the node as its own versioned package beside it, started only in the
-  version its operator approved (§ Versions and approval).
+- the node as its own OTP application, shipped with chat and updated with
+  it, run on a host only after its owner opted in (§ Nodes).
 
 The split follows what each one may and may not share with its copies
 elsewhere. The relayer, indexer and read API keep their request and response
@@ -53,7 +53,8 @@ under a bare `/api`.
 | `GET /recovery/api/alerts` | Notifications, in the app | The chat release |
 | `POST /recovery/api/notifications/subscriptions`, `GET …/subscriptions`, `DELETE …/subscriptions/:id` | Notifications, external channels | The chat release |
 | `GET /recovery/api/health` | Health of the relayer, or of the read API and notifications | The relayer release; the chat release |
-| `GET /recovery/node/health`, `/recovery/node/info`, `/recovery/node/shares/:id`; `POST /recovery/node/shares`, `/recovery/node/shares/:id/release` | Node | The node package, reached through the chat endpoint (below) |
+| `GET /recovery/node/health`, `/recovery/node/info`, `/recovery/node/shares/:id`; `POST /recovery/node/shares`, `/recovery/node/shares/:id/release` | Node | The node application, reached through the chat endpoint (below) |
+| `GET /recovery/tunnel` (WebSocket); `/recovery/via/:node_id/*` | Gateway to a node behind NAT | The chat release on a gateway server (`pq_recovery_node_gateway`) |
 
 The chat endpoint routes `/recovery/node/*` to the node, before its
 catch-all: forwarded to the node's localhost listener in the own-process mode,
@@ -63,7 +64,8 @@ terminating TLS itself on a device.
 
 A client keeps a base URL per service — `https://<relay host>/recovery` for
 the relayer, `https://<host>/recovery` for the read API, and a node as
-`<id>@https://<host>/recovery/node` — and the SDK and harness, which call
+`<id>@https://<host>/recovery/node`, or
+`<id>@https://<gateway>/recovery/via/<id>` behind a gateway — and the SDK and harness, which call
 `/api/...` and `/health`, `/shares` relative to a base, need no change of
 paths. Configuration keeps the TypeScript services' variables and their
 meaning, under a `RECOVERY_` prefix where a name is taken (`PORT`).
@@ -123,7 +125,8 @@ so nothing is replicated.
 - **The tables are local:** not Electric shapes, not in peer sync, not in
   `user_storage`. Per deployment: `CHAIN_ID`, `RPC_URL`,
   `SECRET_RECOVERY_ADDRESS`, `KEY_REGISTRY_ADDRESS`, `START_BLOCK`.
-- **A device with no internet runs no indexer.** It has nothing to read.
+- **A device indexes only while it has the internet** (§ On a device:
+  started by connectivity).
 
 ---
 
@@ -172,7 +175,7 @@ its id together with its shares — the threshold covers both.
 
 ### Endpoints, messages and gates
 
-The protocol is the TypeScript node's v2 with five changes, which make it v3:
+The protocol is the TypeScript node's v2 with these changes, which make it v3:
 
 - **`GET /recovery/node/info`** returns the node's descriptor (§ Choosing nodes).
 - **`GET /recovery/node/shares/:id`** answers `{version}` while the node holds a promoted
@@ -208,18 +211,19 @@ client — produces and checks exactly these:
 - **The descriptor** (`GET /recovery/node/info`) is JSON:
 
   ```json
-  {"id": "n_…", "url": "https://<host>/recovery/node", "chain": "eip155:11155111",
-   "contract": "0x…", "operator": "u_…", "code_version": "112",
-   "code_hash": "…", "issued_at": 1791200000,
+  {"id": "n_…",
+   "urls": ["https://<host>/recovery/node", "https://<gateway>/recovery/via/n_…"],
+   "chain": "eip155:11155111", "contract": "0x…", "operator": "u_…",
+   "issued_at": 1791200000,
    "node_pubkey": "0x02…", "node_sig": "0x…", "operator_sig": "<base64>"}
   ```
 
-  - `url` is canonical as in `node_set` (`pq_recovery_shares` § Re-issuing);
-    `chain` is the CAIP-2 id; `contract` is lowercase; `issued_at` is unix
-    seconds, written in the signed bytes in decimal.
-  - `code_version` and `code_hash` name the node code the operator approved
-    and the node is running (§ Versions and approval); `code_hash` is
-    lowercase hex.
+  - `urls` is a non-empty list of base URLs, each canonical as in `node_set`
+    (`pq_recovery_shares` § Re-issuing), in the owner's order of preference:
+    the node's direct URL, gateway URLs (`pq_recovery_node_gateway`), or
+    both. In the signed bytes they are joined by a single space (a URL
+    contains none). `chain` is the CAIP-2 id; `contract` is lowercase;
+    `issued_at` is unix seconds, written in the signed bytes in decimal.
   - `node_sig` is ECDSA over secp256k1 of `SHA3-256(signed bytes)` (§ Choosing
     nodes), as `r || s`, 64 bytes, low-s, `0x` hex. A client checks it under
     `node_pubkey` and that `node_pubkey` hashes to `id`.
@@ -269,32 +273,30 @@ Every BuckitUp device can run the node module, and a device belongs to its
 owner. Our own servers run nodes too.
 
 **A node needs the internet both ways.**
-- **Inbound:** clients reach it at its canonical `https://` name. A node
-  with no such name is never offered (§ Choosing nodes).
+- **Inbound:** clients reach it at one of its `urls`: its own canonical
+  `https://` name, or a gateway's (below). A node reachable at none is never
+  offered (§ Choosing nodes).
 - **Outbound:** it reads the chain. A deposit checks the round state and a
   release reads `canDecrypt`. Each answers `503` while the chain is
   unreachable.
 
-A device with no internet therefore runs no node. It would never be offered
-and could accept no deposit.
+A node on a device without the internet would never be offered and could
+accept no deposit. On a device the node therefore runs only while the device
+is online, and starts again each time the internet comes back (§ On a device:
+started by connectivity).
 
 A node that goes offline for a while keeps what it holds and serves again
 once it is back. If it is offline during a recovery round, it is absent from
 that round, and the threshold covers that (*n − k*).
 
-**A device behind NAT** has the internet but no public name. How it gets one
-is open (Open question 6). The candidates:
-- a reverse tunnel the device opens to our servers, under a name such as
-  `<id>.nodes.buckitup.xyz`;
-- a port forward with dynamic DNS and an ACME certificate, set up by the
-  owner.
-
-A tunnel through our servers learns no share and cannot impersonate the node:
-- a deposit is ECIES to the node key, and a release is ECIES to the
-  requester;
-- `node_pubkey` hashes to the `id` that the descriptor's signatures bind.
-
-What it can do is cut the node off, and log who called it and when.
+**A device behind NAT** has the internet but no public name. It opens
+outbound tunnels to one or more **gateways**, chat servers with a public name,
+and each gives the node a URL `https://<gateway>/recovery/via/<id>`. Who may
+use a gateway, the tunnel, and the rule that no gateway may cut a threshold
+are in `pq_recovery_node_gateway`. A gateway learns no share and cannot
+impersonate the node; it can cut the node off, and log who called it and
+when. A device with a port forward or a public IPv6 address lists its own URL
+instead, or beside its gateways.
 
 Two different risks bound what a node set is worth, and they have different
 answers.
@@ -310,60 +312,27 @@ operators on one cloud provider share that provider's reach, and nothing a
 node publishes proves where it runs. An owner choosing nodes should spread
 them across providers.
 
-**Who ships the code.** Every node runs code we release. A malicious release,
-once accepted, reads everything its node holds. What limits that:
-- **The node code is versioned on its own, never as part of a chat update.**
-  It is a separate package with its own version, signed and reproducible, so
-  an operator can check what they run.
-- **A node runs only the version its operator approved** (§ Versions and
-  approval). Our own servers included: no automatic switch to a new version.
-- **Rollouts are staged**, so a release reaches nodes over days, not at once.
+**Who ships the code.** Every node runs code we release, and in v1 it is
+updated with chat (or, on a device, with the firmware). A malicious release
+reads everything its node holds, and reaches every node that updates. In v1
+nothing but the threshold across operators limits that: a bad release is
+caught only once enough nodes run it. § The trust ceiling says the same of
+the host.
 
-With every node on our code, this is the remaining trust in us: a compromised
-signing key, and enough operators approving a bad release before it is caught.
-Staging and reproducibility make that slow and visible. They do not make it
-impossible. § The trust ceiling says what approval does not cover.
+**Later: code approval.** A node could run only the code its owner approved:
+the node code versioned and signed on its own, apart from chat, with
+`code_version` and `code_hash` in the descriptor's signed bytes, a loader that
+starts only the endorsed version, a published stop list and list of
+reproducible builds, and staged rollouts. Then a chat or firmware update would
+never change what a node runs. v1 leaves all of it out. The descriptor's
+signed bytes carry a format line (`buckitup/recovery-node/v1`), so adding the
+code fields is a new format, not a change of this one.
 
-### Versions and approval
-
-The chat release (and, on a device, the firmware) carries **several versions
-of the node code** — the current one and the few before it — and updates as
-often as chat does. Carrying a version does not run it. A node starts **only
-the version whose hash its owner signed**, so a chat or firmware update never
-changes what a node runs.
-
-- **The code hash** is `SHA3-256` of the version's manifest: one line
-  `<path> NUL <lowercase hex SHA3-256 of the file>` per file of the node
-  package, sorted by path, joined with `\n`. The package is every file the
-  node loads: `.beam` files, NIF shared objects (secp256k1, Keccak), `.app`
-  and configuration files, and ERTS when the package bundles it. A NIF left out
-  of the manifest is native code nobody approved.
-- **The approval is the operator's endorsement.** `code_version` and
-  `code_hash` are part of the descriptor's signed bytes (§ Choosing nodes), so
-  the one ML-DSA-87 signature the owner makes from the owner UI says both
-  "I run this node" and "it runs this code". There is no separate approval
-  record. A vouch token is not used: it is a delegable trust edge between
-  identities, and approving code is neither.
-- **The loader** (§ The loader) checks, before starting a node: the endorsement verifies under
-  the owner's card; the endorsement's `code_hash` equals the computed hash of a
-  carried version; that version is not on the stop list. Otherwise the node
-  does not start, and `/recovery/node/info` answers that no version is approved.
-- **Nothing approved, nothing runs.** A fresh device, or one whose owner never
-  opted in, starts no node.
-- **The newest endorsement wins.** A newer `issued_at` replaces an older
-  endorsement, as for any descriptor. An older endorsement of an older version
-  never restarts it, so a version once replaced cannot be rolled back to by
-  replaying its approval.
-- **The stop list** is a signed list of version hashes we publish as bad. It
-  can only stop a version, never start one, so it gives us no way to run code
-  an owner did not approve.
-- **One version runs at a time.** The share store carries a format version;
-  a newer node version migrates it forward only, and an older version refuses
-  a store newer than it knows.
-- **The owner UI** lists the carried versions with their hashes and marks the
-  ones in our published list of reproducible builds (Open question 3). How
-  the owner signs and how the signature reaches the node: § The owner's
-  endorsement.
+**Nothing opted in, nothing runs.** A node starts only once its owner has
+endorsed it (§ The owner's endorsement). A fresh device, or one whose owner
+never opted in, starts no node. The share store carries a format version; a
+newer node migrates it forward only, and an older one refuses a store newer
+than it knows.
 
 ### The owner's endorsement
 
@@ -373,32 +342,31 @@ that key. The endorsement goes over HTTP:
 
 ```
 1. GET  /recovery/node/endorsement/draft
-        → {id, url, chain, contract, node_pubkey,
-           versions: [{code_version, code_hash, stopped}], current}
-2. the owner picks a version on the screen
+        → {id, chain, contract, node_pubkey, url_candidates, current}
+2. the owner picks the urls (direct, gateways) and confirms
 3. the client builds the signed bytes itself and signs them with ML-DSA-87
 4. POST /recovery/node/endorsement
-        {operator, code_version, code_hash, issued_at, operator_sig}
-5. the loader checks, stores, switches (§ The loader)
+        {operator, urls, issued_at, operator_sig}
+5. the node checks, stores, and starts serving if it was not
 6. GET  /recovery/node/info → the descriptor with both signatures
 ```
 
-- **The owner picks the version.** The screen lists the carried versions
-  with their hashes. It marks which versions are in our list of reproducible
-  builds, which are on the stop list, and which one is running. The owner
-  chooses one explicitly. There is no "approve the latest" button, so an
-  update cannot pass through a click the owner did not think about.
 - **The client builds the bytes.** It builds the signed bytes (§ Choosing
   nodes) from the fields it shows. It never signs bytes the server prepared.
-  Otherwise a compromised chat could get a different `code_hash` signed under
-  the name of the one on screen.
+  Otherwise a compromised chat could get another node's id or a gateway the
+  owner did not pick signed under the name of the one on screen.
+- **The owner picks the URLs.** `url_candidates` offers the node's direct URL
+  if it has one and the gateways it may use (`pq_recovery_node_gateway`
+  § The descriptor names several URLs); the owner may add a gateway by URL.
+  A change of gateways is a new endorsement.
 - **The endorsement authenticates itself.** The POST needs no session and no
   proof of possession, because only the owner can produce a valid one. The
-  loader accepts it only when all of these hold:
+  node accepts it only when all of these hold:
   - `operator` is the device owner of `pq_access_gating`;
   - `operator_sig` verifies under the `sign_pkey` of that owner's card over
-    bytes built from **the node's own** id, url, chain and contract;
-  - `code_hash` is a carried version and not on the stop list;
+    bytes built from **the node's own** id, chain and contract and the
+    posted `urls`;
+  - every gateway URL in `urls` ends in the node's own id;
   - `issued_at` is newer than the stored endorsement's.
 
   Anything else is refused and changes nothing. A replayed endorsement is
@@ -406,85 +374,44 @@ that key. The endorsement goes over HTTP:
 - **Only the device owner is the operator.** An endorsement by any other
   account is refused. On our servers, the owner is the account of our set
   that owns the server, and it endorses through the same screen.
-- **A new version waits for the owner.** When a chat or firmware update
-  brings a version the owner has not approved, the owner gets an in-app
-  notice. The node keeps running the approved version until the owner picks
-  another.
 - **In the own-process mode** chat proxies both routes to the node's local
   endpoint (§ Two ways to run). The endorsement authenticates itself, so the
   proxy cannot forge or change one.
 - **Later:** an endorsed descriptor could also travel as a signed PQ record
-  through Electric. Then a node could be approved while its host is offline,
+  through Electric. Then a node could be endorsed while its host is offline,
   and clients could find nodes through a shape. Nothing in this flow depends
   on that.
 
-### The loader
-
-Every version's modules carry the version in their name, so several versions
-can be loaded side by side and one of them runs:
+### The facade
 
 ```
-Custodian.Loader                  GenServer: checks, loads, switches
-Custodian.Slot                    DynamicSupervisor: at most one child
-  └─ Custodian.V112.Supervisor    the approved version's tree
-       ├─ Custodian.V112.Store
-       └─ Custodian.V112.Api      registered as the active node
+Custodian.Supervisor              started once the owner has endorsed the node
+  ├─ Custodian.Store
+  └─ Custodian.Api
 
-ChatWeb recovery node controller → Custodian.call/2 → the active node
+ChatWeb recovery node controller → Custodian.call/2 → the node
 ```
 
-- **The prefix covers everything the node runs**, its dependencies included.
-  A version that calls a module it does not carry — chat's `Curvy`, say — runs
-  code its hash does not cover. Cryptographic dependencies (secp256k1,
-  Keccak-256, ECIES, SHA3) are vendored under the version's prefix
-  (`Custodian.V112.Secp256k1`), NIFs included: each version loads its own
-  shared object into its own prefixed module. Only OTP and ERTS are shared.
-- **Loading.** The loader reads each file of the version once, computes the
-  manifest hash from those bytes, and, if it matches the endorsement, loads the
-  same bytes with `:code.load_binary/3`. A file is never hashed and then loaded
-  again from disk, which would let it change in between. A version's files live
-  in a directory of the chat release (or of the firmware), outside the code
-  path, so nothing loads them except the loader.
-- **The active node** is registered under one local name, through a
-  `Registry` (`{:via, Registry, {Custodian.Registry, :active}}`). Not
-  `:global`: that belongs to distributed Erlang, which chat and the node do
-  not share (§ Two ways to run).
-- **The facade.** Controllers call `Custodian.call/2` and never name a version.
-  Each version implements the `Custodian.Api` behaviour with the same messages;
-  that behaviour is the contract between chat and the node, and it changes only
-  compatibly. With no active node, `Custodian.call/2` answers `503` for
-  deposits and releases, and `/info` says no version is approved.
-- **Switching.** On a newer endorsement the loader stops the running child,
-  migrates the store forward with the new version's migration, starts the new
-  tree under `Custodian.Slot` and registers it. A failed migration or start
-  leaves no node running, never the old one: the owner approved the new
-  version and the old one is replaced. The old version's modules may be
-  purged (`:code.purge/1`, `:code.delete/1`) or left loaded; their prefix keeps
-  them out of the way.
-- **Restarts.** The loader re-runs the checks on every boot from the stored
-  endorsement and the files on disk, so a change of either while the host was
-  down is caught before anything starts.
-
-In the chat-VM mode the loader runs in chat. In the own-process mode the same
-loader runs in the node's own BEAM and receives the endorsement over the local
-endpoint.
-
-The scheme gives versioning and a checked hash, not isolation: in the chat VM,
-chat can still call `Custodian.V112.Store` directly. § The trust ceiling holds
-as it is.
+Controllers call `Custodian.call/2`, which in the chat-VM mode is a function
+call and in the own-process mode an HTTP call to the node's localhost
+listener (§ Two ways to run). With no node running, it answers `503` for
+deposits and releases, and `/info` says why: not endorsed, or offline. The
+node's tree starts when a valid endorsement is stored and, on a device, the
+device is online. It starts again on every boot, and on a device on every
+return online (§ On a device: started by connectivity).
 
 ### Two ways to run
 
-The same node package runs in one of two modes, chosen per host. The approval
-and the loader are the same in both.
+The same node application runs in one of two modes, chosen per host. The
+endorsement is the same in both.
 
 | | **Own process** (our servers) | **In the chat VM** (devices) |
 |---|---|---|
-| Process | a separate BEAM running the loader, **not connected to chat by distributed Erlang** | the loader and the active version's tree in the chat VM |
+| Process | a separate BEAM running the node release, **not connected to chat by distributed Erlang** | the node's tree in the chat VM |
 | Postgres | its own connection under **its own Postgres role**, granted only its share table; chat's role cannot read that table | `Chat.Repo` |
 | Key store | the node's own CubDB file | AdminDB |
 | Talks to chat | HTTP on localhost only: the `/recovery/node/*` proxy and a local endpoint that takes the owner's endorsement | function calls |
-| What it protects | with its own OS user, a code execution in chat does not reach the shares or the key | the version and the owner's approval; no isolation from chat |
+| What it protects | with its own OS user, a code execution in chat does not reach the shares or the key | nothing; no isolation from chat |
 
 **No distributed Erlang between chat and the node.** Nodes that share a cookie
 trust each other completely: either can run any code on the other
@@ -498,11 +425,12 @@ second VM on a Raspberry Pi.
 
 ### The trust ceiling
 
-The loader is part of the chat release or the firmware, which we update. A
-malicious chat release or firmware can skip the check, start unapproved code,
-or read the share table and the key store directly. Approval protects against
-an honest release changing a node's code without its owner; it does not
-protect against a malicious release of what hosts the node.
+The node is part of the chat release or the firmware, which we update. A
+malicious chat release or firmware can change the node's code or read the
+share table and the key store directly. Code approval (§ Who runs nodes,
+Later) would protect against an honest release changing a node's code
+without its owner; nothing protects against a malicious release of what
+hosts the node.
 
 - **On our servers** the own-process mode adds isolation from chat, so a chat
   compromise alone does not reach the shares.
@@ -518,8 +446,8 @@ The owner chooses which nodes hold a secret's node half. The client offers a
 default set and checks any choice.
 
 **A node says who runs it.** `GET /recovery/node/info` returns a descriptor:
-- the node id, its URL, the chain and the contract it serves, its operator's
-  `user_hash`, the version and hash of the code it runs, and an `issued_at`;
+- the node id, its URLs, the chain and the contract it serves, its operator's
+  `user_hash`, and an `issued_at`;
 - the node's signature over all of these, by the node key. The id is derived
   from that key, so the descriptor — the operator included — is bound to the
   node, and nobody can re-endorse it;
@@ -529,11 +457,7 @@ default set and checks any choice.
   owner's verified card.
 
 Encoding: the signed bytes are the UTF-8 of
-`"buckitup/recovery-node/v1\n" || id || "\n" || url || "\n" || chain || "\n" || contract || "\n" || operator_user_hash || "\n" || code_version || "\n" || code_hash || "\n" || issued_at`.
-
-The descriptor makes the code a node runs public. The client can refuse a node
-whose `code_hash` is not in our published list of reproducible builds, or is on
-the stop list (§ Versions and approval).
+`"buckitup/recovery-node/v1\n" || id || "\n" || join(urls, " ") || "\n" || chain || "\n" || contract || "\n" || operator_user_hash || "\n" || issued_at`.
 
 A newer `issued_at` replaces an older descriptor, so a device that changes
 hands gets its new owner's. Descriptors are public metadata: the client
@@ -551,8 +475,10 @@ set we vouch for ourselves — and every other account counts as its own
 operator.
 
 **A node is offered only when** its descriptor verifies, it serves the
-secret's chain and contract, its URL is a stable `https://` name (not a
-`.local` name or a bare IP), and it answered `/recovery/node/health` recently.
+secret's chain and contract, every URL is a stable `https://` name (not a
+`.local` name or a bare IP), and it answered `/recovery/node/health` recently
+at one of them. A client calls the URLs in order and falls through to the
+next, with a new nonce (`pq_recovery_node_gateway` § The client).
 
 **The rules for any set:**
 - **Count operators, not nodes.** Three nodes of one operator are one party.
@@ -563,6 +489,9 @@ secret's chain and contract, its URL is a stable `https://` name (not a
   refuses a node whose operator includes any guardian of the same secret: the
   `user_hash` behind each accepted invitation, checked against every account
   of the node's operator.
+- **No gateway operator cuts the threshold.** Nodes reachable only through
+  one operator's gateways count as that operator's for reachability
+  (`pq_recovery_node_gateway` § Choosing gateways).
 - **A threshold of at least 2 and a spare**, suggested as 3 of 5 rather than
   3 of 3.
 
@@ -591,6 +520,74 @@ runs.
 
 What the checks cannot see is one person behind two accounts. They stop honest
 mistakes; whom to trust stays the owner's judgement.
+
+---
+
+## On a device: started by connectivity
+
+On a server the indexer, notifications and node start with the release, by
+configuration and, for the node, by its endorsement. On a device
+configuration only allows them. The indexer, notifications and an endorsed
+node run **while the device has the internet**. They start when the internet
+appears and stop when it goes. A device that never gets the internet runs
+none of them. The read API stays up regardless.
+
+- **The signal.** The platform already watches VintageNet
+  `["interface", iface, "connection"]` for `eth0` and `wlan0`
+  (`Platform.Network.IptablesMonitor`). The device is online while any
+  interface is `:internet`. The platform sends each change to chat over the
+  chat bridge as `{:platform_response, {:internet, true | false}}` on
+  `"platform->chat"`. It sends the current state again whenever chat
+  (re)subscribes, so a chat restart does not miss it.
+- **Debounced.** The interface can flap, for example while Wi-Fi roams. The
+  services start once the device has been online for a short while
+  (default 10 s) and stop once it has been offline as long (default 30 s).
+  They never start and stop on every flap.
+- **One switch.** `Chat.Recovery.Connectivity` holds the debounced state and
+  starts or stops children under a `DynamicSupervisor`: at most one indexer
+  with its notifications, at most one node, and one tunnel per gateway in
+  the node's `urls` (`pq_recovery_node_gateway` § On the device). The node
+  and its tunnels need a stored endorsement as well: online without one
+  starts no node, and an endorsement stored while offline takes effect once
+  online.
+- **The RPC can fail while the interface is up.** Being online only means
+  the device may try. An RPC error backs the indexer off (exponential, up
+  to a few minutes), and the node answers `503` for deposits and releases
+  (§ Endpoints, messages and gates). Neither stops, and neither counts the
+  error as being offline.
+
+### The indexer across offline periods
+
+- **Resumes where it stopped.** The last indexed block is stored in
+  Postgres with the events, in one transaction. Every restart goes back
+  `REORG_DEPTH` blocks (default 64) from that point and re-reads them: after
+  a reboot, after an offline period, or after a crash. Inserts are
+  idempotent, keyed by the chain, transaction hash and log index. The first
+  start reads from `START_BLOCK`.
+- **Catching up alerts nothing stale.** A device back after days re-reads
+  old events. § Only live rounds alert keeps it from sending alarms for
+  rounds that are over.
+- **The read API while offline or behind.** The read endpoints keep serving
+  what is indexed. `GET /recovery/api/health` reports `indexing` (true or
+  false), `indexed_block` and `head_block` (the last seen), so a client can
+  tell stale data from current data. A client that needs the current round
+  state reads the chain itself (§ In the app).
+
+### The node across offline periods
+
+- **Shares stay where they are.** Stopping the node stops its tree and
+  nothing else. The share table and the key store are untouched, and the
+  node serves them again once it is back online.
+- **While offline the node is down, not gone.** `/recovery/node/*` answers
+  `503`, the same as with no node running (§ The facade). A client's
+  `/recovery/node/health` check fails, so the node is not offered for new
+  backups. A holding check (`GET /recovery/node/shares/:id`) cannot reach
+  it, and the client shows the holding as unknown, not as lost.
+- **A recovery round while the device is offline** goes without this node,
+  and the threshold covers that (*n − k*, § Who runs nodes).
+- **Nonces across a stop.** Single-use nonces are stored in Postgres, not in
+  memory, so a nonce seen before a stop is still refused after it. The
+  timestamp window bounds how long they are kept.
 
 ---
 
@@ -683,12 +680,13 @@ avoids.
 - **The relayer** is its own release, with its dispatch indexer, deployed on
   its own machine.
 - **The indexer, read API and notifications** are supervised applications in
-  the chat release, started by configuration.
-- **The node** is its own package with its own version, carried in several
-  versions by the chat release and the firmware, and started by a loader only
-  in the version its operator approved (§ Versions and approval): as its own
-  process on our servers, in the chat VM on devices (§ Two ways to run). A
-  device that opts out of custody runs none.
+  the chat release. On a server, configuration starts them. On a device,
+  configuration allows them, and the indexer and notifications run while the
+  device has internet (§ On a device: started by connectivity).
+- **The node** is its own OTP application, shipped with the chat release and
+  the firmware and started once its owner endorsed it: as its own release on
+  our servers, in the chat VM on devices (§ Two ways to run), and on a device
+  only while it is online. A device that opts out of custody runs none.
 
 - **Ethereum:**
   - `curvy` (already a dependency) for secp256k1 signing and recovery;
@@ -718,6 +716,16 @@ avoids.
   returns the same JSON from the Elixir and the TypeScript indexer for every
   secret the run created.
 - **The rest:**
+  - on a device, `{:internet, true}` starts the indexer and, when endorsed,
+    the node after the debounce, and `{:internet, false}` stops both. A flap
+    shorter than the debounce changes nothing. Back online:
+    - the indexer resumes from the stored block, with no duplicate and no
+      missed event, and sends no alert for a round that closed while the
+      device was offline;
+    - the node serves the shares it held before going offline, and refuses
+      a nonce it accepted before the stop;
+  - while the device is offline, `/recovery/node/*` answers `503` and the
+    read API keeps serving, with `indexing: false` in its health;
   - two Elixir servers indexing one contract return the same `/recovery/api/alerts`
     for an owner subscribed on neither;
   - one subscription on server A, A and B both running: one Telegram message
@@ -730,23 +738,15 @@ avoids.
   - a deposit carries no plaintext share: what chat proxies and what the
     share table holds open only under the node key; a deposit whose digest
     does not match its decrypted share is refused;
-  - an endorsement is refused, and the running version kept, when it is
-    signed by an account other than the device owner, signs another node's
-    id, url, chain or contract, names a hash that is not carried or is
-    stopped, or is not newer than the stored one; an owner's valid
+  - an endorsement is refused, and the stored one kept, when it is signed by
+    an account other than the device owner, signs another node's id, chain
+    or contract, lists a gateway URL for another id, or is not newer than the stored one; an owner's valid
     endorsement is accepted without a session;
+  - no node starts without an endorsement; deposits and releases answer
+    `503`;
   - `/recovery/node/info` verifies under the node key and the operator's card, and a node
     serving another contract is not offered;
   - `GET /recovery/node/shares/:id` reports a wiped node as not holding;
-  - the loader starts no node with no endorsement, with an endorsement whose
-    `code_hash` matches no carried version, or with a version on the stop
-    list; a file of the package changed by one byte changes the hash;
-  - an older endorsement replayed after a newer one does not bring its
-    version back;
-  - two versions load side by side and only the endorsed one is registered as
-    active; a version that references a module outside its prefix, other than
-    OTP and ERTS, fails a build check;
-  - a failed migration on a switch leaves no node active, not the old version;
   - in the own-process mode, chat's Postgres role cannot read the share table,
     and chat and the node are not connected by distributed Erlang;
   - a relayer restart in the middle of a batch leaves no nonce gap and no
@@ -765,11 +765,11 @@ made again on v3.
 2. **The TypeScript backend stays on Railway as it is**, relayer, indexer and
    notifications together: it is one process with one key, and it is not
    split.
-3. **Node protocol v3** in the SDK (messages, ECIES deposit and release, `/info` with
-   `code_version` and `code_hash` in its signed bytes), the harness, and the
-   Elixir node package with its loader. Elixir nodes go up on our servers and
-   operators' devices, each started in the version its operator approved; the
-   TypeScript nodes are retired.
+3. **Node protocol v3** in the SDK (messages, ECIES deposit and release,
+   `/info` with the endorsed descriptor and its `urls`, falling through the
+   URLs), the harness, and the Elixir node
+   application. Elixir nodes go up on our servers and operators' devices, each
+   started once its operator endorsed it; the TypeScript nodes are retired.
 4. **Indexer, read API and notifications** in the chat release on every
    server. The TypeScript backend's notifications are switched off at the same
    moment: its Telegram token removed and its subscriptions deleted, so no
@@ -791,25 +791,17 @@ Proposed.
    but the owner should be told which secrets lose a node. That needs the
    device to know its depositors, which today it knows only as wallet
    addresses.
-3. **The list of reproducible builds and the stop list:** where we publish
-   them, who signs them, and how the client and the owner UI fetch and check
-   them.
-4. **The share table and storage units.** In the chat-VM mode the node writes
+3. **The share table and storage units.** In the chat-VM mode the node writes
    through `Chat.Repo`, the `Default` unit. Open: what happens to the share
    table on `Default.switch_to/1` and when a drive is pulled, and which `Link`
    plans carry it — main and backup only, never cargo or onliners — or none.
-5. **Which contract and chain.** The pinned contracts `main` lacks the open
+4. **Which contract and chain.** The pinned contracts `main` lacks the open
    contracts v2 PR, the acceptance runs on OP Mainnet and the descriptor
    example names Sepolia. Open: the contract revision the services follow, and
    whether one server indexes and serves one chain and contract or several.
-6. **How a device behind NAT gets a canonical name.** Open:
-   - a reverse tunnel through our servers or the owner's own port forward,
-     or both;
-   - how the device obtains and renews the name and the certificate;
-   - whether the client counts nodes reached through one tunnel provider as
-     sharing a point of failure. Those nodes have different operators, so
-     the provider cannot read their shares, but it can take them all offline
-     at once. The operator rules (§ Choosing nodes) do not see that.
+
+How a device behind NAT gets reached, once an open question here, is
+answered by `pq_recovery_node_gateway`.
 
 ## References
 
@@ -819,6 +811,8 @@ Proposed.
   on the same host, behind the same PoP.
 - [PQ access gating](pq_access_gating.done.md) — the server identity
   and AdminDB that the node module uses.
+- [PQ Recovery Node Gateway](pq_recovery_node_gateway.proposed.md) — how a
+  node behind NAT is reached through gateways, and who may use a gateway.
 
 **The TypeScript services this port follows** (private,
 `Community-secret-sharing`), pinned to the revisions this document was

@@ -1,0 +1,76 @@
+defmodule Chat.Recovery.Eth.Rpc do
+  @moduledoc """
+  The Ethereum JSON-RPC reads the recovery services make: `eth_blockNumber`,
+  `eth_getLogs`, `eth_call`.
+
+  Two failures, kept apart so a caller can tell the chain's answer from its
+  absence (and answer `503` on the latter):
+
+    * `{:error, :unreachable}` — no JSON-RPC answer: transport error, timeout,
+      non-200 status, a body that is not a JSON-RPC response;
+    * `{:error, {:rpc, code, message}}` — the node answered with an error
+      object (a revert included).
+
+  `opts` go to `Req` (e.g. `receive_timeout:`, `plug:` in tests).
+  """
+
+  @defaults [receive_timeout: 10_000, retry: false]
+
+  @type error :: {:error, :unreachable | {:rpc, integer(), String.t()}}
+
+  @doc "The latest block number."
+  @spec block_number(String.t(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def block_number(url, opts \\ []) do
+    with {:ok, quantity} <- request(url, "eth_blockNumber", [], opts) do
+      {:ok, from_quantity(quantity)}
+    end
+  end
+
+  @doc """
+  Raw logs in the block range `from..to` (inclusive) of `addresses`,
+  optionally filtered by `topics` (JSON-RPC topic filter, `0x` hex).
+  """
+  @spec get_logs(String.t(), Range.t(), [String.t()], list(), keyword()) ::
+          {:ok, [map()]} | error()
+  def get_logs(url, from..to//_, addresses, topics \\ [], opts \\ []) do
+    filter = %{
+      "fromBlock" => to_quantity(from),
+      "toBlock" => to_quantity(to),
+      "address" => addresses,
+      "topics" => topics
+    }
+
+    request(url, "eth_getLogs", [filter], opts)
+  end
+
+  @doc "`eth_call` of `data` (`0x` hex calldata) on `to`, at `block` (number or tag)."
+  @spec call(String.t(), String.t(), String.t(), non_neg_integer() | String.t(), keyword()) ::
+          {:ok, String.t()} | error()
+  def call(url, to, data, block \\ "latest", opts \\ []) do
+    block_tag = if is_integer(block), do: to_quantity(block), else: block
+
+    request(url, "eth_call", [%{"to" => to, "data" => data}, block_tag], opts)
+  end
+
+  defp request(url, method, params, opts) do
+    body = %{"jsonrpc" => "2.0", "id" => 1, "method" => method, "params" => params}
+
+    @defaults
+    |> Keyword.merge(opts)
+    |> Keyword.merge(url: url, json: body)
+    |> Req.post()
+    |> case do
+      {:ok, %Req.Response{status: 200, body: %{"result" => result}}} -> {:ok, result}
+      {:ok, %Req.Response{status: 200, body: %{"error" => error}}} -> rpc_error(error)
+      _ -> {:error, :unreachable}
+    end
+  end
+
+  defp rpc_error(%{"code" => code, "message" => message}) when is_integer(code),
+    do: {:error, {:rpc, code, message}}
+
+  defp rpc_error(_), do: {:error, :unreachable}
+
+  defp to_quantity(n), do: "0x" <> Integer.to_string(n, 16)
+  defp from_quantity("0x" <> hex), do: String.to_integer(hex, 16)
+end

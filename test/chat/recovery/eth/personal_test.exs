@@ -39,5 +39,12 @@ defmodule Chat.Recovery.Eth.PersonalTest do
     assert {:error, :invalid_signature} = Personal.recover_address(@message, "0xzz")
   end
 
+  test "rejects a signature whose r is not the x of a point on the curve" do
+    for v <- [27, 28] do
+      assert {:error, :invalid_signature} =
+               Personal.recover_address(@message, <<5::256, 1::256, v>>)
+    end
+  end
+
   defp raw_signature, do: @signature |> String.trim_leading("0x") |> Base.decode16!(case: :lower)
 end

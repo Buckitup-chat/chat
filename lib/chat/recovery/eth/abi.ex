@@ -95,13 +95,9 @@ defmodule Chat.Recovery.Eth.Abi do
   end
 
   @doc "The contract's `RoundState` enum member for the `uint8` `roundState` returns."
-  @spec round_state(non_neg_integer()) :: {:ok, atom()} | {:error, :unknown_round_state}
-  def round_state(value) do
-    case Enum.at(@round_states, value) do
-      nil -> {:error, :unknown_round_state}
-      state -> {:ok, state}
-    end
-  end
+  @spec round_state(integer()) :: {:ok, atom()} | {:error, :unknown_round_state}
+  def round_state(value) when value in 0..4//1, do: {:ok, Enum.at(@round_states, value)}
+  def round_state(_), do: {:error, :unknown_round_state}
 
   defp quantity("0x" <> hex), do: String.to_integer(hex, 16)
 

@@ -8,6 +8,7 @@ defmodule Chat.Recovery.Eth.Personal do
   alias Chat.Recovery.Eth.Abi.Codec
   alias Chat.Recovery.Eth.Keccak
 
+  @p 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
   @n 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
   @doc "The EIP-191 digest of `message`: Keccak-256 of the prefixed message."
@@ -25,7 +26,8 @@ defmodule Chat.Recovery.Eth.Personal do
   @spec recover_public_key(binary(), binary()) :: {:ok, <<_::520>>} | {:error, :invalid_signature}
   def recover_public_key(message, signature) do
     with {:ok, r, s, recid} <- parse_signature(signature),
-         %Curvy.Key{} = key <- recover(r, s, recid, hash(message)) do
+         %Curvy.Key{} = key <- recover(r, s, recid, hash(message)),
+         true <- on_curve?(key) do
       {:ok, Curvy.Key.to_pubkey(key, compressed: false)}
     else
       _ -> {:error, :invalid_signature}
@@ -68,4 +70,8 @@ defmodule Chat.Recovery.Eth.Personal do
   rescue
     _ -> :error
   end
+
+  # Curvy does not check that a point with x = `r` exists; when none does, it
+  # recovers a key that is not on the curve either.
+  defp on_curve?(%Curvy.Key{point: %{x: x, y: y}}), do: rem(y * y - x * x * x - 7, @p) == 0
 end

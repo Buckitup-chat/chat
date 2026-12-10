@@ -56,6 +56,34 @@ defmodule Chat.Recovery.Eth.AbiTest do
     assert {:error, :malformed} = Abi.decode_log(%{raw | "topics" => Enum.take(raw["topics"], 1)})
   end
 
+  for {reason, byte} <- [{"not UTF-8", 0xFF}, {"with a NUL byte", 0}] do
+    @byte byte
+    test "a log whose label is #{reason} is malformed" do
+      %{"raw" => raw, "expected" => %{"args" => %{"label" => <<_, rest::binary>> = label}}} =
+        Enum.find(@fixtures, &(&1["expected"]["name"] == "SecretAdded"))
+
+      data =
+        raw["data"] |> Codec.unhex() |> :binary.replace(label, <<@byte, rest::binary>>)
+
+      assert {:ok, %Event{args: %{label: ^label}}} = Abi.decode_log(raw)
+      assert {:error, :malformed} = Abi.decode_log(%{raw | "data" => Codec.hex(data)})
+    end
+  end
+
+  test "an array longer than its data is malformed, not allocated" do
+    result = Codec.hex(<<32::256, 0xFFFFFFFFFF::256>>)
+
+    assert {:error, :malformed} = Abi.decode_result(:secret_recovery, "getSecretIds", 1, result)
+  end
+
+  test "an integer its type cannot hold is not encoded" do
+    assert_raise ArgumentError, fn -> Codec.encode([{:uint, 256}], [-1]) end
+    assert_raise ArgumentError, fn -> Codec.encode([{:uint, 8}], [256]) end
+    assert_raise ArgumentError, fn -> Codec.encode([{:int, 8}], [128]) end
+
+    assert Codec.encode([{:uint, 8}, {:int, 8}], [255, -128]) == <<255::256, -128::signed-256>>
+  end
+
   test "encodes canDecrypt calldata as ethers.js" do
     assert Abi.encode_call(:secret_recovery, "canDecrypt", [address(0xAA), bytes32(0x11)]) ==
              "0x2c988f5a" <> String.duplicate("0", 62) <> "aa" <> String.duplicate("11", 32)
@@ -66,6 +94,7 @@ defmodule Chat.Recovery.Eth.AbiTest do
     assert {:ok, 3} = Abi.decode_result(:secret_recovery, "roundState", 1, word(3))
     assert {:ok, :window} = Abi.round_state(3)
     assert {:error, :unknown_round_state} = Abi.round_state(5)
+    assert {:error, :unknown_round_state} = Abi.round_state(-1)
     assert {:error, :malformed} = Abi.decode_result(:secret_recovery, "canDecrypt", 2, "0x")
   end
 

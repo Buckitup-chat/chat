@@ -87,12 +87,24 @@ defmodule Chat.Recovery.Eth.Abi.Codec do
 
     case type do
       :bytes -> body |> binary_part(0, length) |> hex()
-      :string -> binary_part(body, 0, length)
-      {:array, inner} -> inner |> List.duplicate(length) |> decode(body)
+      :string -> body |> binary_part(0, length) |> text!()
+      {:array, inner} -> inner |> List.duplicate(array_length!(length, body)) |> decode(body)
     end
   end
 
-  @doc "ABI-encodes `values` as a sequence of `types`."
+  # Anyone can put any bytes on chain; JSON takes only UTF-8, and Postgres `text` no NUL either.
+  defp text!(string) do
+    if String.valid?(string) and not String.contains?(string, <<0>>),
+      do: string,
+      else: raise(ArgumentError, "string is not storable text")
+  end
+
+  # Checked before the list is built: the length is whatever the RPC says, and
+  # every element takes at least one 32-byte word.
+  defp array_length!(length, body) when length * 32 <= byte_size(body), do: length
+  defp array_length!(_, _), do: raise(ArgumentError, "array is longer than its data")
+
+  @doc "ABI-encodes `values` as a sequence of `types`. Raises on an integer its type cannot hold."
   @spec encode([abi_type()], [term()]) :: binary()
   def encode(types, values) do
     pairs = Enum.zip(types, values)
@@ -110,12 +122,27 @@ defmodule Chat.Recovery.Eth.Abi.Codec do
 
   defp encode_word(type, value) do
     case type do
-      {:uint, _} -> <<value::256>>
-      {:int, _} -> <<value::signed-256>>
-      :address -> <<0::96, unhex(value)::binary-size(20)>>
-      :bool -> <<if(value, do: 1, else: 0)::256>>
-      {:bytes, size} -> value |> unhex() |> then(&<<&1::binary-size(size)>>) |> pad_right()
+      {:uint, bits} ->
+        <<in_range!(value, 0..(2 ** bits - 1)//1)::256>>
+
+      {:int, bits} ->
+        <<in_range!(value, -(2 ** (bits - 1))..(2 ** (bits - 1) - 1)//1)::signed-256>>
+
+      :address ->
+        <<0::96, unhex(value)::binary-size(20)>>
+
+      :bool ->
+        <<if(value, do: 1, else: 0)::256>>
+
+      {:bytes, size} ->
+        value |> unhex() |> then(&<<&1::binary-size(size)>>) |> pad_right()
     end
+  end
+
+  defp in_range!(value, range) do
+    if value in range,
+      do: value,
+      else: raise(ArgumentError, "#{inspect(value)} does not fit #{inspect(range)}")
   end
 
   defp encode_tail(type, value) do

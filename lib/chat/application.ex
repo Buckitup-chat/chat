@@ -13,6 +13,7 @@ defmodule Chat.Application do
   alias Chat.NetworkSynchronization
   alias Chat.NetworkSynchronization.Retrieval
   alias Chat.Recovery.Config, as: RecoveryConfig
+  alias Chat.Recovery.Indexer, as: RecoveryIndexer
   alias Chat.Turn.Config, as: TurnConfig
 
   @impl true
@@ -118,6 +119,7 @@ defmodule Chat.Application do
 
   defp post_start do
     {:ok, _pid} = AdminLogger |> LoggerBackends.add()
+    RecoveryIndexer.register()
 
     Task.Supervisor.start_child(
       Chat.TaskSupervisor,

@@ -11,6 +11,20 @@ defmodule Chat.Recovery.Eth.RpcTest do
     assert {:ok, 160_601_669} = Rpc.block_number(@url, opts())
   end
 
+  test "eth_getBlockByNumber answers the block's timestamp" do
+    stub(fn %{"method" => "eth_getBlockByNumber", "params" => ["0x10", false]} ->
+      %{"result" => %{"timestamp" => "0x6553f100"}}
+    end)
+
+    assert {:ok, 1_700_000_000} = Rpc.block_timestamp(@url, 16, opts())
+  end
+
+  test "an unknown block is :unreachable" do
+    stub(fn _ -> %{"result" => nil} end)
+
+    assert {:error, :unreachable} = Rpc.block_timestamp(@url, 16, opts())
+  end
+
   test "eth_getLogs sends the range, addresses and topics" do
     stub(fn %{"method" => "eth_getLogs", "params" => [filter]} ->
       assert %{

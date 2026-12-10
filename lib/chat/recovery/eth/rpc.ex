@@ -1,7 +1,7 @@
 defmodule Chat.Recovery.Eth.Rpc do
   @moduledoc """
   The Ethereum JSON-RPC reads the recovery services make: `eth_blockNumber`,
-  `eth_getLogs`, `eth_call`.
+  `eth_getBlockByNumber`, `eth_getLogs`, `eth_call`.
 
   Two failures, kept apart so a caller can tell the chain's answer from its
   absence (and answer `503` on the latter):
@@ -33,6 +33,18 @@ defmodule Chat.Recovery.Eth.Rpc do
       {:ok, number}
     else
       _ -> {:error, :unreachable}
+    end
+  end
+
+  @doc "When block `number` was produced, in unix seconds."
+  @spec block_timestamp(String.t(), non_neg_integer(), keyword()) ::
+          {:ok, non_neg_integer()} | error()
+  def block_timestamp(url, number, opts \\ []) do
+    with {:ok, block} <- request(url, "eth_getBlockByNumber", [to_quantity(number), false], opts) do
+      case block do
+        %{"timestamp" => timestamp} -> from_quantity(timestamp)
+        _ -> {:error, :unreachable}
+      end
     end
   end
 

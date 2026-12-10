@@ -25,6 +25,17 @@ defmodule ChatWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :recovery_api do
+    plug CORSPlug, origin: "*"
+
+    plug Plug.Parsers,
+      parsers: [:json],
+      pass: ["*/*"],
+      json_decoder: Phoenix.json_library()
+
+    plug :accepts, ["json"]
+  end
+
   pipeline :electric do
     # Browsers only let cross-origin JS read response headers listed in
     # access-control-expose-headers. The Electric sync protocol is driven by
@@ -253,6 +264,25 @@ defmodule ChatWeb.Router do
   scope "/admin", ChatWeb do
     pipe_through :browser
     get "/firmware/:token", FirmwareDownloadController, :show
+  end
+
+  # Must stay before the catch-all below. Services add their routes to the
+  # sub-scopes; the rest of /recovery answers JSON, never the SPA.
+  scope "/recovery", ChatWeb.Recovery do
+    pipe_through :recovery_api
+
+    # Read API and notifications
+    scope "/api" do
+    end
+
+    # Custodian node
+    scope "/node" do
+    end
+
+    # Gateway to nodes behind NAT: /tunnel and /via/:node_id/*path
+
+    options "/*path", NotFoundController, :options
+    match :*, "/*path", NotFoundController, :show
   end
 
   scope "/app", ChatWeb do

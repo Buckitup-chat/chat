@@ -6,10 +6,11 @@ defmodule Chat.Recovery.Eth.Rpc do
   Two failures, kept apart so a caller can tell the chain's answer from its
   absence (and answer `503` on the latter):
 
-    * `{:error, :unreachable}` — no JSON-RPC answer: transport error, timeout,
-      non-200 status, a body that is not a JSON-RPC response;
+    * `{:error, :unreachable}` — no usable JSON-RPC answer: transport error,
+      timeout, a body that is not a JSON-RPC response, a result that is not
+      what the method returns;
     * `{:error, {:rpc, code, message}}` — the node answered with an error
-      object (a revert included).
+      object (a revert included), whatever the HTTP status.
 
   `opts` go to `Req` (e.g. `receive_timeout:`, `plug:` in tests).
   """
@@ -22,7 +23,16 @@ defmodule Chat.Recovery.Eth.Rpc do
   @spec block_number(String.t(), keyword()) :: {:ok, non_neg_integer()} | error()
   def block_number(url, opts \\ []) do
     with {:ok, quantity} <- request(url, "eth_blockNumber", [], opts) do
-      {:ok, from_quantity(quantity)}
+      from_quantity(quantity)
+    end
+  end
+
+  defp from_quantity(quantity) do
+    with "0x" <> hex <- quantity,
+         {number, ""} when number >= 0 <- Integer.parse(hex, 16) do
+      {:ok, number}
+    else
+      _ -> {:error, :unreachable}
     end
   end
 
@@ -61,7 +71,7 @@ defmodule Chat.Recovery.Eth.Rpc do
     |> Req.post()
     |> case do
       {:ok, %Req.Response{status: 200, body: %{"result" => result}}} -> {:ok, result}
-      {:ok, %Req.Response{status: 200, body: %{"error" => error}}} -> rpc_error(error)
+      {:ok, %Req.Response{body: %{"error" => error}}} -> rpc_error(error)
       _ -> {:error, :unreachable}
     end
   end
@@ -72,5 +82,4 @@ defmodule Chat.Recovery.Eth.Rpc do
   defp rpc_error(_), do: {:error, :unreachable}
 
   defp to_quantity(n), do: "0x" <> Integer.to_string(n, 16)
-  defp from_quantity("0x" <> hex), do: String.to_integer(hex, 16)
 end

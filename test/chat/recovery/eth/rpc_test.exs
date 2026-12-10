@@ -43,13 +43,32 @@ defmodule Chat.Recovery.Eth.RpcTest do
              Rpc.call(@url, "0xc0", "0xd0", "latest", opts())
   end
 
+  test "a JSON-RPC error on a non-200 status is still the node's answer" do
+    Req.Test.stub(__MODULE__, fn conn ->
+      conn
+      |> Plug.Conn.put_status(400)
+      |> Req.Test.json(%{"error" => %{"code" => 3, "message" => "execution reverted"}})
+    end)
+
+    assert {:error, {:rpc, 3, "execution reverted"}} =
+             Rpc.call(@url, "0xc0", "0xd0", "latest", opts())
+  end
+
+  test "a block number that is not a quantity is :unreachable" do
+    for result <- [nil, 5, "12", "0x", "0xzz", "0x-1"] do
+      stub(fn _ -> %{"result" => result} end)
+
+      assert {:error, :unreachable} = Rpc.block_number(@url, opts())
+    end
+  end
+
   test "a timeout is :unreachable" do
     Req.Test.stub(__MODULE__, &Req.Test.transport_error(&1, :timeout))
 
     assert {:error, :unreachable} = Rpc.block_number(@url, opts())
   end
 
-  test "a non-200 answer or a non-JSON-RPC body is :unreachable" do
+  test "an answer without a JSON-RPC body is :unreachable" do
     Req.Test.stub(__MODULE__, &Plug.Conn.send_resp(&1, 429, "slow down"))
     assert {:error, :unreachable} = Rpc.block_number(@url, opts())
 

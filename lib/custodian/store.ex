@@ -52,6 +52,11 @@ defmodule Custodian.Store do
     |> repo().one()
   end
 
+  @doc "How many secrets the node holds a promoted share of."
+  @spec holdings_count() :: non_neg_integer()
+  def holdings_count,
+    do: from(s in Share, where: s.state == :promoted) |> repo().aggregate(:count)
+
   @doc """
   Stores the share deposited by the on-chain `owner` of the secret, in place of
   the one held and of every claim staged for it.

@@ -1,0 +1,47 @@
+defmodule ChatWeb.Router.RecoveryRoutes do
+  @moduledoc """
+  Routes of the recovery services under `/recovery` (`pq_recovery_services`).
+
+  Expanded at the top level of `ChatWeb.Router` with `recovery_routes/0`, which
+  must stay before the router's catch-all: what no service serves here answers
+  JSON, never the SPA.
+  """
+
+  defmacro recovery_routes do
+    quote do
+      pipeline :recovery_api do
+        plug CORSPlug, origin: "*"
+
+        plug Plug.Parsers,
+          parsers: [:json],
+          pass: ["*/*"],
+          json_decoder: Phoenix.json_library()
+
+        plug :accepts, ["json"]
+      end
+
+      # Services add their routes to the sub-scopes
+      scope "/recovery", ChatWeb.Recovery do
+        pipe_through :recovery_api
+
+        # Read API and notifications
+        scope "/api" do
+        end
+
+        # Custodian node
+        scope "/node" do
+          get "/health", NodeController, :health
+          get "/info", NodeController, :info
+          post "/shares", NodeController, :deposit
+          get "/shares/:id", NodeController, :holding
+          post "/shares/:id/release", NodeController, :release
+        end
+
+        # Gateway to nodes behind NAT: /tunnel and /via/:node_id/*path
+
+        options "/*path", NotFoundController, :options
+        match :*, "/*path", NotFoundController, :show
+      end
+    end
+  end
+end

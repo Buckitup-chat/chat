@@ -2,6 +2,7 @@ defmodule ChatWeb.Router do
   use ChatWeb, :router
 
   import ChatWeb.Router.ElectricLiveRoutes
+  import ChatWeb.Router.RecoveryRoutes
 
   pipeline :browser do
     plug :accepts, ["html"]
@@ -19,17 +20,6 @@ defmodule ChatWeb.Router do
 
     plug Plug.Parsers,
       parsers: [:urlencoded, :multipart, :json],
-      pass: ["*/*"],
-      json_decoder: Phoenix.json_library()
-
-    plug :accepts, ["json"]
-  end
-
-  pipeline :recovery_api do
-    plug CORSPlug, origin: "*"
-
-    plug Plug.Parsers,
-      parsers: [:json],
       pass: ["*/*"],
       json_decoder: Phoenix.json_library()
 
@@ -266,24 +256,8 @@ defmodule ChatWeb.Router do
     get "/firmware/:token", FirmwareDownloadController, :show
   end
 
-  # Must stay before the catch-all below. Services add their routes to the
-  # sub-scopes; the rest of /recovery answers JSON, never the SPA.
-  scope "/recovery", ChatWeb.Recovery do
-    pipe_through :recovery_api
-
-    # Read API and notifications
-    scope "/api" do
-    end
-
-    # Custodian node
-    scope "/node" do
-    end
-
-    # Gateway to nodes behind NAT: /tunnel and /via/:node_id/*path
-
-    options "/*path", NotFoundController, :options
-    match :*, "/*path", NotFoundController, :show
-  end
+  # Must stay before the catch-all below
+  recovery_routes()
 
   scope "/app", ChatWeb do
     pipe_through :browser

@@ -26,6 +26,15 @@ defmodule ChatWeb.Router.RecoveryRoutes do
 
         # Read API and notifications
         scope "/api" do
+          get "/health", ReadController, :health
+          get "/secrets", ReadController, :secrets
+          get "/secrets/:id", ReadController, :secret
+          get "/secrets/:id/guardians", ReadController, :guardians
+          get "/secrets/:id/shares/:stealth_address", ReadController, :share
+          get "/secrets/:id/can-decrypt", ReadController, :can_decrypt
+          get "/secrets/:id/round-state", ReadController, :round_state
+          get "/meta-address", ReadController, :meta_address
+          get "/events", ReadController, :events
         end
 
         # Custodian node

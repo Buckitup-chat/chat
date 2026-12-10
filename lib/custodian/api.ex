@@ -10,6 +10,7 @@ defmodule Custodian.Api do
   use Agent
 
   alias Chat.Recovery.Config
+  alias Custodian.Endorsement
   alias Custodian.KeyStore
   alias Custodian.Store
 
@@ -37,7 +38,10 @@ defmodule Custodian.Api do
            secrets: Store.holdings_count()
          }}
 
-      _ when op in [:info, :deposit, :release, :holding] ->
+      :info ->
+        Endorsement.descriptor()
+
+      _ when op in [:deposit, :release, :holding] ->
         {:error, :not_implemented}
     end
   end

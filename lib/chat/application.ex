@@ -119,6 +119,7 @@ defmodule Chat.Application do
 
   defp post_start do
     {:ok, _pid} = AdminLogger |> LoggerBackends.add()
+    Custodian.Runner.register()
 
     Task.Supervisor.start_child(
       Chat.TaskSupervisor,

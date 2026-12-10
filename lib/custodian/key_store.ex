@@ -30,4 +30,13 @@ defmodule Custodian.KeyStore do
 
   @doc "Opens a ciphertext encrypted to the node, see `Chat.Recovery.Ecies`."
   @callback decrypt(ciphertext :: String.t()) :: {:ok, binary()} | {:error, :invalid_ciphertext}
+
+  @doc "The stored endorsed descriptor, see `Custodian.Endorsement`."
+  @callback endorsement() :: map() | nil
+
+  @doc """
+  Stores an endorsed descriptor in place of an older one, atomically: of several
+  at once the newest stays. The caller has checked it.
+  """
+  @callback put_endorsement(endorsement :: map()) :: :ok | {:error, :not_newer}
 end

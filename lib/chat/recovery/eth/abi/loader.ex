@@ -1,7 +1,7 @@
 defmodule Chat.Recovery.Eth.Abi.Loader do
   @moduledoc """
   Reads vendored ABI JSON into the event and read-function definitions
-  `Abi.Definitions` compiles into function clauses.
+  `Abi.Definitions` embeds at compile time.
 
   Argument names become snake_case atoms (`recoveryDelay` → `:recovery_delay`).
   Only `view`/`pure` functions are kept: sending transactions is the relayer's.

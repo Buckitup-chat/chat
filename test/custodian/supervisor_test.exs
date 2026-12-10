@@ -3,6 +3,8 @@ defmodule Custodian.SupervisorTest do
 
   use ChatWeb.DataCase, async: false
 
+  import Chat.Test.RecoveryNodeFixtures
+
   alias Chat.AdminDb
   alias Chat.Storage.Unit
   alias Custodian.Api
@@ -13,10 +15,7 @@ defmodule Custodian.SupervisorTest do
   @key :recovery_node_key
   @depositor "0x" <> String.duplicate("a", 40)
 
-  setup do
-    delete_key()
-    on_exit(&delete_key/0)
-  end
+  setup :allow_node
 
   test "starts the node with a key and answers with its id" do
     start_node()
@@ -128,6 +127,4 @@ defmodule Custodian.SupervisorTest do
 
   defp set_format(format),
     do: Repo.query!("UPDATE recovery_node_meta SET store_format = $1", [format])
-
-  defp delete_key, do: CubDB.delete(AdminDb.db(), @key)
 end

@@ -11,26 +11,78 @@ defmodule Custodian do
 
   alias Chat.Recovery.Connectivity
   alias Custodian.Api
+  alias Custodian.Endorsement
+  alias Custodian.Runner
 
-  @type op :: :health | :info | :deposit | :release | :holding
-  @type reason :: :not_endorsed | :offline
+  @type op :: :health | :info | :deposit | :release | :holding | :draft | :endorse
+  @type reason :: :disabled | :offline | :not_endorsed | :starting
 
   @doc """
   Runs `op` on the node.
 
   With no node running the answer is `{:error, :not_running, reason}`:
-  `:offline` while this device has no internet, else `:not_endorsed`.
+  - `:disabled`: the configuration does not let this host run a node;
+  - `:offline`: this device has no internet;
+  - `:not_endorsed`: the owner has not endorsed the node;
+  - `:starting`: it is endorsed and online, and not up yet.
+
+  `:draft` and `:endorse` need no running node: they are how one comes to run.
+  `:info` of a node that only lacks its endorsement answers the descriptor
+  without signatures, and the reason in it.
   """
   @spec call(op(), map()) ::
-          {:ok, map()} | {:error, :not_running, reason()} | {:error, :not_implemented}
+          {:ok, map()}
+          | {:error, :not_running, reason()}
+          | {:error, :refused, Endorsement.refusal()}
+          | {:error, :not_implemented}
   def call(op, args \\ %{}) do
-    case Api.identity() do
-      {:ok, identity} -> Api.handle(op, args, identity)
-      :error -> {:error, :not_running, not_running_reason()}
+    case op do
+      :draft -> draft()
+      :endorse -> endorse(args)
+      _ -> call_node(op, args)
     end
   end
 
-  defp not_running_reason, do: if(online?(), do: :not_endorsed, else: :offline)
+  defp draft do
+    with {:error, :disabled} <- Endorsement.draft(), do: {:error, :not_running, :disabled}
+  end
+
+  defp endorse(args) do
+    case Endorsement.accept(args) do
+      :ok ->
+        Runner.reconcile()
+        {:ok, %{status: "endorsed"}}
+
+      {:error, :disabled} ->
+        {:error, :not_running, :disabled}
+
+      {:error, refusal} ->
+        {:error, :refused, refusal}
+    end
+  end
+
+  defp call_node(op, args) do
+    case Api.identity() do
+      {:ok, identity} -> Api.handle(op, args, identity)
+      :error -> answer_not_running(op, not_running_reason())
+    end
+  end
+
+  defp answer_not_running(:info, :not_endorsed) do
+    with {:ok, descriptor} <- Endorsement.descriptor(),
+         do: {:ok, Map.put(descriptor, :reason, :not_endorsed)}
+  end
+
+  defp answer_not_running(_op, reason), do: {:error, :not_running, reason}
+
+  defp not_running_reason do
+    cond do
+      not Endorsement.allowed?() -> :disabled
+      not online?() -> :offline
+      not Endorsement.in_force?() -> :not_endorsed
+      true -> :starting
+    end
+  end
 
   # While the switch itself is down or restarting, no service runs
   defp online? do

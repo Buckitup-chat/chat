@@ -127,6 +127,29 @@ stored, a persona can have backups of its own like any account.
 
 ---
 
+## Backup file snapshot
+
+On by default. The person can turn it off when saving the file.
+
+```json
+{ "identity": { "…": "…" }, "keys": { "…": "…" },
+  "keyring": { "entries": { "<user_hash>": { "…": "an entry as in the slot" } },
+               "taken_at": 0 } }
+```
+
+- **What it holds:** the master's own keyring entries, without tombstones.
+  Entries of deeper keyrings are not copied. Each added account brings its
+  own keyring from its User Storage or from its own backup file.
+- **On restore:** every entry passes the entry checks and is merged into the
+  slot the same way as a vault copy. An entry the slot has tombstoned since
+  `taken_at` stays detached.
+- **Older clients** read `identity` and `keys` and ignore `keyring`. The
+  master is restored and the snapshot is skipped.
+- The file is no more sensitive than before. It already carries the master's
+  keys, and those open the keyring slot.
+
+---
+
 ## What comes back
 
 | Restored from | User Storage alive | User Storage lost |
@@ -142,4 +165,5 @@ stored, a persona can have backups of its own like any account.
   account is active on a device: derive, check, write.
 - After that the `personas` slot is read once and folded into the keyring;
   nothing writes it again.
-- The recovery scan stays for v1 and v2 personas.
+- Once v1 derivation is removed, the recovery scan covers v2 personas only
+  ([pq_account_seed.proposed.md](pq_account_seed.proposed.md) § Personas v1: two options).

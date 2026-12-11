@@ -67,7 +67,26 @@ flowchart TD
 - The phrase of A restores A, its personas by scan, and every v2 persona's
   seed and phrase.
 - An added account brings its own seed, if it has one; nobody can derive it.
-- v1 personas keep their keys in the keyring and have no seed and no phrase.
+
+### Personas v1: two options
+
+Personas v1 (`buckitup/persona/v1`) are in chat-frontend `main` since
+2026-12-08. Accounts themselves are not affected by either option. An account
+created before this spec has no seed and keeps working as it does: same keys,
+same card, same backups. Only the recovery phrase is unavailable to it.
+
+| | **A. Keep v1 next to v2** | **B. Drop v1 (chosen)** |
+|---|---|---|
+| New personas | v2 | v2 |
+| Existing v1 personas | Keep working. Their keys are in the keyring, and the client can still derive them | Keep working from their keyring entry, as added accounts without a seed |
+| Recovery scan when User Storage is lost | Finds v1 and v2 | Finds v2 only; a v1 persona whose keyring entry is lost is lost |
+| A v1 persona's phrase | None | None |
+| Code | Two derivations, two scans, two sets of golden vectors | One of each |
+| Order | — | Ship the keyring migration (every v1 persona gets an entry, [pq_subaccount_keys.proposed.md](pq_subaccount_keys.proposed.md) § Migration), then remove v1 derivation in a later release |
+
+B is chosen because no real user is known to have v1 personas; they exist
+on staging and in tests. If one does, B costs them only the scan fallback,
+not the persona.
 
 ---
 

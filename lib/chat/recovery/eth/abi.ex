@@ -18,8 +18,8 @@ defmodule Chat.Recovery.Eth.Abi do
   Decodes a JSON-RPC log (as `eth_getLogs` returns it) into an `Event`.
 
   `{:error, :unknown_event}` for a log neither contract emits,
-  `{:error, :malformed}` for one whose topics or data do not fit its event,
-  or that is not mined yet (no block number).
+  `{:error, :malformed}` for one whose topics or data are missing or do not fit
+  its event, or that is not mined yet (no block number).
   """
   @spec decode_log(map()) :: {:ok, Event.t()} | {:error, :unknown_event | :malformed}
   def decode_log(%{"topics" => topics, "data" => data} = log) do
@@ -28,6 +28,8 @@ defmodule Chat.Recovery.Eth.Abi do
       event -> safely(fn -> build_event(event, tl(topics), data, log) end)
     end
   end
+
+  def decode_log(_), do: {:error, :malformed}
 
   defp lookup_event(["0x" <> topic0 | _]) do
     case Base.decode16(topic0, case: :mixed) do

@@ -54,6 +54,9 @@ defmodule Chat.Recovery.Eth.AbiTest do
     assert {:error, :unknown_event} = Abi.decode_log(%{raw | "topics" => []})
     assert {:error, :malformed} = Abi.decode_log(%{raw | "data" => "0x01"})
     assert {:error, :malformed} = Abi.decode_log(%{raw | "topics" => Enum.take(raw["topics"], 1)})
+    assert {:error, :malformed} = Abi.decode_log(Map.delete(raw, "data"))
+    assert {:error, :malformed} = Abi.decode_log(Map.delete(raw, "topics"))
+    assert {:error, :malformed} = Abi.decode_log(nil)
   end
 
   for {reason, byte} <- [{"not UTF-8", 0xFF}, {"with a NUL byte", 0}] do

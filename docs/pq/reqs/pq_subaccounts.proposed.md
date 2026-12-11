@@ -19,7 +19,7 @@ The client side is specified in `chat-frontend` `docs/task-subaccounts-client.md
 |---|---|
 | **Identity** | A `user_cards` row: ML-DSA-87, ML-KEM-1024 and secp256k1 keys, `user_hash` from `sign_pkey` ([pq_user.done.md](pq_user.done.md)). Not bound to a server: the same identity can be published on any. |
 | **Master** | The account the device's passkey opens. A per-device fact: each device opens one master, and two devices of one person may open different ones. |
-| **Persona** | An identity derived from an account's keys and an index. Its account can always derive it again; no secret key of a persona is stored. |
+| **Persona** | An identity derived from an account's keys and an index. Its account can always derive it again; its keys are also kept in a keyring entry ([pq_subaccount_keys.proposed.md](pq_subaccount_keys.proposed.md)). |
 | **Added account** | An existing account whose full keys are kept in another account's keyring. |
 | **Keyring** | A User Storage slot of an account with the full keys of the accounts added to it. |
 | **The person's set** | The master, its personas, its keyring entries, and recursively the personas and keyrings of every account in it. |
@@ -122,7 +122,7 @@ salt = "buckitup/persona/v1"
 info = I2OSP(index, 4) || label                   # labels and lengths as for the notes identity
 ```
 
-- The list is the creating account's `$keyed` slot `personas`:
+- The list was the creating account's `$keyed` slot `personas` (folded into the keyring by [pq_subaccount_keys.proposed.md](pq_subaccount_keys.proposed.md)):
   `{ "personas": { "<index>": { "name": "…", "created_at": 0 } } }`.
 - **Creating needs the server:** the next index is the lowest one with
   neither a slot entry nor a card on the server; the card is published at
@@ -133,7 +133,7 @@ info = I2OSP(index, 4) || label                   # labels and lengths as for th
   server the hashes belong together; accepted.
 - A persona cannot be cut off from its account. Hiding removes it from the
   list; an identity that must leave the person is an added account instead.
-- A persona cannot become a master: it has no backups of its own.
+- A persona can become a master: its keys are kept like an added account's ([pq_subaccount_keys.proposed.md](pq_subaccount_keys.proposed.md)); a v2 persona has its own seed and phrase ([pq_account_seed.proposed.md](pq_account_seed.proposed.md)).
 
 ---
 
@@ -239,7 +239,7 @@ own server from this app is phase 3.
 ## Switching the master
 
 Per device; other devices keep their own master.
-1. The new master is an added account of the set.
+1. The new master is any identity of the set, a persona included.
 2. If the old master is not in the new master's keyring, it is added with its
    full keys.
 3. The device's vault is re-locked around the new master's keys under the

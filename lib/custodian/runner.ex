@@ -23,17 +23,17 @@ defmodule Custodian.Runner do
     start_node: &Custodian.Supervisor.start_link/0
   ]
 
-  @doc "Hands the node to the connectivity switch, which starts and stops it"
-  def register(switch \\ Connectivity),
-    do: Connectivity.register(:node, fn -> {__MODULE__, []} end, &Endorsement.in_force?/0, switch)
+  @doc """
+  The node as a service of the connectivity switch, which starts and stops it:
+  an entry of `Chat.Recovery.Connectivity.Supervisor`'s `services:`.
+  """
+  def service, do: {:node, fn -> {__MODULE__, []} end, &Endorsement.in_force?/0}
 
-  @doc "Starts the node if it may run now. One endorsed offline starts once online."
-  def reconcile do
-    Connectivity.reconcile()
-  catch
-    # The switch is down or busy: it reconciles by itself when it is back
-    :exit, reason -> ["node not started yet: ", inspect(reason)] |> log(:warning)
-  end
+  @doc """
+  Starts the node if it may run now, asynchronously. One endorsed offline
+  starts once online.
+  """
+  def reconcile, do: Connectivity.reconcile()
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 

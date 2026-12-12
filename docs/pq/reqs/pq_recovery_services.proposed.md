@@ -254,7 +254,8 @@ client — produces and checks exactly these:
   promoted share; a staged claim is not a holding and answers `404`.
 
 **Every gate of the TypeScript node stays part of the contract:**
-- a timestamp older than the window, or in the future, is refused;
+- a timestamp older than the window, or more than 30 s in the future, is
+  refused;
 - a nonce is used once;
 - a deposit is accepted only while the secret's round state is `None` or
   `Expired`;
@@ -802,6 +803,11 @@ Proposed.
    through `Chat.Repo`, the `Default` unit. Open: what happens to the share
    table on `Default.switch_to/1` and when a drive is pulled, and which `Link`
    plans carry it — main and backup only, never cargo or onliners — or none.
+   It is not only where shares live: the spent nonces sit in the same unit, so
+   after a switch a request accepted on the old unit within the window is
+   accepted again on the new one. Single use breaks across a switch. Decide
+   it with this question, before the deposit and release endpoints (#1002)
+   ship.
 4. **Which contract and chain.** The pinned contracts `main` lacks the open
    contracts v2 PR, the acceptance runs on OP Mainnet and the descriptor
    example names Sepolia. Open: the contract revision the services follow, and

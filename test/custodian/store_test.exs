@@ -27,6 +27,11 @@ defmodule Custodian.StoreTest do
       assert %Share{version: 2, share_ecies: "ecies-2"} = Store.holding(@secret_id)
     end
 
+    test "keeps a version past 32 bits" do
+      assert :ok = Store.put(@secret_id, 3_000_000_000, "ecies-big", @owner)
+      assert %Share{version: 3_000_000_000} = Store.holding(@secret_id)
+    end
+
     test "a squatter's claim, however new, does not stand in the owner's way" do
       :ok = Store.stage(@secret_id, 99, "squat", @squatter)
 

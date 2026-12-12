@@ -15,7 +15,7 @@ defmodule Chat.Repo.Migrations.CreateRecoveryNodeStore do
       secret_id    TEXT        NOT NULL,
       state        TEXT        NOT NULL,
       depositor    TEXT        NOT NULL,
-      version      INTEGER     NOT NULL,
+      version      BIGINT      NOT NULL,
       share_ecies  TEXT        NOT NULL,
       inserted_at  TIMESTAMPTZ NOT NULL,
       PRIMARY KEY (secret_id, state, depositor),
@@ -43,7 +43,8 @@ defmodule Chat.Repo.Migrations.CreateRecoveryNodeStore do
     execute("""
     CREATE TABLE recovery_node_meta (
       id            BOOLEAN NOT NULL PRIMARY KEY DEFAULT true CHECK (id),
-      store_format  INTEGER NOT NULL
+      store_format  INTEGER NOT NULL,
+      swept_before  BIGINT  NOT NULL DEFAULT 0
     )
     """)
 

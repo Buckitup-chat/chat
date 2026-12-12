@@ -40,6 +40,26 @@ defmodule Custodian.StoreNonceTest do
     assert {:error, :stale} = Store.claim_nonce("first", now)
   end
 
+  test "a ts up to 30 s ahead of the node is in the window" do
+    now = TimeKeeper.now_unix()
+
+    assert :ok = Store.claim_nonce("ahead", now + 30)
+    assert {:error, :future} = Store.claim_nonce("too-far", now + 31)
+  end
+
+  test "a swept nonce stays refused after the clock goes back" do
+    now = TimeKeeper.now_unix()
+    :ok = Store.claim_nonce("first", now)
+
+    set_time(now + @window + 5)
+    :ok = Store.claim_nonce("second", now + @window)
+
+    set_time(now)
+
+    assert [%Nonce{nonce: "second"}] = Repo.all(Nonce)
+    assert {:error, :stale} = Store.claim_nonce("first", now)
+  end
+
   for {name, drift} <- [{"behind", -86_400}, {"ahead of", 86_400}] do
     @drift drift
     test "with TimeKeeper #{name} the system clock a nonce in the window is not swept" do

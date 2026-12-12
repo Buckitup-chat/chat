@@ -25,11 +25,18 @@ defmodule Custodian.Store do
   # How long a signed request stays valid, as in the TypeScript node
   @window 300
 
+  # How far ahead of this node's clock a request's `ts` may be
+  @skew 30
+
   @doc """
   Whether this code can use the store. Call it before the node starts.
 
   Migrations only go forward, so an older node can meet a store a newer one has
   migrated. It must not touch it.
+
+  The check holds for the unit that is `Default` when it runs. On a `Default`
+  switch `Custodian.Supervisor` (#999) must stop the node and start it again
+  through `check_format/0`.
   """
   @spec check_format() :: :ok | {:error, {:store_format, integer() | nil}}
   def check_format do
@@ -62,12 +69,12 @@ defmodule Custodian.Store do
   def put(secret_id, version, share_ecies, owner) do
     share = build(secret_id, :promoted, version, share_ecies, owner)
 
-    locked(share.secret_id, fn ->
+    locked(share.secret_id, fn repo ->
       share.secret_id
       |> promoted()
       |> or_where([s], s.secret_id == ^share.secret_id and s.depositor == ^share.depositor)
-      |> newer?(version)
-      |> if(do: {:error, :stale_version}, else: replace_all(share))
+      |> newer?(version, repo)
+      |> if(do: {:error, :stale_version}, else: replace_all(share, repo))
     end)
   end
 
@@ -79,17 +86,17 @@ defmodule Custodian.Store do
   def stage(secret_id, version, share_ecies, depositor) do
     share = build(secret_id, :staged, version, share_ecies, depositor)
 
-    locked(share.secret_id, fn ->
+    locked(share.secret_id, fn repo ->
       share.secret_id
       |> staged()
       |> where([s], s.depositor == ^share.depositor)
-      |> newer?(version)
-      |> if(do: {:error, :stale_version}, else: upsert_claim(share))
+      |> newer?(version, repo)
+      |> if(do: {:error, :stale_version}, else: upsert_claim(share, repo))
     end)
   end
 
-  defp upsert_claim(share) do
-    repo().insert!(share,
+  defp upsert_claim(share, repo) do
+    repo.insert!(share,
       on_conflict: {:replace, [:version, :share_ecies]},
       conflict_target: [:secret_id, :state, :depositor]
     )
@@ -109,15 +116,15 @@ defmodule Custodian.Store do
     secret_id = String.downcase(secret_id)
     owner = String.downcase(owner)
 
-    locked(secret_id, fn ->
-      {_count, claims} = secret_id |> staged() |> select([s], s) |> repo().delete_all()
+    locked(secret_id, fn repo ->
+      {_count, claims} = secret_id |> staged() |> select([s], s) |> repo.delete_all()
 
       with %Share{} = claim <- Enum.find(claims, &(&1.depositor == owner)),
-           false <- secret_id |> promoted() |> newer?(claim.version) do
-        replace_all(%{claim | state: :promoted})
+           {:newer, false} <- {:newer, secret_id |> promoted() |> newer?(claim.version, repo)} do
+        replace_all(%{claim | state: :promoted}, repo)
       else
         nil -> {:error, :no_claim}
-        true -> {:error, :stale_version}
+        {:newer, true} -> {:error, :stale_version}
       end
     end)
   end
@@ -128,8 +135,10 @@ defmodule Custodian.Store do
   Spends the nonce of a request signed at `ts` (unix seconds).
 
   `:stale` and `:future` refuse a `ts` outside the window, `:used` a nonce
-  spent before, also before a restart. Nonces whose `ts` left the window are
-  swept: a replay of theirs is refused as `:stale`.
+  spent before, also before a restart. A `ts` up to #{@skew} s ahead of this
+  node's clock is in the window. Nonces whose `ts` left the window are swept,
+  and the store keeps the highest cutoff it swept below: a `ts` under it is
+  `:stale`, also after a restart with an earlier clock.
   """
   @spec claim_nonce(String.t(), integer()) :: :ok | {:error, :stale | :future | :used}
   def claim_nonce(nonce, ts) do
@@ -146,11 +155,15 @@ defmodule Custodian.Store do
     age = TimeKeeper.now_unix() - ts
 
     cond do
-      age < 0 -> {:error, :future}
+      age < -@skew -> {:error, :future}
       age > @window -> {:error, :stale}
+      ts < swept_before() -> {:error, :stale}
       true -> :ok
     end
   end
+
+  defp swept_before,
+    do: from(m in "recovery_node_meta", select: m.swept_before) |> repo().one()
 
   defp insert_nonce(nonce, ts) do
     case repo().insert_all(Nonce, [%{nonce: nonce, ts: ts}], on_conflict: :nothing) do
@@ -159,9 +172,22 @@ defmodule Custodian.Store do
     end
   end
 
+  # The cutoff rises with the sweep, so a swept nonce never looks unspent
   defp sweep_nonces do
     oldest = TimeKeeper.now_unix() - @window
-    from(n in Nonce, where: n.ts < ^oldest) |> repo().delete_all()
+    repo = repo()
+
+    {:ok, :ok} =
+      repo.transaction(fn ->
+        from(n in Nonce, where: n.ts < ^oldest) |> repo.delete_all()
+
+        repo.query!(
+          "UPDATE recovery_node_meta SET swept_before = GREATEST(swept_before, $1)",
+          [oldest]
+        )
+
+        :ok
+      end)
 
     :ok
   end
@@ -185,21 +211,25 @@ defmodule Custodian.Store do
   defp staged(secret_id),
     do: from(s in Share, where: s.secret_id == ^secret_id and s.state == :staged)
 
-  defp newer?(query, version), do: query |> where([s], s.version > ^version) |> repo().exists?()
+  defp newer?(query, version, repo),
+    do: query |> where([s], s.version > ^version) |> repo.exists?()
 
-  defp replace_all(%Share{secret_id: secret_id} = share) do
-    from(s in Share, where: s.secret_id == ^secret_id) |> repo().delete_all()
-    repo().insert!(share)
+  defp replace_all(%Share{secret_id: secret_id} = share, repo) do
+    from(s in Share, where: s.secret_id == ^secret_id) |> repo.delete_all()
+    repo.insert!(share)
 
     :ok
   end
 
-  # One writer per secret: the version check and the write that follows must not interleave
+  # One writer per secret: the version check and the write that follows must not
+  # interleave. The repo is resolved once, so a Default switch can't split the work.
   defp locked(secret_id, fun) do
+    repo = repo()
+
     {:ok, result} =
-      repo().transaction(fn ->
-        repo().query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [secret_id])
-        fun.()
+      repo.transaction(fn ->
+        repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [secret_id])
+        fun.(repo)
       end)
 
     result

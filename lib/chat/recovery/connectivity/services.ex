@@ -6,10 +6,17 @@ defmodule Chat.Recovery.Connectivity.Services do
   Each service runs in its own wrapper supervisor, named by its id in a
   `Registry`, under the switch's `DynamicSupervisor`. The wrapper is
   `:temporary`: a service that crashes past its restart intensity stays down
-  until the next reconcile, so it can never take chat down with it.
+  until the next reconcile (the switch reconciles every minute), so it can
+  never take chat down with it.
+
+  Starts and stops run inside the switch, so a service must start quickly (slow
+  work goes to `handle_continue/2`) and must stop within 15 s, after which it
+  is killed.
   """
 
   use Toolbox.OriginLog
+
+  @stop_within :timer.seconds(15)
 
   @doc "Starts the services that should run and stops those that should not"
   def reconcile(names, online?) do
@@ -43,7 +50,8 @@ defmodule Chat.Recovery.Connectivity.Services do
         {Supervisor, :start_link,
          [[spec], [strategy: :one_for_one, name: {:via, Registry, {names.registry, id}}]]},
       type: :supervisor,
-      restart: :temporary
+      restart: :temporary,
+      shutdown: @stop_within
     }
   end
 
@@ -71,6 +79,13 @@ defmodule Chat.Recovery.Connectivity.Services do
     |> :ets.insert({id, child_spec_fun, condition_fun})
   end
 
+  def register_all(names, services) do
+    services
+    |> Enum.each(fn {id, child_spec_fun, condition_fun} ->
+      register(names, id, child_spec_fun, condition_fun)
+    end)
+  end
+
   # Registry drops a stopped wrapper asynchronously: a dead pid is not running
   def running(names, id) do
     case Registry.lookup(names.registry, id) do
@@ -79,12 +94,17 @@ defmodule Chat.Recovery.Connectivity.Services do
     end
   end
 
-  # A registration is foreign code: a raise in it must not crash the switch
+  # A registration is foreign code: a raise, exit or throw in it must not crash
+  # the switch, which would run it again on every restart
   defp safely(id, fun) do
     {:ok, fun.()}
   rescue
     e ->
       ["registration ", inspect(id), " raised: ", Exception.message(e)] |> log(:error)
+      :error
+  catch
+    kind, reason ->
+      ["registration ", inspect(id), " ", inspect(kind), ": ", inspect(reason)] |> log(:error)
       :error
   end
 end

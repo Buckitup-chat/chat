@@ -5,6 +5,11 @@ defmodule Chat.Recovery.Connectivity.Supervisor do
 
   The registrations table is owned by this supervisor, so a crash of the switch
   keeps them. `:rest_for_one`: a restarted switch reconciles the services again.
+
+  `services:` is the static list of `{id, child_spec_fun, condition_fun}`, put
+  into the table on every start, so a restart of the whole tree keeps them too.
+  Registrations made later with `Chat.Recovery.Connectivity.register/4` do not
+  survive that.
   """
 
   use Supervisor
@@ -20,8 +25,10 @@ defmodule Chat.Recovery.Connectivity.Supervisor do
 
   @impl true
   def init(opts) do
+    {services, opts} = Keyword.pop(opts, :services, [])
     names = opts |> Keyword.get(:name, Connectivity) |> Services.names()
     Services.create_table(names)
+    Services.register_all(names, services)
 
     [
       {Registry, keys: :unique, name: names.registry},

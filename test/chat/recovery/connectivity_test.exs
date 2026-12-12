@@ -1,12 +1,11 @@
 defmodule Chat.Recovery.ConnectivityTest do
-  # Broadcasts on the shared platform topics
+  # The switches ask on the shared platform topic
   use ExUnit.Case, async: false
 
   alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Connectivity.Services
   alias Phoenix.PubSub
 
-  @incoming_topic Application.compile_env!(:chat, :topic_from_platform)
   @outgoing_topic Application.compile_env!(:chat, :topic_to_platform)
 
   @online_after 50
@@ -28,7 +27,7 @@ defmodule Chat.Recovery.ConnectivityTest do
     end
 
     test "{:internet, true} starts services after the debounce, not before", %{name: name} do
-      PubSub.broadcast(Chat.PubSub, @incoming_topic, {:platform_response, {:internet, true}})
+      internet(name, true)
 
       refute_receive {:started, :svc}, @online_after - 20
       assert_receive {:started, :svc}, 200
@@ -76,12 +75,59 @@ defmodule Chat.Recovery.ConnectivityTest do
       refute running(name, :gated)
 
       Agent.update(flag, fn _ -> true end)
-      Connectivity.reconcile(name)
+      reconcile!(name)
       assert_receive {:started, :gated}
 
       Agent.update(flag, fn _ -> false end)
-      Connectivity.reconcile(name)
+      reconcile!(name)
       refute running(name, :gated)
+    end
+
+    test "a condition that exits or throws doesn't crash the switch", %{name: name} do
+      pid = Process.whereis(name)
+      register_service(name, :exits, fn -> exit(:noproc) end)
+      register_service(name, :throws, fn -> throw(:oops) end)
+      go_online!(name)
+
+      assert running(name, :svc)
+      refute running(name, :exits)
+      refute running(name, :throws)
+      assert Process.whereis(name) == pid
+    end
+  end
+
+  describe "the minute tick" do
+    test "restarts a service that died and asks the platform again", %{name: name} do
+      PubSub.subscribe(Chat.PubSub, @outgoing_topic)
+      start_switch(name, always_online: false, tick_every: 50)
+      register_service(name, :svc)
+      go_online!(name)
+      assert_receive {:started, :svc}
+      flush_asks()
+
+      name |> Services.names() |> Map.fetch!(:children) |> stop_children()
+      assert_receive {:started, :svc}, 200
+      assert_receive :internet_state, 200
+    end
+  end
+
+  defp stop_children(children) do
+    children
+    |> DynamicSupervisor.which_children()
+    |> Enum.each(fn {_, pid, _, _} -> DynamicSupervisor.terminate_child(children, pid) end)
+  end
+
+  describe "static services" do
+    @tag :capture_log
+    test "are registered at start and again after the whole tree restarts", %{name: name} do
+      supervisor = start_switch(name, always_online: true, services: [service(:static)])
+      assert_receive {:started, :static}
+
+      ref = Process.monitor(supervisor)
+      Process.exit(supervisor, :kill)
+      assert_receive {:DOWN, ^ref, _, _, _}
+
+      assert_receive {:started, :static}, 500
     end
   end
 
@@ -143,11 +189,23 @@ defmodule Chat.Recovery.ConnectivityTest do
   end
 
   defp register_service(name, id, condition \\ fn -> true end) do
+    {^id, spec, condition} = service(id, condition)
+    Connectivity.register(id, spec, condition, name)
+    reconcile!(name)
+  end
+
+  defp service(id, condition \\ fn -> true end) do
     test = self()
     start = fn -> send(test, {:started, id}) end
     spec = fn -> %{id: id, start: {Agent, :start_link, [fn -> start.() end]}} end
 
-    Connectivity.register(id, spec, condition, name)
+    {id, spec, condition}
+  end
+
+  # `reconcile/1` is a cast: a call after it returns once it is done
+  defp reconcile!(name) do
+    Connectivity.reconcile(name)
+    Connectivity.online?(name)
   end
 
   defp internet(name, up?), do: send(name, {:platform_response, {:internet, up?}})

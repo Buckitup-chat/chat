@@ -10,8 +10,12 @@ defmodule Chat.Recovery.Connectivity do
   `ask_every` ms until it answers. Each change is broadcast as
   `{:recovery_connectivity, online?}` on `topic/1`.
 
-  Services registered with `register/4` run while online and their condition
-  holds. A condition that changes while online takes effect on `reconcile/1`.
+  Services run while online and their condition holds. They come from the
+  `services:` list of `Chat.Recovery.Connectivity.Supervisor` or from
+  `register/4`. A condition that changes takes effect on `reconcile/1`, and
+  every `tick_every` ms (1 min) the switch reconciles by itself, which also
+  restarts a service that died. On a device the same tick asks the platform
+  again, so a lost change broadcast doesn't leave the state stale.
 
   On a server (`:host` target or `always_online: true`) it is online from boot
   and ignores the signal. Only the platform signal changes the state: an RPC
@@ -32,6 +36,7 @@ defmodule Chat.Recovery.Connectivity do
     online_after: :timer.seconds(10),
     offline_after: :timer.seconds(30),
     ask_every: :timer.seconds(5),
+    tick_every: :timer.minutes(1),
     always_online: Mix.target() == :host
   ]
 
@@ -44,7 +49,11 @@ defmodule Chat.Recovery.Connectivity do
 
   @doc """
   Registers a service: `child_spec_fun` returns its child spec, `condition_fun`
-  says whether it may run. Both run in the switch, so they must not call it.
+  says whether it may run. The registration is stored at once, the service
+  starts asynchronously. The caller must start after the switch's tree.
+
+  Both functions run in the switch: they must not call `online?/1`.
+  `register/4` and `reconcile/1` are casts and can be used anywhere.
   """
   def register(id, child_spec_fun, condition_fun, server \\ __MODULE__) do
     server
@@ -54,8 +63,8 @@ defmodule Chat.Recovery.Connectivity do
     reconcile(server)
   end
 
-  @doc "Re-checks every registration's condition against the current state"
-  def reconcile(server \\ __MODULE__), do: GenServer.call(server, :reconcile)
+  @doc "Re-checks every registration's condition against the current state, asynchronously"
+  def reconcile(server \\ __MODULE__), do: GenServer.cast(server, :reconcile)
 
   def topic(server \\ __MODULE__), do: "recovery_connectivity:" <> inspect(server)
 
@@ -71,6 +80,8 @@ defmodule Chat.Recovery.Connectivity do
       pending: nil,
       answered: false
     }
+
+    schedule_tick(opts)
 
     if opts.always_online do
       {:ok, %{state | online: true}, {:continue, :settled}}
@@ -106,9 +117,10 @@ defmodule Chat.Recovery.Connectivity do
   @impl true
   def handle_call(:online?, _from, state), do: {:reply, state.online, state}
 
-  def handle_call(:reconcile, _from, state) do
+  @impl true
+  def handle_cast(:reconcile, state) do
     Services.reconcile(state.names, state.online)
-    {:reply, :ok, state}
+    {:noreply, state}
   end
 
   @impl true
@@ -122,6 +134,9 @@ defmodule Chat.Recovery.Connectivity do
 
       :ask when not state.answered ->
         state |> ask_platform() |> noreply()
+
+      :tick ->
+        state |> tick() |> noreply()
 
       _ ->
         noreply(state)
@@ -153,6 +168,17 @@ defmodule Chat.Recovery.Connectivity do
 
     state
   end
+
+  # Restarts what died and, once the platform answered, asks it again
+  defp tick(state) do
+    Services.reconcile(state.names, state.online)
+    if state.answered, do: PubSub.broadcast(Chat.PubSub, @outgoing_topic, :internet_state)
+    schedule_tick(state.opts)
+
+    state
+  end
+
+  defp schedule_tick(opts), do: Process.send_after(self(), :tick, opts.tick_every)
 
   defp noreply(state), do: {:noreply, state}
 end

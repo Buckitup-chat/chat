@@ -73,6 +73,10 @@ defmodule ChatWeb.MainLive.Page.AdminPanelRouter do
       {:unmounted_main, _} ->
         socket
 
+      # For `Chat.Recovery.Connectivity`, nothing to show here
+      {:internet, _} ->
+        socket
+
       :refresh_rooms_and_users ->
         socket |> AdminPanel.refresh_rooms_and_users()
 

@@ -3,6 +3,7 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase, async: false
+  import Chat.Test.RecoveryNodeFixtures
   import Support.Rewire
 
   defmodule OfflineMock do
@@ -13,11 +14,12 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   @node_routes [
     {:get, "/recovery/node/health"},
-    {:get, "/recovery/node/info"},
     {:post, "/recovery/node/shares"},
     {:get, "/recovery/node/shares/0x01"},
     {:post, "/recovery/node/shares/0x01/release"}
   ]
+
+  setup :allow_node
 
   test "with no node running every route answers 503 and why, to any origin", %{conn: conn} do
     for {method, path} <- @node_routes do

@@ -70,6 +70,15 @@ defmodule Chat.AdminDb do
     |> CubDB.put_new(key, value)
   end
 
+  @doc """
+  Atomically replaces the value of `key`: `fun` gets the current one (`nil` if
+  there is none) and returns `{result, new_value}`.
+  """
+  def get_and_update(key, fun) do
+    db()
+    |> CubDB.get_and_update(key, fun)
+  end
+
   def file_path do
     Application.get_env(:chat, :admin_cub_db_file, @db_location)
   end

@@ -3,6 +3,8 @@ defmodule Custodian.SupervisorTest do
 
   use ChatWeb.DataCase, async: false
 
+  import Chat.Test.RecoveryNodeFixtures
+
   alias Chat.AdminDb
   alias Custodian.KeyStore
   alias Custodian.Store
@@ -10,10 +12,7 @@ defmodule Custodian.SupervisorTest do
   @key :recovery_node_key
   @depositor "0x" <> String.duplicate("a", 40)
 
-  setup do
-    delete_key()
-    on_exit(&delete_key/0)
-  end
+  setup :allow_node
 
   test "starts the node with a key and answers with its id" do
     start_supervised!(Custodian.Supervisor)
@@ -51,8 +50,4 @@ defmodule Custodian.SupervisorTest do
     assert {:error, :not_running, _} = Custodian.call(:health)
     assert nil == AdminDb.get(@key)
   end
-
-  # Helpers
-
-  defp delete_key, do: CubDB.delete(AdminDb.db(), @key)
 end

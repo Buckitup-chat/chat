@@ -85,7 +85,7 @@ defmodule Chat.Recovery.IndexerTest do
     end)
   end
 
-  describe "register" do
+  describe "as a connectivity service" do
     setup do
       on_exit(fn -> :ets.delete(Connectivity.Registrations, :indexer) end)
     end
@@ -94,7 +94,7 @@ defmodule Chat.Recovery.IndexerTest do
       for missing <- [:chain_id, :start_block] do
         put_config(%{missing => nil})
 
-        assert capture_log(fn -> Indexer.register() end) =~ "CHAIN_ID and START_BLOCK"
+        assert capture_log(&register_indexer/0) =~ "CHAIN_ID and START_BLOCK"
 
         assert %{indexing: false, indexed_block: nil, head_block: nil} == Indexer.status()
       end
@@ -105,13 +105,25 @@ defmodule Chat.Recovery.IndexerTest do
       put_config(%{rpc_url: "http://127.0.0.1:1"})
 
       capture_log(fn ->
-        Indexer.register()
+        register_indexer()
         assert %{indexing: true} = Indexer.status()
 
         put_config(%{indexer: false})
-        Connectivity.reconcile()
+        reconcile!()
         assert %{indexing: false} = Indexer.status()
       end)
+    end
+
+    defp register_indexer do
+      {id, spec, condition} = Indexer.service()
+      Connectivity.register(id, spec, condition)
+      reconcile!()
+    end
+
+    # `reconcile/1` is a cast: a call after it returns once it is done
+    defp reconcile! do
+      Connectivity.reconcile()
+      Connectivity.online?()
     end
   end
 

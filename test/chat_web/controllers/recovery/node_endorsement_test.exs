@@ -26,9 +26,6 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
 
     body = endorsement(owner, atomize(draft))
     assert %{"status" => "endorsed"} == conn |> post_endorsement(body) |> json_response(200)
-    # The switch starts the node after a cast: a call returns once it did
-    Connectivity.online?()
-    :sys.get_state(Runner)
 
     assert %{"nodeId" => id} = conn |> get("/recovery/node/health") |> json_response(200)
     assert id == draft["id"]
@@ -91,6 +88,13 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
     conn
     |> put_req_header("content-type", "application/json")
     |> post("/recovery/node/endorsement", Jason.encode!(body))
+    |> tap(fn _ -> await_node_start() end)
+  end
+
+  # The switch starts the node after a cast: these calls return once it did
+  defp await_node_start do
+    Connectivity.online?()
+    if pid = Process.whereis(Runner), do: :sys.get_state(pid)
   end
 
   defp atomize(draft),

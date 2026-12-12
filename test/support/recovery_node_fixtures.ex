@@ -26,7 +26,9 @@ defmodule Chat.Test.RecoveryNodeFixtures do
       forget_node()
       if owner, do: AdminDb.put(:pq_admin, owner)
       :persistent_term.put(Config, config)
+      # A cast: the call after it returns once the node is stopped
       Connectivity.reconcile()
+      Connectivity.online?()
     end)
   end
 

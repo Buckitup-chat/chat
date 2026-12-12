@@ -7,6 +7,7 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
   import Chat.Test.RecoveryNodeFixtures
   import Chat.Test.ReviewFixtures, only: [insert_user_card: 1]
 
+  alias Chat.Recovery.Connectivity
   alias Custodian.Descriptor
   alias Custodian.Runner
 
@@ -25,6 +26,8 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
 
     body = endorsement(owner, atomize(draft))
     assert %{"status" => "endorsed"} == conn |> post_endorsement(body) |> json_response(200)
+    # The switch starts the node after a cast: a call returns once it did
+    Connectivity.online?()
     :sys.get_state(Runner)
 
     assert %{"nodeId" => id} = conn |> get("/recovery/node/health") |> json_response(200)

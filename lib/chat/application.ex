@@ -12,7 +12,8 @@ defmodule Chat.Application do
   alias Chat.Firmware.Keys
   alias Chat.NetworkSynchronization
   alias Chat.NetworkSynchronization.Retrieval
-  alias Chat.Turn.Config
+  alias Chat.Recovery.Config, as: RecoveryConfig
+  alias Chat.Turn.Config, as: TurnConfig
 
   @impl true
   def start(_type, _args) do
@@ -20,7 +21,8 @@ defmodule Chat.Application do
     log_version()
     Keys.validate!()
     Firmware.sweep()
-    Config.setup()
+    TurnConfig.setup()
+    RecoveryConfig.setup()
 
     children =
       [

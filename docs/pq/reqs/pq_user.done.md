@@ -22,7 +22,7 @@ Secret keys never leave the Frontend. If the server is compromised, it holds no 
 | `crypt_pkey` | ~1568 bytes | ML-KEM-1024 (FIPS 203) | Post-quantum KEM encapsulation key |
 | `crypt_skey` | ~3168 bytes | ML-KEM-1024 (FIPS 203) | Post-quantum KEM decapsulation key; FE/bots only |
 | `crypt_cert` | ~4627 bytes | ML-DSA-87 signature of `crypt_pkey` | Binds encryption key to identity |
-| `contact_pkey` | 33 bytes | secp256k1 compressed | Classical key exchange (Curvy) |
+| `contact_pkey` | 33 bytes | secp256k1 compressed | Classical key exchange (`:crypto`) |
 | `contact_skey` | 32 bytes | secp256k1 | Classical private key; FE/bots only |
 | `contact_cert` | ~4627 bytes | ML-DSA-87 signature of `contact_pkey` | Binds contact key to identity |
 | `name` | text | UTF-8 | Display name |
@@ -37,7 +37,7 @@ Secret keys never leave the Frontend. If the server is compromised, it holds no 
 | Identity hash | SHA3-512 | NIST FIPS 202 | `EnigmaPq.hash/1` |
 | Signing | ML-DSA-87 | NIST FIPS 204 | `EnigmaPq.sign/2`, `EnigmaPq.verify/3` |
 | Key encapsulation | ML-KEM-1024 | NIST FIPS 203 | `EnigmaPq.encapsulate_secret/1`, `EnigmaPq.decapsulate_secret/2` |
-| Contact key exchange | secp256k1 ECDH | SEC 2 | `Enigma.compute_secret/2` (Curvy) |
+| Contact key exchange | secp256k1 ECDH | SEC 2 | `Enigma.compute_secret/2` (`:crypto`) |
 | Symmetric encryption | AES-256-GCM | NIST SP 800-38D | `EnigmaPq.aes_gcm_encrypt/2`, `EnigmaPq.aes_gcm_decrypt/2` |
 | Key derivation | HKDF-SHA3-256 | RFC 5869 | `EnigmaPq.hkdf_derive/3` |
 | HMAC (KDF PRF) | HMAC-SHA3-256 | RFC 2104 | `EnigmaPq.hmac_sha3_256/2` |

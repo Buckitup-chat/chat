@@ -88,7 +88,7 @@ defmodule Chat.MixProject do
   end
 
   defp more_application(app) do
-    update_in(app, [:extra_applications], &(&1 ++ [:curvy, :os_mon]))
+    update_in(app, [:extra_applications], &(&1 ++ [:curvy, :public_key, :os_mon]))
   end
 
   defp more_deps(deps) do

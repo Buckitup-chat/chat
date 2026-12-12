@@ -57,27 +57,50 @@ defmodule Custodian.KeyStore.AdminDbTest do
     test "writes nothing to Postgres" do
       report_queries()
       Repo.query!("SELECT 1")
-      assert_received :query
+      assert_received {:query, %{query: "SELECT 1"}}
 
       KeyStore.AdminDb.load_or_create()
       KeyStore.AdminDb.sign("message")
 
-      refute_received :query
+      assert [] == queries_with(AdminDb.get(@key))
     end
 
-    # Telemetry handlers run in the process that made the query
+    # Reports the queries of every process: other tests' background queries
+    # only matter when they carry the key
     defp report_queries do
+      handler = {__MODULE__, self()}
       test_pid = self()
-      handler = {__MODULE__, test_pid}
 
       :telemetry.attach(
         handler,
         [:chat, :repo, :query],
-        fn _, _, _, _ -> if self() == test_pid, do: send(test_pid, :query) end,
+        fn _, _, metadata, _ -> send(test_pid, {:query, metadata}) end,
         nil
       )
 
       on_exit(fn -> :telemetry.detach(handler) end)
+    end
+
+    defp queries_with(key) do
+      forms = [key, Base.encode16(key, case: :lower), Base.encode16(key)]
+
+      reported_queries()
+      |> Enum.filter(&carries?(&1, forms))
+    end
+
+    defp reported_queries do
+      receive do
+        {:query, metadata} -> [metadata | reported_queries()]
+      after
+        0 -> []
+      end
+    end
+
+    defp carries?(%{query: query, params: params}, forms) do
+      [query | params]
+      |> Enum.any?(fn value ->
+        is_binary(value) and Enum.any?(forms, &String.contains?(value, &1))
+      end)
     end
   end
 

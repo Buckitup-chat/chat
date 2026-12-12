@@ -1,8 +1,9 @@
 defmodule Custodian.KeyStore do
   @moduledoc """
   Where a custodian node keeps its secp256k1 key, and what it does with it:
-  signs its descriptors and opens the deposits encrypted to it. The private key
-  never leaves the store.
+  signs its descriptors and the gateway's challenge on each tunnel registration
+  (`pq_recovery_node_gateway`), and opens the deposits encrypted to it. The
+  private key never leaves the store.
 
   A store lives apart from the shares, so a Postgres dump alone yields nothing.
   It is on one drive only: a node restored from a backup drive has its shares
@@ -25,7 +26,13 @@ defmodule Custodian.KeyStore do
   @doc "The node's id, see `Custodian.Id`."
   @callback id() :: String.t()
 
-  @doc "ECDSA over SHA3-256 of `message`: `r‖s` with a low `s`."
+  @doc """
+  ECDSA over SHA3-256 of `message`: `r‖s` with a low `s`.
+
+  It signs whatever it is given, so `message` must start with the domain prefix
+  of what is signed (e.g. `buckitup/recovery-node/v1`). A gateway's challenge
+  passed in raw could be the bytes of a forged descriptor.
+  """
   @callback sign(message :: binary()) :: <<_::512>>
 
   @doc "Opens a ciphertext encrypted to the node, see `Chat.Recovery.Ecies`."

@@ -3,6 +3,8 @@ defmodule Custodian.KeyStore.AdminDb do
 
   @behaviour Custodian.KeyStore
 
+  use Toolbox.OriginLog
+
   alias Chat.AdminDb
   alias Chat.Recovery.Ecies
   alias Curvy.Key
@@ -12,8 +14,11 @@ defmodule Custodian.KeyStore.AdminDb do
   @impl true
   def load_or_create do
     if AdminDb.get(@key) == nil do
-      # Of two callers at once the first one's key stays
-      AdminDb.put_new(@key, Curvy.generate_key() |> Key.to_privkey())
+      # Of two callers at once the first one's key stays, and only it logs
+      case AdminDb.put_new(@key, Curvy.generate_key() |> Key.to_privkey()) do
+        :ok -> ["Recovery node key generated: ", id()] |> log(:info)
+        {:error, :exists} -> :ok
+      end
     end
 
     :ok

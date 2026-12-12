@@ -39,6 +39,9 @@ config :chat,
 
 config :chat, Chat.Db.ChangeTracker, expire_seconds: 3
 
+# The app's switch must not start registered services behind a test's back
+config :chat, Chat.Recovery.Connectivity, tick_every: :timer.hours(24)
+
 # Configure your database for testing
 config :phoenix_sync,
   env: config_env(),

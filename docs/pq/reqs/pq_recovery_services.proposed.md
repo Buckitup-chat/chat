@@ -532,13 +532,20 @@ node run **while the device has the internet**. They start when the internet
 appears and stop when it goes. A device that never gets the internet runs
 none of them. The read API stays up regardless.
 
-- **The signal.** The platform already watches VintageNet
-  `["interface", iface, "connection"]` for `eth0` and `wlan0`
-  (`Platform.Network.IptablesMonitor`). The device is online while any
-  interface is `:internet`. The platform sends each change to chat over the
-  chat bridge as `{:platform_response, {:internet, true | false}}` on
-  `"platform->chat"`. It sends the current state again whenever chat
-  (re)subscribes, so a chat restart does not miss it.
+- **The signal.** `Platform.Network.InternetMonitor` checks the internet
+  once per link, on `eth0` only (`wlan0` is the device's access point,
+  without a gateway). When eth0's `lower_up` becomes true it waits about
+  15 s, then tries well-known public hosts in turn with
+  `VintageNet.Connectivity.TCPPing`. The first that answers or refuses means
+  online. If none answers it retries a few times with backoff over the first
+  couple of minutes, then stays offline. eth0 going down means offline at
+  once. VintageNet's own `connection` is not used, because its checker
+  probes every 30 s. The platform sends each change to chat over the chat
+  bridge as `{:platform_response, {:internet, true | false}}` on
+  `"platform->chat"`, and answers chat's `:internet_state` with the current
+  state, so a chat restart does not miss it. If the router loses its uplink
+  while the cable stays plugged in, the device stays online until the link
+  drops (see below: being online only means the device may try).
 - **Debounced.** The interface can flap, for example while Wi-Fi roams. The
   services start once the device has been online for a short while
   (default 10 s) and stop once it has been offline as long (default 30 s).

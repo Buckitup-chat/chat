@@ -70,7 +70,8 @@ defmodule ChatWeb.MainLive.Page.AdminPanelRouter do
       {:internal_db_unavailable, status} ->
         socket |> AdminPanel.show_internal_db_unavailable(status)
 
-      {:unmounted_main, _} ->
+      # `:internet` is for `Chat.Recovery.Connectivity`
+      {ignored, _} when ignored in [:unmounted_main, :internet] ->
         socket
 
       :refresh_rooms_and_users ->

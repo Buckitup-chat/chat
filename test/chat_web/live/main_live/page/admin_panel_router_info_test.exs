@@ -69,11 +69,14 @@ defmodule ChatWeb.MainLive.Page.AdminPanelRouterInfoTest do
       assert %{gpio24_impedance_status: "Off"} = assigns(view)
     end
 
-    test "internal db outage shows a flash; errors and unmount are ignored", %{conn: conn} do
+    test "internal db outage shows a flash; errors, unmount and internet are ignored", %{
+      conn: conn
+    } do
       view = open_admin(conn)
 
       platform_says(view, {:error, :whatever})
       platform_says(view, {:unmounted_main, :ok})
+      platform_says(view, {:internet, true})
       platform_says(view, {:internal_db_unavailable, %{cubdb: true, pg: false}})
 
       assert %{flash: %{"error" => error}} = assigns(view)

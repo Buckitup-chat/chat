@@ -14,6 +14,7 @@ defmodule Chat.Recovery.Ecies do
   """
 
   alias Curvy.Key
+  alias Enigma.Secp256k1
 
   @p 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 
@@ -25,9 +26,10 @@ defmodule Chat.Recovery.Ecies do
   @spec encrypt(binary(), binary()) :: String.t()
   def encrypt(plaintext, recipient_pubkey) do
     {:ok, recipient} = parse_public_key(recipient_pubkey)
-    ephemeral = Curvy.generate_key()
+    {ephemeral_private, ephemeral_public} = Secp256k1.generate_keys()
+    {:ok, ephemeral} = parse_public_key(ephemeral_public)
     iv = :crypto.strong_rand_bytes(16)
-    {cipher_key, mac_key} = derive_keys(ephemeral, recipient)
+    {cipher_key, mac_key} = derive_keys(ephemeral_private, recipient)
 
     ciphertext =
       :crypto.crypto_one_time(:aes_256_cbc, cipher_key, iv, plaintext,
@@ -37,7 +39,7 @@ defmodule Chat.Recovery.Ecies do
 
     [
       iv,
-      Key.to_pubkey(ephemeral, compressed: true),
+      ephemeral_public,
       mac(mac_key, iv, ephemeral, ciphertext),
       ciphertext
     ]
@@ -56,8 +58,8 @@ defmodule Chat.Recovery.Ecies do
     with {:ok, <<iv::binary-16, ephemeral::binary-33, mac::binary-32, ciphertext::binary>>} <-
            decode_hex(hex),
          {:ok, ephemeral} <- parse_public_key(ephemeral),
-         {cipher_key, mac_key} = private_key |> Key.from_privkey() |> derive_keys(ephemeral),
-         true <- :crypto.hash_equals(mac(mac_key, iv, ephemeral, ciphertext), mac),
+         {cipher_key, mac_key} = derive_keys(private_key, ephemeral),
+         {:mac, true} <- {:mac, :crypto.hash_equals(mac(mac_key, iv, ephemeral, ciphertext), mac)},
          {:ok, plaintext} <- decipher(cipher_key, iv, ciphertext) do
       {:ok, plaintext}
     else
@@ -79,31 +81,31 @@ defmodule Chat.Recovery.Ecies do
     ErlangError -> :error
   end
 
-  # Curvy does not check that a point is on the curve. Multiplying one that is
-  # not by the private key leaks the key modulo small factors (invalid-curve attack).
+  # Returns the point uncompressed (65 bytes), as the MAC covers it. Curvy does
+  # not check that a point is on the curve; multiplying one that is not by the
+  # private key leaks the key modulo small factors (invalid-curve attack).
   defp parse_public_key(<<prefix, _::binary>> = raw)
        when (prefix in [2, 3] and byte_size(raw) == 33) or (prefix == 4 and byte_size(raw) == 65) do
     %Key{point: %{x: x, y: y}} = key = Key.from_pubkey(raw)
 
     if x < @p and y < @p and rem(y * y - x * x * x - 7, @p) == 0,
-      do: {:ok, key},
+      do: {:ok, Key.to_pubkey(key, compressed: false)},
       else: :error
   end
 
   defp parse_public_key(_), do: :error
 
   defp derive_keys(private, public) do
+    # :crypto (OpenSSL) runs the ECDH in constant time, unlike Curvy
     <<cipher_key::binary-32, mac_key::binary-32>> =
-      :crypto.hash(:sha512, Curvy.get_shared_secret(private, public))
+      private
+      |> Secp256k1.compute_secret(public)
+      |> then(&:crypto.hash(:sha512, &1))
 
     {cipher_key, mac_key}
   end
 
   defp mac(mac_key, iv, ephemeral, ciphertext) do
-    :crypto.mac(:hmac, :sha256, mac_key, [
-      iv,
-      Key.to_pubkey(ephemeral, compressed: false),
-      ciphertext
-    ])
+    :crypto.mac(:hmac, :sha256, mac_key, [iv, ephemeral, ciphertext])
   end
 end

@@ -21,6 +21,26 @@ defmodule ChatWeb.Recovery.NotFoundControllerTest do
     assert json_response(response, 404) == %{"error" => "not_found"}
   end
 
+  test "a cross-origin POST with malformed JSON answers JSON 400 with CORS", %{conn: conn} do
+    response =
+      conn
+      |> put_req_header("origin", "https://elsewhere.example")
+      |> put_req_header("content-type", "application/json")
+      |> post("/recovery/node/unknown", ~S({"a": ))
+
+    assert json_response(response, 400) == %{"error" => "malformed_body"}
+    assert get_resp_header(response, "access-control-allow-origin") == ["*"]
+  end
+
+  test "an HTML-accepting client still gets the JSON 404", %{conn: conn} do
+    response =
+      conn
+      |> put_req_header("accept", "text/html")
+      |> get("/recovery/api/anything-unknown")
+
+    assert json_response(response, 404) == %{"error" => "not_found"}
+  end
+
   test "a preflight on any recovery path allows any origin", %{conn: conn} do
     for path <- @paths do
       response =

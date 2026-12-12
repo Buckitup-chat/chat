@@ -8,11 +8,12 @@ defmodule Chat.Recovery.ConfigTest do
   @chain %{
     "RPC_URL" => "https://rpc.example",
     "SECRET_RECOVERY_ADDRESS" => "0x45907bD5636CCECE1819fCd6433DEC71C78F3BB3",
-    "KEY_REGISTRY_ADDRESS" => "0x8364c4550CA2171A9bB2277B74C8B73ae2eBF21c"
+    "KEY_REGISTRY_ADDRESS" => "0x8364c4550CA2171A9bB2277B74C8B73ae2eBF21c",
+    "CHAIN_ID" => "10"
   }
 
   @variables Map.keys(@chain) ++
-               ~W(CHAIN_ID START_BLOCK REORG_DEPTH RECOVERY_GATEWAY) ++
+               ~W(START_BLOCK REORG_DEPTH RECOVERY_GATEWAY) ++
                ~W(INDEXER_ENABLED NOTIFICATIONS_ENABLED NODE_ALLOWED)
 
   setup :restore_config
@@ -48,7 +49,7 @@ defmodule Chat.Recovery.ConfigTest do
 
     test "reads the deployment variables" do
       @chain
-      |> Map.merge(%{"CHAIN_ID" => "10", "START_BLOCK" => "157813997", "REORG_DEPTH" => "12"})
+      |> Map.merge(%{"START_BLOCK" => "157813997", "REORG_DEPTH" => "12"})
       |> setup_config()
 
       assert Config.chain_id() == 10
@@ -73,7 +74,7 @@ defmodule Chat.Recovery.ConfigTest do
   end
 
   test "a missing RPC URL or contract address disables everything" do
-    for variable <- Map.keys(@chain) do
+    for variable <- Map.keys(@chain) -- ["CHAIN_ID"] do
       @chain
       |> Map.merge(%{variable => "", "RECOVERY_GATEWAY" => "open"})
       |> setup_config()
@@ -88,11 +89,30 @@ defmodule Chat.Recovery.ConfigTest do
           {"START_BLOCK", "0"},
           {"REORG_DEPTH", "6_4"},
           {"RECOVERY_GATEWAY", "public"},
-          {"NODE_ALLOWED", "yes"}
+          {"NODE_ALLOWED", "yes"},
+          {"RPC_URL", "rpc.example"},
+          {"RPC_URL", "ftp://rpc.example"},
+          {"RPC_URL", "https://"},
+          {"SECRET_RECOVERY_ADDRESS", "0x45907bD5"},
+          {"KEY_REGISTRY_ADDRESS", "8364c4550CA2171A9bB2277B74C8B73ae2eBF21c"}
         ] do
       assert_raise ArgumentError, ~r/^#{variable} must be/, fn ->
         setup_config(%{variable => value})
       end
+    end
+  end
+
+  test "websocket RPC URLs are accepted" do
+    for url <- ["ws://rpc.example:8546", "wss://rpc.example"] do
+      @chain |> Map.put("RPC_URL", url) |> setup_config()
+
+      assert Config.rpc_url() == url
+    end
+  end
+
+  test "the chain without CHAIN_ID fails the boot" do
+    assert_raise ArgumentError, ~r/^CHAIN_ID must be set/, fn ->
+      @chain |> Map.delete("CHAIN_ID") |> setup_config()
     end
   end
 

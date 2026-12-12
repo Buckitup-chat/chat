@@ -11,22 +11,28 @@ defmodule Chat.Recovery.Config do
   | `INDEXER_ENABLED`, `NOTIFICATIONS_ENABLED`, `NODE_ALLOWED` | `true` |
 
   An empty variable counts as unset; a malformed one fails the boot with its
-  name. Without `RPC_URL` and both contract addresses every service is off,
-  whatever its own switch says.
+  name. `RPC_URL` takes an `http`, `https`, `ws` or `wss` URL with a host, the
+  addresses `0x` and 40 hex digits (no checksum check). Without `RPC_URL` and
+  both contract addresses every service is off, whatever its own switch says;
+  with them, `CHAIN_ID` is required.
   """
 
   @key __MODULE__
   @default_reorg_depth 64
   @gateway_modes %{"off" => :off, "vouched" => :vouched, "open" => :open}
   @booleans %{"true" => true, "false" => false}
+  @address ~r/^0x[0-9a-fA-F]{40}$/
+  @rpc_schemes ~W(http https ws wss)
+  @address_hint "0x and 40 hex digits"
+  @chain_keys [:rpc_url, :secret_recovery_address, :key_registry_address]
 
   @doc "Puts the per-boot config"
   def setup do
     %{
       chain_id: env_int("CHAIN_ID", nil, 1),
-      rpc_url: env("RPC_URL"),
-      secret_recovery_address: env("SECRET_RECOVERY_ADDRESS"),
-      key_registry_address: env("KEY_REGISTRY_ADDRESS"),
+      rpc_url: env_valid("RPC_URL", &rpc_url?/1, "an http, https, ws or wss URL with a host"),
+      secret_recovery_address: env_valid("SECRET_RECOVERY_ADDRESS", &address?/1, @address_hint),
+      key_registry_address: env_valid("KEY_REGISTRY_ADDRESS", &address?/1, @address_hint),
       start_block: env_int("START_BLOCK", nil, 1),
       reorg_depth: env_int("REORG_DEPTH", @default_reorg_depth, 0),
       gateway: env_choice("RECOVERY_GATEWAY", @gateway_modes, :off),
@@ -34,7 +40,14 @@ defmodule Chat.Recovery.Config do
       notifications: env_choice("NOTIFICATIONS_ENABLED", @booleans, true),
       node: env_choice("NODE_ALLOWED", @booleans, true)
     }
+    |> tap(&require_chain_id/1)
     |> then(&:persistent_term.put(@key, &1))
+  end
+
+  defp require_chain_id(%{chain_id: chain_id} = config) do
+    if is_nil(chain_id) and chain_set?(config) do
+      raise ArgumentError, "CHAIN_ID must be set when RPC_URL and both contract addresses are"
+    end
   end
 
   defp env(name) do
@@ -51,6 +64,23 @@ defmodule Chat.Recovery.Config do
     else
       nil -> default
       _ -> raise ArgumentError, "#{name} must be an integer of at least #{min}"
+    end
+  end
+
+  defp env_valid(name, valid?, hint) do
+    value = env(name)
+
+    if is_nil(value) or valid?.(value),
+      do: value,
+      else: raise(ArgumentError, "#{name} must be #{hint}")
+  end
+
+  defp address?(value), do: value =~ @address
+
+  defp rpc_url?(value) do
+    case URI.parse(value) do
+      %URI{scheme: scheme, host: host} when scheme in @rpc_schemes -> host not in [nil, ""]
+      _ -> false
     end
   end
 
@@ -75,10 +105,9 @@ defmodule Chat.Recovery.Config do
     end
   end
 
-  defp configured? do
-    [rpc_url(), secret_recovery_address(), key_registry_address()]
-    |> Enum.all?()
-  end
+  defp configured?, do: @key |> :persistent_term.get() |> chain_set?()
+
+  defp chain_set?(config), do: config |> Map.take(@chain_keys) |> Map.values() |> Enum.all?()
 
   def chain_id, do: get(:chain_id)
   def rpc_url, do: get(:rpc_url)

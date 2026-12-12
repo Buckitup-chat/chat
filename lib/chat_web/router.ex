@@ -28,12 +28,12 @@ defmodule ChatWeb.Router do
   pipeline :recovery_api do
     plug CORSPlug, origin: "*"
 
-    plug Plug.Parsers,
+    plug ChatWeb.Plugs.JsonParsers,
       parsers: [:json],
       pass: ["*/*"],
       json_decoder: Phoenix.json_library()
 
-    plug :accepts, ["json"]
+    plug :put_format, "json"
   end
 
   pipeline :electric do

@@ -69,6 +69,11 @@ defmodule Chat.Recovery.Eth.Abi do
   @spec event_topic(String.t()) :: String.t()
   def event_topic(name), do: name |> Definitions.topic0() |> Codec.hex()
 
+  @doc "Arguments of the event `name` in ABI order, as `{key, type, indexed?}`."
+  @spec event_inputs(String.t()) :: [{atom(), Codec.abi_type(), boolean()}]
+  def event_inputs(name),
+    do: name |> Definitions.topic0() |> Definitions.event() |> Map.fetch!(:inputs)
+
   @doc "Calldata (`0x` hex) for the read function `name` of `contract` with `args`."
   @spec encode_call(atom(), String.t(), list()) :: String.t()
   def encode_call(contract, name, args) do

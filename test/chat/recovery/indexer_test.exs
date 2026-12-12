@@ -14,6 +14,7 @@ defmodule Chat.Recovery.IndexerTest do
   @last RecoveryChain.last_block()
   @behind 5
   @reorg_depth 3
+  @head "0x" <> Integer.to_string(@last + @behind, 16)
 
   setup :set_req_test_to_shared
   setup :configure
@@ -71,6 +72,57 @@ defmodule Chat.Recovery.IndexerTest do
       end)
 
     assert log =~ "busy"
+  end
+
+  test "a range the RPC refuses is cut until it passes" do
+    put_config(%{start_block: @first - 3_000})
+    stub_rpc_refusing_ranges_of(500)
+
+    capture_log(fn ->
+      start_indexer()
+      wait_until_indexed!(@last)
+    end)
+
+    # 2000 and 1000 blocks are refused, then it goes on by 500
+    assert_received :refused
+    assert_received :refused
+    refute_received :refused
+  end
+
+  defp stub_rpc_refusing_ranges_of(max_blocks) do
+    test = self()
+
+    RecoveryChain.stub_answers(fn
+      %{"method" => "eth_getLogs", "params" => [%{"fromBlock" => from, "toBlock" => to}]} ->
+        if number(to) - number(from) >= max_blocks do
+          send(test, :refused)
+          %{"error" => %{"code" => -32_005, "message" => "range too wide"}}
+        else
+          %{"result" => []}
+        end
+
+      %{"method" => "eth_chainId"} ->
+        %{"result" => "0xa"}
+
+      %{"method" => "eth_blockNumber"} ->
+        %{"result" => @head}
+    end)
+  end
+
+  defp number("0x" <> hex), do: String.to_integer(hex, 16)
+
+  test "an RPC node on another chain does not move the cursor" do
+    RecoveryChain.stub(@last + @behind)
+    put_config(%{chain_id: 1})
+
+    log =
+      capture_log(fn ->
+        start_indexer()
+        Process.sleep(50)
+      end)
+
+    assert log =~ "RPC_URL is on chain 10, CHAIN_ID is 1"
+    refute_received {:read, _}
   end
 
   test "a raise in a pass, as of a database that is down, does not stop it" do

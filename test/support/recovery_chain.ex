@@ -37,6 +37,9 @@ defmodule Chat.Test.RecoveryChain do
       %{"method" => "eth_blockNumber"} ->
         %{"result" => quantity(head)}
 
+      %{"method" => "eth_chainId"} ->
+        %{"result" => quantity(deployment().chain_id)}
+
       %{"method" => "eth_getBlockByNumber", "params" => [number, false]} ->
         %{"result" => %{"timestamp" => number |> block_timestamp() |> quantity()}}
 

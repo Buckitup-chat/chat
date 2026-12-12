@@ -7,6 +7,8 @@ defmodule Chat.Recovery.Indexer.Store do
   if the Default storage unit switches in the middle of it.
   """
 
+  import Ecto.Query, only: [where: 3]
+
   alias Chat.Recovery.Indexer.Cursor
   alias Chat.Recovery.Indexer.IndexedEvent
 
@@ -26,11 +28,22 @@ defmodule Chat.Recovery.Indexer.Store do
   @spec cursor(module(), deployment()) :: Cursor.t() | nil
   def cursor(repo, deployment), do: repo.get_by(Cursor, deployment)
 
-  @doc "Stores `events` (rows of `IndexedEvent`) and moves the cursor to `indexed_block`, or neither."
-  @spec save(module(), deployment(), [map()], non_neg_integer(), non_neg_integer()) :: :ok
-  def save(repo, deployment, events, indexed_block, head_block) do
+  @doc """
+  Replaces the deployment's events in the block `range` by `events` (rows of
+  `IndexedEvent`) and moves the cursor to the range's last block, or neither.
+  Replacing, not adding: a re-read range drops what a reorg moved or removed.
+  """
+  @spec save(module(), deployment(), [map()], Range.t(), non_neg_integer()) :: :ok
+  def save(repo, deployment, events, first..indexed_block//_, head_block) do
+    addresses = [deployment.secret_recovery_address, deployment.key_registry_address]
+
     {:ok, _} =
       repo.transaction(fn ->
+        IndexedEvent
+        |> where([e], e.chain_id == ^deployment.chain_id and e.address in ^addresses)
+        |> where([e], e.block_number >= ^first and e.block_number <= ^indexed_block)
+        |> repo.delete_all()
+
         events
         |> Enum.chunk_every(@insert_batch)
         |> Enum.each(&repo.insert_all(IndexedEvent, &1, on_conflict: :nothing))

@@ -54,11 +54,14 @@ defmodule Chat.Recovery.Indexer do
     # Not asked of the process: an RPC call may keep it busy for seconds
     indexing? = Process.whereis(__MODULE__) != nil
 
+    # The database may be down or starting: the health endpoint must still answer
     with %{} = deployment <- deployment(),
-         %{indexed_block: indexed, head_block: head} <- Store.cursor(repo(), deployment) do
+         %{indexed_block: indexed, head_block: head} <-
+           safely(fn -> Store.cursor(repo(), deployment) end) do
       %{indexing: indexing?, indexed_block: indexed, head_block: head}
     else
       nil -> %{indexing: indexing?, indexed_block: nil, head_block: nil}
+      {:error, _} -> %{indexing: indexing?, indexed_block: nil, head_block: nil}
     end
   end
 
@@ -92,6 +95,8 @@ defmodule Chat.Recovery.Indexer do
       poll_every: Keyword.fetch!(opts, :poll_every),
       max_backoff: Keyword.fetch!(opts, :max_backoff),
       rewound: nil,
+      chain_checked?: false,
+      range: Reader.max_range(),
       failures: 0
     }
 
@@ -112,12 +117,47 @@ defmodule Chat.Recovery.Indexer do
   defp pass(state) do
     repo = repo()
 
-    case safely(fn -> Reader.pass(repo, state.source, state.rewound != repo) end) do
-      {:ok, :idle} -> %{state | failures: 0} |> schedule(state.poll_every)
-      {:ok, :caught_up} -> %{state | failures: 0, rewound: repo} |> schedule(state.poll_every)
-      {:ok, :behind} -> %{state | failures: 0, rewound: repo} |> schedule(0)
-      {:error, reason} -> state |> back_off(reason)
+    fn ->
+      with :ok <- check_chain(state) do
+        Reader.pass(repo, state.source, state.rewound != repo, state.range)
+      end
     end
+    |> safely()
+    |> case do
+      {:ok, :idle} ->
+        %{passed(state) | range: Reader.max_range()} |> schedule(state.poll_every)
+
+      {:ok, :caught_up} ->
+        %{passed(state) | range: Reader.max_range(), rewound: repo} |> schedule(state.poll_every)
+
+      # A range cut by a failure stays cut while catching up, so a provider's limit
+      # is not hit on every other pass, and is full again once caught up
+      {:ok, :behind} ->
+        %{passed(state) | rewound: repo} |> schedule(0)
+
+      {:error, reason} ->
+        state |> back_off(reason)
+    end
+  end
+
+  defp check_chain(%{chain_checked?: true}), do: :ok
+  defp check_chain(state), do: Reader.check_chain(state.source)
+
+  defp passed(state), do: %{state | failures: 0, chain_checked?: true}
+
+  defp back_off(%{failures: failures} = state, reason) do
+    delay = min(state.poll_every * 2 ** min(failures, 10), state.max_backoff)
+
+    ["pass failed, next in ", inspect(delay), " ms: ", inspect(reason)] |> log(:warning)
+
+    # A range the provider refuses, or too many blocks to ask the time of,
+    # would fail the same way again: halving it guarantees progress
+    %{state | failures: failures + 1, range: max(div(state.range, 2), 1)} |> schedule(delay)
+  end
+
+  defp schedule(state, delay) do
+    Process.send_after(self(), :pass, delay)
+    {:noreply, state}
   end
 
   # The database may be down, starting or not migrated yet. Crashing on it would
@@ -128,18 +168,5 @@ defmodule Chat.Recovery.Indexer do
     e -> {:error, Exception.message(e)}
   catch
     :exit, reason -> {:error, reason}
-  end
-
-  defp back_off(%{failures: failures} = state, reason) do
-    delay = min(state.poll_every * 2 ** min(failures, 10), state.max_backoff)
-
-    ["pass failed, next in ", inspect(delay), " ms: ", inspect(reason)] |> log(:warning)
-
-    %{state | failures: failures + 1} |> schedule(delay)
-  end
-
-  defp schedule(state, delay) do
-    Process.send_after(self(), :pass, delay)
-    {:noreply, state}
   end
 end

@@ -77,6 +77,46 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
     assert length(RecoveryChain.logs()) == count_events()
   end
 
+  test "a pass reads no more blocks than it is given" do
+    RecoveryChain.stub(@last + @behind)
+
+    assert {:ok, :behind} = pass(range: 10)
+    assert_received {:read, @first..to//1} when to == @first + 9
+  end
+
+  test "a re-read range replaces what a reorg moved" do
+    [moved | rest] = logs = RecoveryChain.logs()
+    RecoveryChain.stub(@last + @behind)
+    pass()
+
+    RecoveryChain.stub(@last + @behind, [%{moved | "logIndex" => "0x7fff"} | rest])
+    assert {:ok, :caught_up} = pass(rewind?: true, reorg_depth: 10_000)
+
+    assert length(logs) == count_events()
+    assert %IndexedEvent{} = Repo.get_by(IndexedEvent, log_index: 0x7FFF)
+  end
+
+  test "the block's time in the log is taken over asking for the block" do
+    logs = Enum.map(RecoveryChain.logs(), &Map.put(&1, "blockTimestamp", "0x10"))
+    RecoveryChain.stub(@last + @behind, logs)
+
+    assert {:ok, :caught_up} = pass()
+    assert Repo.exists?(IndexedEvent)
+    refute IndexedEvent |> where([e], e.block_timestamp != 16) |> Repo.exists?()
+  end
+
+  test "an RPC node on another chain is told apart" do
+    RecoveryChain.stub(@last + @behind)
+    assert :ok = Reader.check_chain(source())
+
+    assert {:error, "RPC_URL is on chain 10, CHAIN_ID is 1"} =
+             Reader.check_chain(source_expecting_chain(1))
+  end
+
+  defp source_expecting_chain(chain_id) do
+    %{source() | deployment: %{RecoveryChain.deployment() | chain_id: chain_id}}
+  end
+
   test "with no block to read it notes the head only" do
     RecoveryChain.stub(@first)
 
@@ -107,7 +147,8 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
     for logs_answer <- [
           %{"error" => %{"code" => -32_005, "message" => "too many results"}},
           %{"result" => nil},
-          %{"result" => [%{"topics" => []}]}
+          %{"result" => [%{"topics" => []}]},
+          %{"result" => [RecoveryChain.logs() |> hd() |> Map.put("blockNumber", nil)]}
         ] do
       RecoveryChain.stub_answers(fn
         %{"method" => "eth_blockNumber"} -> %{"result" => "0xffffffff"}
@@ -123,14 +164,21 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
   # Helpers
 
   defp pass(opts \\ []) do
-    source = %{
+    Reader.pass(
+      Repo,
+      source(opts),
+      Keyword.get(opts, :rewind?, false),
+      Keyword.get(opts, :range, Reader.max_range())
+    )
+  end
+
+  defp source(opts \\ []) do
+    %{
       deployment: opts |> Keyword.get(:start_block, @first) |> RecoveryChain.deployment(),
       rpc_url: "http://rpc.test",
       rpc_opts: RecoveryChain.rpc_opts(),
       reorg_depth: Keyword.get(opts, :reorg_depth, 64)
     }
-
-    Reader.pass(Repo, source, Keyword.get(opts, :rewind?, false))
   end
 
   defp cursor, do: Store.cursor(Repo, RecoveryChain.deployment())

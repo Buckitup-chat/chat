@@ -22,7 +22,8 @@ defmodule Chat.Recovery.IndexerTest do
     RecoveryChain.stub(@last + @behind)
     start_indexer()
 
-    assert_receive {:read, @first..@last//1}
+    # The first test of a run can wait for the app to warm up
+    assert_receive {:read, @first..@last//1}, 1_000
     wait_until_indexed!(@last)
 
     assert %{indexing: true, indexed_block: @last, head_block: @last + @behind} ==

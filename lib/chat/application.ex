@@ -62,7 +62,7 @@ defmodule Chat.Application do
         Chat.Turn.RateLimiter,
         Chat.Turn.AllocationTracker,
         # Recovery services follow the internet (always online on host)
-        Chat.Recovery.Connectivity.Supervisor,
+        {Chat.Recovery.Connectivity.Supervisor, services: [RecoveryIndexer.service()]},
         # Start the Endpoint (http/https)
         {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},
         # Device relay listeners are driven by platform via Chat.Turn.LanRelay
@@ -119,7 +119,6 @@ defmodule Chat.Application do
 
   defp post_start do
     {:ok, _pid} = AdminLogger |> LoggerBackends.add()
-    RecoveryIndexer.register()
 
     Task.Supervisor.start_child(
       Chat.TaskSupervisor,

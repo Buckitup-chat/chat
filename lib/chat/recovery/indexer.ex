@@ -23,18 +23,20 @@ defmodule Chat.Recovery.Indexer do
   import Chat.Db, only: [repo: 0]
 
   alias Chat.Recovery.Config
-  alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Indexer.Reader
   alias Chat.Recovery.Indexer.Store
 
   @defaults [poll_every: :timer.seconds(10), max_backoff: :timer.minutes(5)]
 
-  @doc "Hands the indexer to the connectivity switch, which starts and stops it"
-  def register do
+  @doc """
+  The indexer as a service of the connectivity switch, which starts and stops
+  it: an entry of `Chat.Recovery.Connectivity.Supervisor`'s `services:`.
+  """
+  def service do
     if Config.enabled?(:indexer) and is_nil(deployment()),
       do: "not indexing: CHAIN_ID and START_BLOCK must be set" |> log(:error)
 
-    Connectivity.register(:indexer, fn -> {__MODULE__, []} end, &runnable?/0)
+    {:indexer, fn -> {__MODULE__, []} end, &runnable?/0}
   end
 
   defp runnable?, do: Config.enabled?(:indexer) and deployment() != nil

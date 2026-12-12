@@ -15,15 +15,15 @@ Today these are TypeScript services in `Community-secret-sharing`:
   indexer, read API and notifications in one process;
 - `backitup-node`: Express on a JSON file, ~900 lines.
 
-They run on Railway. This requirement moves them to Elixir:
-- the relayer as its own release on its own machine;
+They run on Railway. This requirement moves all but the relayer to Elixir:
+- the relayer stays the TypeScript backend on Railway, as it is (§ Relayer);
 - the indexer, read API and notifications inside the chat release on every
   server;
 - the node as its own OTP application, shipped with chat and updated with
   it, run on a host only after its owner opted in (§ Nodes).
 
 The split follows what each one may and may not share with its copies
-elsewhere. The relayer, indexer and read API keep their request and response
+elsewhere. The indexer and read API keep their request and response
 formats; the node protocol gains four changes (§ Nodes).
 
 ---
@@ -32,27 +32,28 @@ formats; the node protocol gains four changes (§ Nodes).
 
 | Service | Runs | Shares with other servers |
 |---|---|---|
-| Relayer, with an indexer for its own dispatches | **One per chain**, on its own machine (Railway), apart from the chat servers | Nothing |
+| Relayer, with an indexer for its own dispatches | **One per chain**: the TypeScript backend on Railway, apart from the chat servers | Nothing |
 | Indexer and read API | Every server with internet | Nothing — the chain is the shared state |
 | Custodian node | Every server and device that opts in | **Nothing, ever** — § Nodes |
 | Notifications | Every server with internet | Nothing in the first version — § Notifications |
 
 ### URLs
 
-Every recovery endpoint lives under one prefix, `/recovery`, routed before the
-router's catch-all `get "/*path"`: `/recovery/api/...` for the relayer, the
-read API and notifications, `/recovery/node/...` for a node. Nothing is added
-under a bare `/api`.
+Every recovery endpoint chat serves lives under one prefix, `/recovery`,
+routed before the router's catch-all `get "/*path"`: `/recovery/api/...` for
+the read API and notifications, `/recovery/node/...` for a node. Nothing is
+added under a bare `/api`. The relayer keeps the TypeScript backend's own
+paths on its own host.
 
 | Path | Service | Served by |
 |---|---|---|
-| `POST /recovery/api/relayer/{add-secret, revoke-secret, reshare, set-recovery-policy, initiate-recovery, approve-recovery, approve-recovery-batch, cancel-recovery, invalidate-nonce, register-keys}` | Relayer | The relayer release, on its own machine (Railway) |
-| `GET /recovery/api/relayer/dispatches` | Relayer | The relayer release |
+| `POST /api/relayer/{add-secret, revoke-secret, reshare, set-recovery-policy, initiate-recovery, approve-recovery, approve-recovery-batch, cancel-recovery, invalidate-nonce, register-keys}` | Relayer | The TypeScript backend (Railway) |
+| `GET /api/relayer/dispatches` | Relayer | The TypeScript backend |
 | `GET /recovery/api/secrets`, `/recovery/api/secrets/:id`, `…/:id/guardians`, `…/:id/shares/:stealthAddress`, `…/:id/can-decrypt`, `…/:id/round-state` | Read API | The chat release, every server |
 | `GET /recovery/api/meta-address`, `/recovery/api/events` | Read API | The chat release |
 | `GET /recovery/api/alerts` | Notifications, in the app | The chat release |
 | `POST /recovery/api/notifications/subscriptions`, `GET …/subscriptions`, `DELETE …/subscriptions/:id` | Notifications, external channels | The chat release |
-| `GET /recovery/api/health` | Health of the relayer, or of the read API and notifications | The relayer release; the chat release |
+| `GET /recovery/api/health` | Health of the read API and notifications | The chat release |
 | `GET /recovery/node/health`, `/recovery/node/info`, `/recovery/node/shares/:id`; `POST /recovery/node/shares`, `/recovery/node/shares/:id/release` | Node | The node application, reached through the chat endpoint (below) |
 | `GET /recovery/tunnel` (WebSocket); `/recovery/via/:node_id/*` | Gateway to a node behind NAT | The chat release on a gateway server (`pq_recovery_node_gateway`) |
 
@@ -62,7 +63,7 @@ dispatched in the VM in the chat-VM mode (§ Two ways to run). That holds
 wherever the chat release runs: behind a reverse proxy on staging, or
 terminating TLS itself on a device.
 
-A client keeps a base URL per service — `https://<relay host>/recovery` for
+A client keeps a base URL per service — `https://<relay host>` for
 the relayer, `https://<host>/recovery` for the read API, and a node as
 `<id>@https://<host>/recovery/node`, or
 `<id>@https://<gateway>/recovery/via/<id>` behind a gateway — and the SDK and harness, which call
@@ -70,7 +71,13 @@ the relayer, `https://<host>/recovery` for the read API, and a node as
 paths. Configuration keeps the TypeScript services' variables and their
 meaning, under a `RECOVERY_` prefix where a name is taken (`PORT`).
 
-### Relayer — one, and why
+### Relayer — one, and it stays TypeScript
+
+The relayer is not ported. It stays the TypeScript backend on Railway
+(`backitup-recovery-backend`), with its own indexer for its dispatches, its
+paths (`/api/relayer/...`) and its configuration. Nothing in chat or the
+firmware depends on it: the client calls it, and every other service reads
+the chain.
 
 The relayer holds a hot wallet, the dispatcher, and is the only writer of its
 nonce (`backitup-recovery-backend` README: one instance). Two relayers on one
@@ -81,36 +88,23 @@ anchor: the contract checks every signature.
 fallback — the relayer URL as configuration, and a client that signs and pays
 its own gas — is in the client plan (`chat-frontend` plan §7.0), not in the
 client. Until it ships, a relayer outage stops every recovery action,
-including the owner's veto (`cancel-recovery`) during a timelock. That path
-ships before this relayer is the only one.
+including the owner's veto (`cancel-recovery`) during a timelock.
 
-- **Endpoints**, with the TypeScript relayer's bodies and responses:
-  - `POST /recovery/api/relayer/{add-secret, revoke-secret, reshare, set-recovery-policy,
-    initiate-recovery, approve-recovery, approve-recovery-batch,
-    cancel-recovery, invalidate-nonce, register-keys}`;
-  - `GET /recovery/api/relayer/dispatches`.
-- **What the port keeps.** Each item closes a defect the TypeScript relayer
-  already had; the TypeScript tests (`test/relayer.test.ts`) port with it:
-  - **One process owns the nonce.** A GenServer per dispatcher serializes
-    submissions:
-    - a local counter that tracks every nonce the chain has not yet seen;
-    - nonce and fees read in one batch;
-    - `eth_sendRawTransaction`, with a failure counted only when the node
-      answers with a JSON-RPC error;
-    - up to three re-signs on a collision.
-  - **Claim before send.** An idempotency key per payload is claimed in a
-    unique index before preflight and send. *N* parallel copies of one payload
-    cost one transaction (audit R-H2); a vote already cast answers `409`.
-  - **Dispatches reach a final state.** The relayer host's own indexer marks a
-    dispatch processed when its event lands. A sweep fails a dispatch stuck
-    past its deadline.
-  - **Limits:** `MAX_GAS_PER_CALL` (default 6,500,000),
-    `GAS_BUDGET_PER_HOUR`, `CALLS_PER_CALLER_PER_HOUR` and `CALLS_PER_HOUR`.
-- **Restarts.** Claims and dispatches live in Postgres. The nonce is read from
-  the chain's pending count at start. Hourly counters may reset, since they
-  are abuse limits, not accounting.
+- **What it must keep doing**, as the TypeScript relayer does with
+  `backitup-recovery-backend` #4 (nonce and hourly gas budget):
+  - one process owns the nonce: a local counter, nonce and fees read in one
+    batch, up to three re-signs on a collision;
+  - claim before send: an idempotency key per payload, so *N* parallel copies
+    of one payload cost one transaction (audit R-H2), and a vote already cast
+    answers `409`;
+  - dispatches reach a final state: its indexer marks a dispatch processed,
+    and a sweep fails one stuck past its deadline;
+  - limits: `MAX_GAS_PER_CALL`, `GAS_BUDGET_PER_HOUR`,
+    `CALLS_PER_CALLER_PER_HOUR` and `CALLS_PER_HOUR`.
 - **Cold standby, not hot.** A second host may hold the key switched off. It
   is started by hand only after the first is confirmed down.
+- **Later: an Elixir relayer.** A port would be its own release on its own
+  machine, never in the chat release. Nothing here depends on it.
 
 ### Indexer and read API — on every server
 
@@ -539,15 +533,18 @@ none of them. The read API stays up regardless.
   15 s, then tries well-known public hosts in turn with
   `VintageNet.Connectivity.TCPPing`. The first that answers or refuses means
   online. If none answers it retries a few times with backoff over the first
-  couple of minutes, then stays offline. eth0 going down means offline at
-  once. VintageNet's own `connection` is not used, because its checker
-  probes every 30 s. The platform sends each change to chat over the chat
-  bridge as `{:platform_response, {:internet, true | false}}` on
-  `"platform->chat"`, and answers chat's `:internet_state` with the current
-  state, so a chat restart does not miss it. If the router loses its uplink
+  couple of minutes, then checks again every 15 min while eth0 stays up, so
+  a router whose uplink comes up later (after a power outage, the router and
+  the device boot together) is still noticed. eth0 going down means offline
+  at once and cancels any pending check. VintageNet's own `connection` is
+  not used, because its checker probes every 30 s. The platform sends each
+  change to chat over the chat bridge as
+  `{:platform_response, {:internet, true | false}}` on `"platform->chat"`,
+  and answers chat's `:internet_state` with the current state, so a chat
+  restart does not miss it. If the router loses its uplink
   while the cable stays plugged in, the device stays online until the link
   drops (see below: being online only means the device may try).
-- **Debounced.** The interface can flap, for example while Wi-Fi roams. The
+- **Debounced.** The eth0 link can flap, for example on a loose cable. The
   services start once the device has been online for a short while
   (default 10 s) and stop once it has been offline as long (default 30 s).
   They never start and stop on every flap.
@@ -685,8 +682,7 @@ avoids.
 
 ## The Elixir port
 
-- **The relayer** is its own release, with its dispatch indexer, deployed on
-  its own machine.
+- **The relayer** is not ported: the TypeScript backend stays (§ Relayer).
 - **The indexer, read API and notifications** are supervised applications in
   the chat release. On a server, configuration starts them. On a device,
   configuration allows them, and the indexer and notifications run while the
@@ -703,8 +699,8 @@ avoids.
     builds for the Raspberry Pi target (aarch64), or keep to pure-Elixir
     implementations;
   - JSON-RPC over `req` (already a dependency).
-- **Storage:** Postgres replaces MongoDB. The relayer's claims and dispatches,
-  the indexer's events and projections, and the subscriptions and sent-log are
+- **Storage:** Postgres replaces MongoDB for what is ported. The
+  indexer's events and projections, and the subscriptions and sent-log are
   local tables. The node store is as § Nodes says.
 
 ## Acceptance
@@ -718,8 +714,7 @@ avoids.
     block 157813997.
   - `NODES` lists six nodes: scenarios 4 and 5 need six and are skipped
     otherwise.
-  - First with six Elixir nodes and the TypeScript relayer, then with the
-    Elixir relayer.
+  - With six Elixir nodes and the TypeScript relayer.
 - **Indexer and read API: parity.** After a harness run, every read endpoint
   returns the same JSON from the Elixir and the TypeScript indexer for every
   secret the run created.
@@ -756,9 +751,7 @@ avoids.
     serving another contract is not offered;
   - `GET /recovery/node/shares/:id` reports a wiped node as not holding;
   - in the own-process mode, chat's Postgres role cannot read the share table,
-    and chat and the node are not connected by distributed Erlang;
-  - a relayer restart in the middle of a batch leaves no nonce gap and no
-    duplicate transaction.
+    and chat and the node are not connected by distributed Erlang.
 
 ## Migration
 
@@ -772,7 +765,7 @@ made again on v3.
    changes a URL.
 2. **The TypeScript backend stays on Railway as it is**, relayer, indexer and
    notifications together: it is one process with one key, and it is not
-   split.
+   split. It remains the relayer after the migration.
 3. **Node protocol v3** in the SDK (messages, ECIES deposit and release,
    `/info` with the endorsed descriptor and its `urls`, falling through the
    URLs), the harness, and the Elixir node
@@ -781,9 +774,8 @@ made again on v3.
 4. **Indexer, read API and notifications** in the chat release on every
    server. The TypeScript backend's notifications are switched off at the same
    moment: its Telegram token removed and its subscriptions deleted, so no
-   event is sent twice.
-5. **The relayer, on Railway.** Stop the TypeScript backend, then start the
-   Elixir relayer release in its place.
+   event is sent twice. The backend keeps running as the relayer, with its
+   dispatch indexer.
 
 ## Status
 

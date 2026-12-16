@@ -82,32 +82,6 @@ defmodule Custodian.SupervisorTest do
     assert :error == Api.identity()
   end
 
-  describe "a switch of the Default unit" do
-    test "stops a node whose new store is unusable, and brings it back with a usable one" do
-      start_node()
-      {:ok, %{nodeId: id}} = Custodian.call(:health)
-
-      set_store_format(2)
-      switch_default()
-      assert {:error, :not_running, _} = Custodian.call(:health)
-
-      set_store_format(1)
-      switch_default()
-      assert {:ok, %{nodeId: ^id}} = Custodian.call(:health)
-    end
-
-    test "stops the node while the new store does not answer" do
-      {:ok, answer} = Agent.start_link(fn -> :ok end)
-      start_node(check_format: fn -> Agent.get(answer, & &1) end, retry_after: 60_000)
-      assert {:ok, _} = Api.identity()
-
-      Agent.update(answer, fn _ -> {:error, :down} end)
-      switch_default()
-
-      assert :error == Api.identity()
-    end
-  end
-
   # Helpers
 
   defp start_node(opts \\ []) do

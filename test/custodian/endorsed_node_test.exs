@@ -61,17 +61,13 @@ defmodule Custodian.EndorsedNodeTest do
     refute node_runs?()
   end
 
-  test "an endorsed node says its store is unusable until a usable one comes", ctx do
+  test "an endorsed node says its store is unusable", ctx do
     set_store_format(2)
     endorse_node(ctx.owner)
     start_switch(always_online: true)
     await_node()
     assert {:error, :not_running, :store_unusable} = Custodian.call(:health)
     assert {:error, :not_running, :store_unusable} = Custodian.call(:info)
-
-    set_store_format(1)
-    switch_default()
-    assert {:ok, _} = Custodian.call(:health)
   end
 
   test "a restarted node forgets that its store was unusable", ctx do

@@ -4,17 +4,17 @@ defmodule Custodian.Store do
   the nonces of the requests it accepted (`pq_recovery_services` § The rule: a
   node's shares never leave it).
 
-  The tables are local to this server. No Electric shape, publication or
-  `Chat.Storage.Link` plan carries them, because links copy only the schemas of
-  `Chat.Data.Shapes`. Which plans should, if any, and what happens on
-  `Chat.Storage.Default.switch_to/1` is Open question 3 of the spec.
+  The store stays on the internal unit, whichever unit is `Default`. The node
+  key is there too, in AdminDB, and no share opens without it. No Electric
+  shape, publication or `Chat.Storage.Link` plan carries the tables, because
+  links copy only the schemas of `Chat.Data.Shapes`.
 
   Secret ids and addresses are `0x` hex in either case, stored in lowercase.
   """
 
-  import Chat.Db, only: [repo: 0]
   import Ecto.Query
 
+  alias Chat.Storage.Unit
   alias Chat.TimeKeeper
   alias Custodian.Store.Nonce
   alias Custodian.Store.Share
@@ -33,9 +33,6 @@ defmodule Custodian.Store do
 
   Migrations only go forward, so an older node can meet a store a newer one has
   migrated. It must not touch it.
-
-  The check holds for the unit that is `Default` when it runs. On a `Default`
-  switch `Custodian.Api` stops serving and runs it again.
   """
   @spec check_format() :: :ok | {:error, {:store_format, integer() | nil}}
   def check_format do
@@ -226,7 +223,7 @@ defmodule Custodian.Store do
   end
 
   # One writer per secret: the version check and the write that follows must not
-  # interleave. The repo is resolved once, so a Default switch can't split the work.
+  # interleave.
   defp locked(secret_id, fun) do
     repo = repo()
 
@@ -238,4 +235,6 @@ defmodule Custodian.Store do
 
     result
   end
+
+  defp repo, do: Unit.internal() |> Unit.repo()
 end

@@ -154,12 +154,15 @@ threshold instead: a secret split *k*-of-*n* across nodes survives the loss of
   **key store**, apart from the shares, so a Postgres dump alone yields
   nothing. The key store is AdminDB when the node runs in the chat VM, and the
   node's own CubDB file when it runs as its own process (§ Two ways to run).
-- The key store is single-drive today (for AdminDB: `pq_access_gating`, Open
-  question 3), while Postgres replicates to the device's backup drive. A node
-  restored from that drive has its shares but not the key, which is the node
-  lost. The threshold covers that. Copying the key and id with the drive is
-  part of the key-store backup question, not a reason to put the key beside
-  the shares.
+- In the chat VM the share table and the spent nonces stay on the device's
+  **internal** storage unit, where AdminDB is, whichever unit is the `Default`.
+  Attaching or pulling a main drive changes neither what the node holds nor
+  which nonces it refuses.
+- Neither the shares nor the key reach another drive: no `Link` plan carries
+  the share table, and the key store is single-drive today (for AdminDB:
+  `pq_access_gating`, Open question 3). Shares are useless without the key, so
+  both live and die together. Losing the internal storage is losing the node,
+  and the threshold covers that.
 
 **The node id is derived from the node key**: `n_` + lowercase hex of the first
 16 bytes of `SHA3-256(node public key)`. The key is a secp256k1 key the node
@@ -795,16 +798,7 @@ Proposed.
    but the owner should be told which secrets lose a node. That needs the
    device to know its depositors, which today it knows only as wallet
    addresses.
-3. **The share table and storage units.** In the chat-VM mode the node writes
-   through `Chat.Repo`, the `Default` unit. Open: what happens to the share
-   table on `Default.switch_to/1` and when a drive is pulled, and which `Link`
-   plans carry it — main and backup only, never cargo or onliners — or none.
-   It is not only where shares live: the spent nonces sit in the same unit, so
-   after a switch a request accepted on the old unit within the window is
-   accepted again on the new one. Single use breaks across a switch. Decide
-   it with this question, before the deposit and release endpoints (#1002)
-   ship.
-4. **Which contract and chain.** The pinned contracts `main` lacks the open
+3. **Which contract and chain.** The pinned contracts `main` lacks the open
    contracts v2 PR, the acceptance runs on OP Mainnet and the descriptor
    example names Sepolia. Open: the contract revision the services follow, and
    whether one server indexes and serves one chain and contract or several.

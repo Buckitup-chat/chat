@@ -7,7 +7,8 @@ defmodule Custodian.Supervisor do
   and the device is online starts and stops it. Stopping it leaves the shares
   and the key where they are.
 
-  `Custodian.Store` has no process here: it works through `Chat.Repo`.
+  `Custodian.Store` has no process here: it works through the internal
+  unit's repo.
   """
 
   use Supervisor

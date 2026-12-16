@@ -25,7 +25,7 @@ defmodule Custodian do
   - `:offline`: this device has no internet;
   - `:not_endorsed`: the owner has not endorsed the node;
   - `:store_unusable`: its store has a format this code cannot use. It stays
-    down until the Default storage unit switches or the node starts anew;
+    down until the node starts anew;
   - `:starting`: it is endorsed and online, and not up yet.
 
   `:draft` and `:endorse` need no running node: they are how one comes to run.

@@ -14,21 +14,20 @@ defmodule Chat.Recovery.IndexerTest do
   @last RecoveryChain.last_block()
   @behind 5
   @reorg_depth 3
-  @head "0x" <> Integer.to_string(@last + @behind, 16)
+  @head @last + @behind
 
-  setup :set_req_test_to_shared
+  setup {Req.Test, :set_req_test_to_shared}
   setup :configure
 
   test "indexes from the start block and reports where it is" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     start_indexer()
 
     # The first test of a run can wait for the app to warm up
     assert_receive {:read, @first..@last//1}, 1_000
     wait_until_indexed!(@last)
 
-    assert %{indexing: true, indexed_block: @last, head_block: @last + @behind} ==
-             Indexer.status()
+    assert %{indexing: true, indexed_block: @last, head_block: @head} == Indexer.status()
 
     assert length(RecoveryChain.logs()) == Repo.aggregate(IndexedEvent, :count)
   end
@@ -42,7 +41,7 @@ defmodule Chat.Recovery.IndexerTest do
 
     assert %{indexing: false, indexed_block: ^midway} = Indexer.status()
 
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     start_indexer()
     wait_until_indexed!(@last)
 
@@ -51,12 +50,7 @@ defmodule Chat.Recovery.IndexerTest do
   end
 
   test "an RPC error backs off, and the process goes on once the RPC answers" do
-    test = self()
-
-    RecoveryChain.stub_answers(fn _ ->
-      send(test, {:asked, System.monotonic_time(:millisecond)})
-      %{"error" => %{"code" => -32_000, "message" => "busy"}}
-    end)
+    stub_busy_rpc()
 
     log =
       capture_log(fn ->
@@ -64,14 +58,33 @@ defmodule Chat.Recovery.IndexerTest do
         [t1, t2, t3, t4] = for _ <- 1..4, do: next_ask!()
 
         # 20, 40 and 80 ms, give or take the scheduler
-        assert t2 - t1 >= 20 and t3 - t2 >= 40 and t4 - t3 >= 80
+        assert t2 - t1 >= 20
+        assert t3 - t2 >= 40
+        assert t4 - t3 >= 80
 
-        RecoveryChain.stub(@last + @behind)
+        RecoveryChain.stub(@head)
         wait_until_indexed!(@last)
         assert pid == Process.whereis(Indexer)
       end)
 
     assert log =~ "busy"
+  end
+
+  defp stub_busy_rpc do
+    test = self()
+
+    RecoveryChain.stub_answers(fn _ ->
+      send(test, {:asked, System.monotonic_time(:millisecond)})
+      %{"error" => %{"code" => -32_000, "message" => "busy"}}
+    end)
+  end
+
+  defp next_ask! do
+    receive do
+      {:asked, at} -> at
+    after
+      1_000 -> raise "the RPC was not asked"
+    end
   end
 
   test "a range the RPC refuses is cut until it passes" do
@@ -105,14 +118,14 @@ defmodule Chat.Recovery.IndexerTest do
         %{"result" => "0xa"}
 
       %{"method" => "eth_blockNumber"} ->
-        %{"result" => @head}
+        %{"result" => "0x" <> Integer.to_string(@head, 16)}
     end)
   end
 
   defp number("0x" <> hex), do: String.to_integer(hex, 16)
 
   test "an RPC node on another chain does not move the cursor" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     put_config(%{chain_id: 1})
 
     log =
@@ -132,7 +145,7 @@ defmodule Chat.Recovery.IndexerTest do
       pid = start_indexer(poll_every: 10)
       Process.sleep(50)
 
-      RecoveryChain.stub(@last + @behind)
+      RecoveryChain.stub(@head)
       wait_until_indexed!(@last)
       assert pid == Process.whereis(Indexer)
     end)
@@ -182,8 +195,6 @@ defmodule Chat.Recovery.IndexerTest do
 
   # Helpers
 
-  defp set_req_test_to_shared(context), do: Req.Test.set_req_test_to_shared(context)
-
   defp configure(_context) do
     config = :persistent_term.get(Config)
     on_exit(fn -> :persistent_term.put(Config, config) end)
@@ -200,14 +211,6 @@ defmodule Chat.Recovery.IndexerTest do
     [rpc_opts: RecoveryChain.rpc_opts(), poll_every: 10]
     |> Keyword.merge(opts)
     |> then(&start_supervised!({Indexer, &1}))
-  end
-
-  defp next_ask! do
-    receive do
-      {:asked, at} -> at
-    after
-      1_000 -> raise "the RPC was not asked"
-    end
   end
 
   defp wait_until_indexed!(block, attempts \\ 100) do

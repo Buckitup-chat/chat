@@ -15,28 +15,12 @@ defmodule Chat.Recovery.Indexer.Reader do
   @blocks_behind 5
   @max_range 2_000
 
-  @doc "The most blocks one pass reads; a provider may refuse fewer"
-  def max_range, do: @max_range
-
   @type source :: %{
           deployment: Store.deployment(),
           rpc_url: String.t(),
           rpc_opts: keyword(),
           reorg_depth: non_neg_integer()
         }
-
-  @doc """
-  Whether the RPC node is on the deployment's chain. A wrong `RPC_URL` would
-  otherwise idle below the start block or move the cursor past the events.
-  """
-  @spec check_chain(source()) :: :ok | {:error, String.t()} | Rpc.error()
-  def check_chain(%{deployment: %{chain_id: chain_id}} = source) do
-    case Rpc.chain_id(source.rpc_url, source.rpc_opts) do
-      {:ok, ^chain_id} -> :ok
-      {:ok, other} -> {:error, "RPC_URL is on chain #{other}, CHAIN_ID is #{chain_id}"}
-      error -> error
-    end
-  end
 
   @doc """
   Reads the next range of at most `range` blocks into `repo`. With `rewind?`
@@ -61,6 +45,22 @@ defmodule Chat.Recovery.Indexer.Reader do
       end
     end
   end
+
+  @doc """
+  Whether the RPC node is on the deployment's chain. A wrong `RPC_URL` would
+  otherwise idle below the start block or move the cursor past the events.
+  """
+  @spec check_chain(source()) :: :ok | {:error, String.t()} | Rpc.error()
+  def check_chain(%{deployment: %{chain_id: chain_id}} = source) do
+    case Rpc.chain_id(source.rpc_url, source.rpc_opts) do
+      {:ok, ^chain_id} -> :ok
+      {:ok, other} -> {:error, "RPC_URL is on chain #{other}, CHAIN_ID is #{chain_id}"}
+      error -> error
+    end
+  end
+
+  @doc "The most blocks one pass reads; a provider may allow fewer"
+  def max_range, do: @max_range
 
   defp index(repo, source, _from..to//_ = range, {last, head}) do
     with {:ok, events} <- read(source, range) do
@@ -90,7 +90,6 @@ defmodule Chat.Recovery.Indexer.Reader do
     end
   end
 
-  # A log without its place on the chain is an RPC fault, not an empty range
   defp get_logs(%{deployment: deployment} = source, range) do
     addresses = [deployment.secret_recovery_address, deployment.key_registry_address]
 
@@ -101,7 +100,8 @@ defmodule Chat.Recovery.Indexer.Reader do
     end
   end
 
-  # Without its place on the chain a log would be skipped as undecodable and lost
+  # A log without its place on the chain is an RPC fault: passed on, it would be
+  # skipped as undecodable and lost
   defp log?(log) do
     match?(
       %{
@@ -117,14 +117,13 @@ defmodule Chat.Recovery.Indexer.Reader do
   end
 
   # A log that does not decode now never will: skipping it keeps the rest coming
-  defp decode(log) do
+  defp decode(%{"transactionHash" => tx_hash, "logIndex" => log_index} = log) do
     case Abi.decode_log(log) do
       {:ok, event} ->
         [event]
 
       {:error, reason} ->
-        ["skipped log ", inspect(log["transactionHash"]), " #", inspect(log["logIndex"])]
-        |> Enum.concat([": ", inspect(reason)])
+        ["skipped log ", inspect(tx_hash), " #", inspect(log_index), ": ", inspect(reason)]
         |> log(:warning)
 
         []

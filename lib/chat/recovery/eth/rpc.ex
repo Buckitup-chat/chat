@@ -39,11 +39,10 @@ defmodule Chat.Recovery.Eth.Rpc do
   @spec block_timestamp(String.t(), non_neg_integer(), keyword()) ::
           {:ok, non_neg_integer()} | error()
   def block_timestamp(url, number, opts \\ []) do
-    with {:ok, block} <- request(url, "eth_getBlockByNumber", [to_quantity(number), false], opts) do
-      case block do
-        %{"timestamp" => timestamp} -> from_quantity(timestamp)
-        _ -> {:error, :unreachable}
-      end
+    case request(url, "eth_getBlockByNumber", [to_quantity(number), false], opts) do
+      {:ok, %{"timestamp" => timestamp}} -> from_quantity(timestamp)
+      {:ok, _} -> {:error, :unreachable}
+      error -> error
     end
   end
 
@@ -74,7 +73,11 @@ defmodule Chat.Recovery.Eth.Rpc do
   def call(url, to, data, block \\ "latest", opts \\ []) do
     block_tag = if is_integer(block), do: to_quantity(block), else: block
 
-    request(url, "eth_call", [%{"to" => to, "data" => data}, block_tag], opts)
+    case request(url, "eth_call", [%{"to" => to, "data" => data}, block_tag], opts) do
+      {:ok, "0x" <> _ = result} -> {:ok, result}
+      {:ok, _} -> {:error, :unreachable}
+      error -> error
+    end
   end
 
   defp request(url, method, params, opts) do
@@ -91,8 +94,9 @@ defmodule Chat.Recovery.Eth.Rpc do
     end
   end
 
-  defp rpc_error(%{"code" => code, "message" => message}) when is_integer(code),
-    do: {:error, {:rpc, code, message}}
+  defp rpc_error(%{"code" => code, "message" => message})
+       when is_integer(code) and is_binary(message),
+       do: {:error, {:rpc, code, message}}
 
   defp rpc_error(_), do: {:error, :unreachable}
 

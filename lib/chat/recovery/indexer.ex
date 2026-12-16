@@ -65,20 +65,6 @@ defmodule Chat.Recovery.Indexer do
     end
   end
 
-  defp deployment do
-    with chain_id when is_integer(chain_id) <- Config.chain_id(),
-         start_block when is_integer(start_block) <- Config.start_block(),
-         "" <> secret_recovery <- Config.secret_recovery_address(),
-         "" <> key_registry <- Config.key_registry_address() do
-      %{
-        chain_id: chain_id,
-        secret_recovery_address: String.downcase(secret_recovery),
-        key_registry_address: String.downcase(key_registry),
-        start_block: start_block
-      }
-    end
-  end
-
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true
@@ -158,6 +144,20 @@ defmodule Chat.Recovery.Indexer do
   defp schedule(state, delay) do
     Process.send_after(self(), :pass, delay)
     {:noreply, state}
+  end
+
+  defp deployment do
+    with chain_id when is_integer(chain_id) <- Config.chain_id(),
+         start_block when is_integer(start_block) <- Config.start_block(),
+         "" <> secret_recovery <- Config.secret_recovery_address(),
+         "" <> key_registry <- Config.key_registry_address() do
+      %{
+        chain_id: chain_id,
+        secret_recovery_address: String.downcase(secret_recovery),
+        key_registry_address: String.downcase(key_registry),
+        start_block: start_block
+      }
+    end
   end
 
   # The database may be down, starting or not migrated yet. Crashing on it would

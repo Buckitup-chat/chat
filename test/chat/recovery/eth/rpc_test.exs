@@ -62,6 +62,14 @@ defmodule Chat.Recovery.Eth.RpcTest do
     assert {:ok, "0x01"} = Rpc.call(@url, "0xc0", "0xd0", 5, opts())
   end
 
+  test "eth_call answering no hex string is :unreachable" do
+    for result <- [nil, 5, "01", %{}] do
+      stub(fn _ -> %{"result" => result} end)
+
+      assert {:error, :unreachable} = Rpc.call(@url, "0xc0", "0xd0", "latest", opts())
+    end
+  end
+
   test "a JSON-RPC error is {:rpc, code, message}" do
     stub(fn _ -> %{"error" => %{"code" => 3, "message" => "execution reverted"}} end)
 
@@ -78,6 +86,14 @@ defmodule Chat.Recovery.Eth.RpcTest do
 
     assert {:error, {:rpc, 3, "execution reverted"}} =
              Rpc.call(@url, "0xc0", "0xd0", "latest", opts())
+  end
+
+  test "an error object without a code or a text message is :unreachable" do
+    for error <- [%{"code" => 3, "message" => nil}, %{"code" => "3", "message" => "busy"}, "busy"] do
+      stub(fn _ -> %{"error" => error} end)
+
+      assert {:error, :unreachable} = Rpc.block_number(@url, opts())
+    end
   end
 
   test "a block number that is not a quantity is :unreachable" do

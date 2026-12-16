@@ -12,22 +12,21 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
   @first RecoveryChain.first_block()
   @last RecoveryChain.last_block()
 
-  # The reader stays this many blocks behind the head
-  @behind 5
+  # The reader stays 5 blocks behind the head, so this one lets it reach @last
+  @head @last + 5
 
   test "the first pass reads from the start block and stores every event" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
 
     assert {:ok, :caught_up} = pass()
     assert_received {:read, @first..@last//1}
 
     assert length(RecoveryChain.logs()) == count_events()
-    assert %Cursor{indexed_block: @last, head_block: head} = cursor()
-    assert @last + @behind == head
+    assert %Cursor{indexed_block: @last, head_block: @head} = cursor()
   end
 
   test "an event is stored decoded, with its block's time" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     pass()
 
     assert %IndexedEvent{
@@ -45,9 +44,9 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
   end
 
   test "goes on after the cursor, and rewinds by the reorg depth without duplicates" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     pass()
-    RecoveryChain.stub(@last + @behind + 10)
+    RecoveryChain.stub(@head + 10)
 
     assert {:ok, :caught_up} = pass()
     assert_received {:read, from.._//1} when from == @last + 1
@@ -59,7 +58,7 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
   end
 
   test "a rewind stops at the start block" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     pass()
     assert_received {:read, _}
 
@@ -69,7 +68,7 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
 
   test "a long way behind is read range by range" do
     start = @first - 3_000
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
 
     assert {:ok, :behind} = pass(start_block: start)
     assert 0 == count_events()
@@ -78,7 +77,7 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
   end
 
   test "a pass reads no more blocks than it is given" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
 
     assert {:ok, :behind} = pass(range: 10)
     assert_received {:read, @first..to//1} when to == @first + 9
@@ -86,10 +85,10 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
 
   test "a re-read range replaces what a reorg moved" do
     [moved | rest] = logs = RecoveryChain.logs()
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     pass()
 
-    RecoveryChain.stub(@last + @behind, [%{moved | "logIndex" => "0x7fff"} | rest])
+    RecoveryChain.stub(@head, [%{moved | "logIndex" => "0x7fff"} | rest])
     assert {:ok, :caught_up} = pass(rewind?: true, reorg_depth: 10_000)
 
     assert length(logs) == count_events()
@@ -98,7 +97,7 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
 
   test "the block's time in the log is taken over asking for the block" do
     logs = Enum.map(RecoveryChain.logs(), &Map.put(&1, "blockTimestamp", "0x10"))
-    RecoveryChain.stub(@last + @behind, logs)
+    RecoveryChain.stub(@head, logs)
 
     assert {:ok, :caught_up} = pass()
     assert Repo.exists?(IndexedEvent)
@@ -106,7 +105,7 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
   end
 
   test "an RPC node on another chain is told apart" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     assert :ok = Reader.check_chain(source())
 
     assert {:error, "RPC_URL is on chain 10, CHAIN_ID is 1"} =
@@ -126,7 +125,7 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
   end
 
   test "another start block is another cursor" do
-    RecoveryChain.stub(@last + @behind)
+    RecoveryChain.stub(@head)
     pass()
 
     other = RecoveryChain.deployment(@first - 1)
@@ -135,7 +134,7 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
 
   test "a log that does not decode is skipped, the rest are stored" do
     [broken | rest] = RecoveryChain.logs()
-    RecoveryChain.stub(@last + @behind, [%{broken | "data" => "0x00"} | rest])
+    RecoveryChain.stub(@head, [%{broken | "data" => "0x00"} | rest])
 
     log = capture_log(fn -> assert {:ok, :caught_up} = pass() end)
 

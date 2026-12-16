@@ -29,6 +29,25 @@ defmodule Chat.Recovery.Indexer.Store do
   def cursor(repo, deployment), do: repo.get_by(Cursor, deployment)
 
   @doc """
+  Whether any range of these contracts' events was ever indexed, from whatever
+  start block: changing `START_BLOCK` does not unindex what is there.
+  """
+  @spec indexed?(module(), %{
+          :chain_id => pos_integer(),
+          :secret_recovery_address => String.t(),
+          :key_registry_address => String.t(),
+          optional(atom()) => term()
+        }) :: boolean()
+  def indexed?(repo, contracts) do
+    Cursor
+    |> where([c], c.chain_id == ^contracts.chain_id)
+    |> where([c], c.secret_recovery_address == ^contracts.secret_recovery_address)
+    |> where([c], c.key_registry_address == ^contracts.key_registry_address)
+    |> where([c], not is_nil(c.indexed_block))
+    |> repo.exists?()
+  end
+
+  @doc """
   Replaces the deployment's events in the block `range` by `events` (rows of
   `IndexedEvent`) and moves the cursor to the range's last block, or neither.
   Replacing, not adding: a re-read range drops what a reorg moved or removed.

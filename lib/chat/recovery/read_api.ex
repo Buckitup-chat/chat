@@ -11,14 +11,18 @@ defmodule Chat.Recovery.ReadApi do
 
   An id or address of the wrong form is one that nothing is indexed under.
   Every function answers `{:error, :not_configured}` without a chain and both
-  contract addresses.
+  contract addresses, and those that read the index `{:error, :not_indexed}`
+  until something was indexed: an empty index would look like no secret. During
+  the first catch-up the answers are partial; `health/0` says how far it is.
   """
 
   alias Chat.Db
   alias Chat.Recovery.Config
   alias Chat.Recovery.Eth.Abi
+  alias Chat.Recovery.Eth.Keccak
   alias Chat.Recovery.Eth.Rpc
   alias Chat.Recovery.Indexer
+  alias Chat.Recovery.Indexer.Store
   alias Chat.Recovery.ReadApi.Events
   alias Chat.Recovery.ReadApi.Secret
   alias Chat.Recovery.ReadApi.View
@@ -27,14 +31,24 @@ defmodule Chat.Recovery.ReadApi do
   @max_events 500
   @default_events 100
 
-  @type error :: {:error, :not_configured | :not_found | :unreachable | :bad_answer}
+  # The indexer passes every 10 s: older than this, it cannot reach the chain
+  @max_pass_age 60
+
+  @unknown_secret "SecretDoesNotExist()"
+                  |> Keccak.hash()
+                  |> binary_part(0, 4)
+                  |> Base.encode16(case: :lower)
+                  |> then(&("0x" <> &1))
+
+  @type error ::
+          {:error, :not_configured | :not_indexed | :not_found | :unreachable | :bad_answer}
 
   @doc "The secrets `owner` added, the newest first"
   @spec secrets(String.t()) :: {:ok, [map()]} | error()
   def secrets(owner) do
-    with {:ok, contracts} <- contracts() do
-      repo = Db.repo()
-      ids = Events.secret_ids(repo, contracts, normalize(owner))
+    with {:ok, repo, contracts} <- index() do
+      # A transaction mined again after a reorg may have left its old event too
+      ids = repo |> Events.secret_ids(contracts, normalize(owner)) |> Enum.uniq()
       events = Events.of_secrets(repo, contracts, ids)
       now = TimeKeeper.now_unix()
 
@@ -46,27 +60,30 @@ defmodule Chat.Recovery.ReadApi do
 
   @spec secret(String.t()) :: {:ok, map()} | error()
   def secret(id) do
-    with {:ok, contracts} <- contracts(),
-         {:ok, secret} <- find(contracts, id),
+    with {:ok, repo, contracts} <- index(),
+         {:ok, secret} <- find(repo, contracts, id),
          do: {:ok, View.secret(secret, contracts.chain_id, TimeKeeper.now_unix())}
   end
 
   @doc "Share records of every version of a secret, none for an unknown one"
   @spec guardians(String.t()) :: {:ok, [map()]} | error()
   def guardians(id) do
-    with {:ok, contracts} <- contracts() do
-      contracts
-      |> events_of(id)
+    with {:ok, repo, contracts} <- index() do
+      repo
+      |> events_of(contracts, id)
       |> Enum.flat_map(&if(&1.name == "GuardianShareSet", do: [View.guardian(&1)], else: []))
-      |> Enum.sort_by(&{&1.version, &1.stealthAddress})
+      # The last one in chain order stays
+      |> Map.new(&{{&1.version, &1.stealthAddress}, &1})
+      |> Enum.sort()
+      |> Enum.map(fn {_key, guardian} -> guardian end)
       |> then(&{:ok, &1})
     end
   end
 
   @spec round_state(String.t()) :: {:ok, map()} | error()
   def round_state(id) do
-    with {:ok, contracts} <- contracts(),
-         {:ok, secret} <- find(contracts, id),
+    with {:ok, repo, contracts} <- index(),
+         {:ok, secret} <- find(repo, contracts, id),
          do: {:ok, %{roundState: View.round_state(secret, TimeKeeper.now_unix())}}
   end
 
@@ -76,24 +93,26 @@ defmodule Chat.Recovery.ReadApi do
   """
   @spec can_decrypt(String.t(), String.t()) :: {:ok, map()} | error()
   def can_decrypt(id, account) do
-    with {:ok, contracts} <- contracts(),
-         {:ok, secret} <- find(contracts, id) do
+    with {:ok, repo, contracts} <- index(),
+         {:ok, secret} <- find(repo, contracts, id) do
       allowed? = Secret.can_decrypt?(secret, normalize(account), TimeKeeper.now_unix())
       {:ok, %{canDecrypt: allowed?}}
     else
       {:error, :not_found} -> {:ok, %{canDecrypt: false}}
-      {:error, :not_configured} = error -> error
+      {:error, _} = error -> error
     end
   end
 
   @doc """
   The encrypted share of the secret's current version, from the contract:
-  `:unreachable` while the RPC is, `:bad_answer` when it answers nonsense.
+  `:not_found` when the contract knows no such secret, `:unreachable` while the
+  RPC is or none is configured, `:bad_answer` when it answers nonsense or the
+  call reverts for another reason, as at an address of another contract.
   """
   @spec share(String.t(), String.t(), keyword()) :: {:ok, map()} | error()
   def share(id, stealth_address, rpc_opts \\ []) do
     with {:ok, contracts} <- contracts(),
-         "" <> url <- Config.rpc_url() || {:error, :not_configured},
+         "" <> url <- Config.rpc_url() || {:error, :unreachable},
          data =
            Abi.encode_call(:secret_recovery, "getShare", [
              normalize(id),
@@ -109,23 +128,38 @@ defmodule Chat.Recovery.ReadApi do
          shareHash: share.share_hash
        }}
     else
-      {:error, {:rpc, code, message}} -> {:error, refusal(code, message)}
+      {:error, {:rpc, code, message, data}} -> {:error, refusal(code, message, data)}
       {:error, :malformed} -> {:error, :bad_answer}
       {:error, _} = error -> error
     end
   end
 
-  # `getShare` reverts for an unknown secret only. Any other error is the node's own
-  defp refusal(code, message) do
-    if code == 3 or (is_binary(message) and message =~ ~r/revert/i),
-      do: :not_found,
-      else: :unreachable
+  defp refusal(code, message, data) do
+    revert_data = revert_data(data)
+
+    cond do
+      revert_data && String.starts_with?(revert_data, @unknown_secret) -> :not_found
+      code == 3 or revert_data != nil or message =~ ~r/revert|VM execution error/i -> :bad_answer
+      # Any other error is the node's own
+      true -> :unreachable
+    end
+  end
+
+  # Not always the bare hex: some nodes send "Reverted 0x…"
+  defp revert_data(data) do
+    with true <- is_binary(data),
+         [hex] <- Regex.run(~r/0x[0-9a-f]*/i, data),
+         true <- byte_size(hex) >= byte_size(@unknown_secret) do
+      String.downcase(hex)
+    else
+      _ -> nil
+    end
   end
 
   @spec meta_address(String.t(), String.t()) :: {:ok, map()} | error()
   def meta_address(wallet, scheme) do
-    with {:ok, contracts} <- contracts() do
-      case Events.meta_address(Db.repo(), contracts, normalize(wallet), normalize(scheme)) do
+    with {:ok, repo, contracts} <- index() do
+      case Events.meta_address(repo, contracts, normalize(wallet), normalize(scheme)) do
         nil -> {:error, :not_found}
         event -> {:ok, View.meta_address(event)}
       end
@@ -140,8 +174,8 @@ defmodule Chat.Recovery.ReadApi do
     name = name && without_nul(name)
     limit = min(limit || @default_events, @max_events)
 
-    with {:ok, contracts} <- contracts() do
-      Db.repo()
+    with {:ok, repo, contracts} <- index() do
+      repo
       |> Events.latest(contracts, id, name, limit)
       |> View.events()
       |> then(&{:ok, &1})
@@ -149,16 +183,20 @@ defmodule Chat.Recovery.ReadApi do
   end
 
   @doc """
-  Always answers, also without a database. `ok` means that the index is there
-  and kept up. The blocks are the stored ones; the dispatcher is the relayer's,
+  Always answers, also without a database. `ok` means that the database answers
+  and that the indexer runs and read the chain in the last #{@max_pass_age} seconds. It may
+  still be catching up: `indexed_block` and `head_block`, the stored ones, tell.
+  `indexing` only says that its process runs. The dispatcher is the relayer's,
   which this server does not run.
   """
   @spec health() :: map()
   def health do
-    {db_ok?, index} = index_status()
+    {db_ok?, status} = index_status()
+    {last_pass_age, index} = Map.pop!(status, :last_pass_age)
+    current? = db_ok? and index.indexing and last_pass_age in 0..@max_pass_age
 
     %{
-      status: if(db_ok? and index.indexing, do: "ok", else: "degraded"),
+      status: if(current?, do: "ok", else: "degraded"),
       chainId: Config.chain_id(),
       head: index.head_block,
       dispatcher: nil,
@@ -179,22 +217,41 @@ defmodule Chat.Recovery.ReadApi do
     :exit, _ -> {false, unknown_status()}
   end
 
-  defp unknown_status,
-    do: %{indexing: Process.whereis(Indexer) != nil, indexed_block: nil, head_block: nil}
+  defp unknown_status do
+    %{
+      indexing: Process.whereis(Indexer) != nil,
+      indexed_block: nil,
+      head_block: nil,
+      last_pass_age: nil
+    }
+  end
 
-  defp find(contracts, id) do
-    case contracts |> events_of(id) |> Secret.project() do
+  defp find(repo, contracts, id) do
+    case repo |> events_of(contracts, id) |> Secret.project() do
       nil -> {:error, :not_found}
       secret -> {:ok, secret}
     end
   end
 
-  defp events_of(contracts, id) do
+  defp events_of(repo, contracts, id) do
     id = normalize(id)
 
-    Db.repo()
+    repo
     |> Events.of_secrets(contracts, [id])
     |> Map.get(id, [])
+  end
+
+  # The repo is resolved once: what is checked is what is read, also when the
+  # Default storage unit switches in between
+  defp index do
+    with {:ok, contracts} <- contracts(),
+         repo = Db.repo(),
+         {:indexed, true} <- {:indexed, Store.indexed?(repo, contracts)} do
+      {:ok, repo, contracts}
+    else
+      {:indexed, false} -> {:error, :not_indexed}
+      {:error, _} = error -> error
+    end
   end
 
   defp contracts do

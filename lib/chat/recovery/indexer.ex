@@ -26,6 +26,8 @@ defmodule Chat.Recovery.Indexer do
   alias Chat.Recovery.Indexer.Reader
   alias Chat.Recovery.Indexer.Store
 
+  @last_pass {__MODULE__, :last_pass}
+
   @defaults [poll_every: :timer.seconds(10), max_backoff: :timer.minutes(5)]
 
   @doc """
@@ -44,24 +46,36 @@ defmodule Chat.Recovery.Indexer do
   @doc """
   `indexing` says whether the process runs, also while it backs off. The blocks
   are the stored ones, `nil` before anything is stored.
+
+  `last_pass_age` is how many seconds ago a pass last succeeded, whether or not
+  there was a block to index, and `nil` before the first one since the process
+  started. It is by the monotonic clock, which no client can move.
   """
   @spec status() :: %{
           indexing: boolean(),
           indexed_block: non_neg_integer() | nil,
-          head_block: non_neg_integer() | nil
+          head_block: non_neg_integer() | nil,
+          last_pass_age: non_neg_integer() | nil
         }
   def status do
     # Not asked of the process: an RPC call may keep it busy for seconds
-    indexing? = Process.whereis(__MODULE__) != nil
+    process = %{indexing: Process.whereis(__MODULE__) != nil, last_pass_age: last_pass_age()}
 
     # The database may be down or starting: the health endpoint must still answer
     with %{} = deployment <- deployment(),
          %{indexed_block: indexed, head_block: head} <-
            safely(fn -> Store.cursor(repo(), deployment) end) do
-      %{indexing: indexing?, indexed_block: indexed, head_block: head}
+      process |> Map.merge(%{indexed_block: indexed, head_block: head})
     else
-      nil -> %{indexing: indexing?, indexed_block: nil, head_block: nil}
-      {:error, _} -> %{indexing: indexing?, indexed_block: nil, head_block: nil}
+      nil -> process |> Map.merge(%{indexed_block: nil, head_block: nil})
+      {:error, _} -> process |> Map.merge(%{indexed_block: nil, head_block: nil})
+    end
+  end
+
+  defp last_pass_age do
+    case :persistent_term.get(@last_pass, nil) do
+      nil -> nil
+      at -> System.monotonic_time(:second) - at
     end
   end
 
@@ -70,6 +84,7 @@ defmodule Chat.Recovery.Indexer do
   @impl true
   def init(opts) do
     opts = Keyword.merge(@defaults, opts)
+    :persistent_term.erase(@last_pass)
 
     state = %{
       source: %{
@@ -129,7 +144,10 @@ defmodule Chat.Recovery.Indexer do
   defp check_chain(%{chain_checked?: true}), do: :ok
   defp check_chain(state), do: Reader.check_chain(state.source)
 
-  defp passed(state), do: %{state | failures: 0, chain_checked?: true}
+  defp passed(state) do
+    :persistent_term.put(@last_pass, System.monotonic_time(:second))
+    %{state | failures: 0, chain_checked?: true}
+  end
 
   defp back_off(%{failures: failures} = state, reason) do
     delay = min(state.poll_every * 2 ** min(failures, 10), state.max_backoff)

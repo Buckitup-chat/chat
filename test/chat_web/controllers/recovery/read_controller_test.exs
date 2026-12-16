@@ -10,6 +10,9 @@ defmodule ChatWeb.Recovery.ReadControllerTest do
   import Chat.Test.RecoveryReadApiFixtures
 
   alias Chat.Recovery.Indexer
+  alias Chat.Recovery.Indexer.Cursor
+  alias Chat.Repo
+  alias Chat.Test.RecoveryChain
   alias Chat.Test.RecoveryChainRpc
 
   setup do
@@ -55,19 +58,71 @@ defmodule ChatWeb.Recovery.ReadControllerTest do
     assert recorded()["head_block"] == health["head"]
   end
 
-  test "health is ok while the indexer runs", %{conn: conn} do
+  test "health is degraded while the indexer runs but cannot reach the chain", %{conn: conn} do
     ExUnit.CaptureLog.capture_log(fn ->
       start_supervised!({Indexer, []})
 
-      assert %{"status" => "ok", "indexing" => true} =
-               conn |> get("/recovery/api/health") |> json_response(200)
+      assert %{"status" => "degraded", "indexing" => true} = health(conn)
     end)
+  end
+
+  test "health is ok for a minute after the indexer last read the chain", %{conn: conn} do
+    Req.Test.set_req_test_to_shared()
+    on_exit(&Req.Test.set_req_test_to_private/0)
+    RecoveryChain.stub(recorded()["head_block"], recorded()["logs"])
+
+    start_supervised!(
+      {Indexer, rpc_opts: RecoveryChain.rpc_opts(), poll_every: :timer.minutes(5)}
+    )
+
+    wait_for_pass!()
+    assert %{"status" => "ok", "indexing" => true} = health(conn)
+
+    # As the indexer leaves it when every pass since has failed
+    :persistent_term.put({Indexer, :last_pass}, System.monotonic_time(:second) - 61)
+    assert %{"status" => "degraded", "indexing" => true} = health(conn)
+  end
+
+  defp health(conn), do: conn |> get("/recovery/api/health") |> json_response(200)
+
+  defp wait_for_pass!(attempts \\ 100) do
+    cond do
+      Indexer.status().last_pass_age -> :ok
+      attempts == 0 -> raise "the indexer made no pass"
+      true -> Process.sleep(10) && wait_for_pass!(attempts - 1)
+    end
+  end
+
+  test "before anything is indexed it says so, and does not say that there are no secrets", %{
+    conn: conn
+  } do
+    Repo.delete_all(Cursor)
+
+    for path <- [
+          "/secrets?owner=#{address()}",
+          "/secrets/#{bytes32()}",
+          "/secrets/#{bytes32()}/guardians",
+          "/secrets/#{bytes32()}/round-state",
+          "/secrets/#{bytes32()}/can-decrypt?account=#{address()}",
+          "/meta-address?wallet=#{address()}",
+          "/events"
+        ] do
+      assert %{"message" => "Not indexed yet"} =
+               conn |> get("/recovery/api" <> path) |> json_response(503)
+    end
+
+    assert %{"status" => "degraded", "indexed_block" => nil} = health(conn)
   end
 
   test "a share cannot be told while the chain is unreachable", %{conn: conn} do
     path = "/recovery/api/secrets/#{bytes32()}/shares/#{address()}"
 
     assert %{"statusCode" => 503, "error" => "Service Unavailable"} =
+             conn |> get(path) |> json_response(503)
+
+    configure_chain(%{rpc_url: nil})
+
+    assert %{"message" => "The chain is unreachable"} =
              conn |> get(path) |> json_response(503)
   end
 
@@ -94,6 +149,19 @@ defmodule ChatWeb.Recovery.ReadControllerTest do
           {"/secrets/#{bytes32()}/can-decrypt?account[]=a", 400}
         ] do
       assert conn |> get("/recovery/api" <> path) |> json_response(status)
+    end
+  end
+
+  test "a meta-address query is refused for what is wrong with it", %{conn: conn} do
+    wallet = "wallet=" <> address()
+
+    for {query, message} <- [
+          {wallet <> "&scheme[]=1", "scheme must be a string"},
+          {"scheme[]=1", "wallet query param is required"},
+          {"wallet[]=a&scheme=0", "wallet query param is required"}
+        ] do
+      assert %{"message" => ^message} =
+               conn |> get("/recovery/api/meta-address?" <> query) |> json_response(400)
     end
   end
 

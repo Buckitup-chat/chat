@@ -55,6 +55,9 @@ defmodule ChatWeb.Recovery.ReadController do
       {"" <> wallet, "" <> scheme} when wallet != "" ->
         conn |> answer(ReadApi.meta_address(wallet, scheme), "Meta-address not found")
 
+      {"" <> wallet, _} when wallet != "" ->
+        conn |> refuse(400, "scheme must be a string")
+
       _ ->
         conn |> refuse(400, "wallet query param is required")
     end
@@ -104,6 +107,7 @@ defmodule ChatWeb.Recovery.ReadController do
       {:error, :not_found} -> conn |> refuse(404, not_found)
       {:error, :bad_answer} -> conn |> refuse(502, "Unusable answer from the chain's RPC")
       {:error, :unreachable} -> conn |> refuse(503, "The chain is unreachable")
+      {:error, :not_indexed} -> conn |> refuse(503, "Not indexed yet")
       {:error, :not_configured} -> conn |> refuse(503, "No recovery contracts configured")
     end
   end

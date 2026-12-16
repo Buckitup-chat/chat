@@ -25,7 +25,8 @@ defmodule Chat.Test.RecoveryChainRpc do
     |> Enum.find(&(&1["request"] == data))
     |> case do
       %{"result" => result} -> %{result: result}
-      nil -> %{error: %{code: 3, message: "execution reverted"}}
+      # The contract's `SecretDoesNotExist()`
+      nil -> %{error: %{code: 3, message: "execution reverted", data: "0x9a117e98"}}
     end
   end
 end

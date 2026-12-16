@@ -9,15 +9,16 @@ defmodule Chat.Recovery.Eth.Rpc do
     * `{:error, :unreachable}` — no usable JSON-RPC answer: transport error,
       timeout, a body that is not a JSON-RPC response, a result that is not
       what the method returns;
-    * `{:error, {:rpc, code, message}}` — the node answered with an error
-      object (a revert included), whatever the HTTP status.
+    * `{:error, {:rpc, code, message, data}}` — the node answered with an
+      error object (a revert included), whatever the HTTP status. `data` is as
+      the node sent it, `nil` when it sent none: nodes disagree on its form.
 
   `opts` go to `Req` (e.g. `receive_timeout:`, `plug:` in tests).
   """
 
   @defaults [receive_timeout: 10_000, retry: false]
 
-  @type error :: {:error, :unreachable | {:rpc, integer(), String.t()}}
+  @type error :: {:error, :unreachable | {:rpc, integer(), String.t(), term()}}
 
   @doc "The latest block number."
   @spec block_number(String.t(), keyword()) :: {:ok, non_neg_integer()} | error()
@@ -94,9 +95,9 @@ defmodule Chat.Recovery.Eth.Rpc do
     end
   end
 
-  defp rpc_error(%{"code" => code, "message" => message})
+  defp rpc_error(%{"code" => code, "message" => message} = error)
        when is_integer(code) and is_binary(message),
-       do: {:error, {:rpc, code, message}}
+       do: {:error, {:rpc, code, message, error["data"]}}
 
   defp rpc_error(_), do: {:error, :unreachable}
 

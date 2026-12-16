@@ -35,8 +35,7 @@ defmodule Custodian.Store do
   migrated. It must not touch it.
 
   The check holds for the unit that is `Default` when it runs. On a `Default`
-  switch `Custodian.Supervisor` (#999) must stop the node and start it again
-  through `check_format/0`.
+  switch `Custodian.Api` stops serving and runs it again.
   """
   @spec check_format() :: :ok | {:error, {:store_format, integer() | nil}}
   def check_format do

@@ -5,6 +5,9 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   use ChatWeb.DataCase, async: false
   import Support.Rewire
 
+  alias Chat.AdminDb
+  alias Custodian.Api
+
   defmodule OfflineMock do
     def call(_op, _args), do: {:error, :not_running, :offline}
   end
@@ -38,9 +41,17 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   describe "with the node running" do
     setup do
+      delete_key()
+      on_exit(&delete_key/0)
+
       start_supervised!(Custodian.Supervisor)
+      # Answers once the store is checked
+      :sys.get_state(Api)
       :ok
     end
+
+    # AdminDB is shared by all tests and not rolled back
+    defp delete_key, do: CubDB.delete(AdminDb.db(), :recovery_node_key)
 
     test "health answers 200", %{conn: conn} do
       assert %{"nodeId" => "n_" <> _, "secrets" => 0} =

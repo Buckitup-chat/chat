@@ -1,6 +1,7 @@
 defmodule Custodian.Supervisor do
   @moduledoc """
-  The tree of a node in the chat VM. While it runs, `Custodian.call/2` serves.
+  The tree of a node in the chat VM. `Custodian.call/2` serves once
+  `Custodian.Api` has checked the store.
 
   Not in the application tree: whoever knows that the owner endorsed the node
   and the device is online starts and stops it. Stopping it leaves the shares
@@ -12,20 +13,10 @@ defmodule Custodian.Supervisor do
   use Supervisor
 
   alias Custodian.Api
-  alias Custodian.KeyStore
-  alias Custodian.Store
 
-  @doc """
-  Starts the node, with a new key if it has none. Refuses with
-  `{:error, {:store_format, _}}` a store this code cannot use.
-  """
-  def start_link(opts \\ []) do
-    with :ok <- Store.check_format(),
-         :ok <- KeyStore.AdminDb.load_or_create() do
-      Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
-    end
-  end
+  @doc "Starts the node. It needs no database to start: `Custodian.Api` waits for it."
+  def start_link(opts \\ []), do: Supervisor.start_link(__MODULE__, opts, name: __MODULE__)
 
   @impl true
-  def init(_opts), do: Supervisor.init([Api], strategy: :one_for_one)
+  def init(opts), do: Supervisor.init([{Api, opts}], strategy: :one_for_one)
 end

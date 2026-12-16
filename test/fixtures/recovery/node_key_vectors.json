@@ -1,0 +1,40 @@
+{
+  "about": "Made once with backitup-secret-recovery-sdk@3900a8f and a throwaway key. `id` is the SDK's nodeIdOf(public_key). Each `signature` is what its signNodeDescriptor made for the descriptor bytes in `message`, and its verifyNodeDescriptorSignature accepts. Some had a high s before normalization.",
+  "private_key": "4242424242424242424242424242424242424242424242424242424242424242",
+  "public_key": "0324653eac434488002cc06bbfb7f10fe18991e35f9fe4302dbea6d2353dc0ab1c",
+  "id": "n_c280c859d50f88e0ae61b80b84122e46",
+  "signatures": [
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200000",
+      "signature": "37c25d6937a209607d4b4b139583a620da66e514dd171318d5551e21c0f67a67077a66aa1b53d1711f9406e8151ebacc9950bde796d8981e74f6e4893c3cfffa"
+    },
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200001",
+      "signature": "1092c1933036422f089bbb5a7940b811f88963ec931335cf91f121b1fb2d63f600458c65325367b9a0e2862a0e8eff17082257c0c2fa948458dab7b4cf0f8420"
+    },
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200002",
+      "signature": "cc23589fa16cb8aa234fae43b2224ab9173aa63bc5fb41cc228984e4c543eb2f0bc6195ea00dc0bd96c051a42a420ba1c15b3ce9c77b7669d6aad5809e2829f3"
+    },
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200003",
+      "signature": "1535e10b8ca693328a44b52200858003909a53295ca186cab8550c152fae4d925a0eb76dbabff9fefb8b01d6a07053c09136e9c23a626cc0c93c0a057f0f6d3a"
+    },
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200004",
+      "signature": "35c645aac69024c841eb761c755f59518dcb570252e66c1e6a4f91ee3970f2e613830e986c79a5c96793539598467914735b83278fd68d09274ca7539ca1b4ee"
+    },
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200005",
+      "signature": "5dd3102417d4acbfb677675192bdb8cd6e8e3929599ce51fd9d2b9aa76cadc1b66c9e64717b7a027ab732b5e3d9f47bb969da2e7e0b721f4b2ea423d15614b3b"
+    },
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200006",
+      "signature": "a505471b23247844c94da5a22c3cc26d145c7d14d3cdfc1a04f932714b0cb80335550825d9a90b07827075ca92a5abe952f1dfc8d78b9466dd12e29756347a62"
+    },
+    {
+      "message": "buckitup/recovery-node/v1\nn_c280c859d50f88e0ae61b80b84122e46\nhttps://node.example/recovery/node\neip155:11155111\n0xabababababababababababababababababababab\nu_0f\n1791200007",
+      "signature": "0b92f44c43c8b43eaa91dcdf5099e5cd7c69f39d6d60067fc59b1f8d561ac14f1e9dd2a6cbc45b7e2a3bb731525de294d765daeb4a948cf109bfa0d38b5eaf9c"
+    }
+  ]
+}

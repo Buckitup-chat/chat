@@ -168,8 +168,8 @@ defmodule Chat.Recovery.ReadApi do
     |> Map.merge(index)
   end
 
-  # `Indexer.status/0` raises when the database is down, and does not ask it
-  # when there is nothing to index
+  # `Indexer.status/0` answers the same with the database down as with nothing
+  # indexed yet, so the database is asked on its own
   defp index_status do
     Db.repo().query!("SELECT 1")
     {true, Indexer.status()}

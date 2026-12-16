@@ -37,6 +37,8 @@ defmodule ChatWeb.Recovery.NodeController do
     case reason do
       _ when reason in [:not_owner, :bad_signature] -> 403
       :not_newer -> 409
+      # Well formed and signed, but this host's clock says otherwise
+      :issued_in_future -> 422
       _ when reason in [:malformed, :invalid_url, :foreign_gateway] -> 400
     end
   end

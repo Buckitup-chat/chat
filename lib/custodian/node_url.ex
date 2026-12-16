@@ -20,7 +20,7 @@ defmodule Custodian.NodeUrl do
          true <- canonical_port?(port),
          segments = String.split(path, "/", trim: true),
          false <- Enum.any?(segments, &(&1 in [".", ".."])) do
-      check_route(Enum.take(segments, -3), node_id)
+      check_route(segments, node_id)
     else
       _ -> {:error, :invalid_url}
     end
@@ -30,14 +30,22 @@ defmodule Custodian.NodeUrl do
   defp canonical_port?(""), do: true
   defp canonical_port?(port), do: port != "443" and String.to_integer(port) <= 65_535
 
-  defp check_route(last_segments, node_id) do
-    case last_segments do
-      ["recovery", "via", ^node_id] -> :ok
-      ["recovery", "via", _another] -> {:error, :foreign_gateway}
-      [_, "recovery", "node"] -> :ok
-      ["recovery", "node"] -> :ok
+  # A gateway serves `/recovery/via/<node id>` and nothing further down, so the
+  # pair may stand only right before the final id
+  defp check_route(segments, node_id) do
+    case {Enum.take(segments, -3), count_via(segments)} do
+      {["recovery", "via", ^node_id], 1} -> :ok
+      {["recovery", "via", _another], 1} -> {:error, :foreign_gateway}
+      {[_, "recovery", "node"], 0} -> :ok
+      {["recovery", "node"], 0} -> :ok
       _ -> {:error, :invalid_url}
     end
+  end
+
+  defp count_via(segments) do
+    segments
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.count(&(&1 == ["recovery", "via"]))
   end
 
   @doc """

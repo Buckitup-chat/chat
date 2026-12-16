@@ -6,8 +6,6 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   import Chat.Test.RecoveryNodeFixtures
   import Support.Rewire
 
-  alias Custodian.Api
-
   defmodule OfflineMock do
     def call(_op, _args), do: {:error, :not_running, :offline}
   end
@@ -43,8 +41,7 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   describe "with the node running" do
     setup do
       start_supervised!(Custodian.Supervisor)
-      # Answers once the store is checked
-      :sys.get_state(Api)
+      await_node()
       :ok
     end
 

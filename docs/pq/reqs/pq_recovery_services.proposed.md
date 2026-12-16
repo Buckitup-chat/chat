@@ -362,7 +362,8 @@ that key. The endorsement goes over HTTP:
     bytes built from **the node's own** id, chain and contract and the
     posted `urls`;
   - every gateway URL in `urls` ends in the node's own id;
-  - `issued_at` is newer than the stored endorsement's.
+  - `issued_at` is newer than the stored endorsement's, and at most a day
+    ahead of the node's clock.
 
   Anything else is refused and changes nothing. A replayed endorsement is
   never newer than the stored one.

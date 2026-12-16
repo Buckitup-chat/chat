@@ -66,7 +66,7 @@ defmodule Custodian.SupervisorTest do
     assert nil == AdminDb.get(@key)
 
     assert_receive {:checked, 2}, 500
-    await_check()
+    await_node()
     assert {:ok, _} = Custodian.call(:health)
   end
 
@@ -80,7 +80,7 @@ defmodule Custodian.SupervisorTest do
     # No retry: not even a store that became usable is looked at again
     set_format(1)
     Process.sleep(20)
-    await_check()
+    await_node()
     assert :error == Api.identity()
   end
 
@@ -111,7 +111,7 @@ defmodule Custodian.SupervisorTest do
 
     defp switch_default do
       PubSub.broadcast(Chat.PubSub, "storage", {:default_switched, Unit.internal()})
-      await_check()
+      await_node()
     end
   end
 
@@ -119,11 +119,8 @@ defmodule Custodian.SupervisorTest do
 
   defp start_node(opts \\ []) do
     start_supervised!({Custodian.Supervisor, opts})
-    await_check()
+    await_node()
   end
-
-  # `Api` answers once it has handled the check it was asked for before
-  defp await_check, do: :sys.get_state(Api)
 
   defp set_format(format),
     do: Repo.query!("UPDATE recovery_node_meta SET store_format = $1", [format])

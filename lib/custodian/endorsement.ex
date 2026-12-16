@@ -11,6 +11,7 @@ defmodule Custodian.Endorsement do
   alias Chat.NetworkSynchronization
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
+  alias Chat.TimeKeeper
   alias Custodian.Descriptor
   alias Custodian.KeyStore
   alias Custodian.NodeUrl
@@ -18,12 +19,17 @@ defmodule Custodian.Endorsement do
   # A device serves under a name that is not public
   @has_own_url Mix.target() == :host
 
+  # How far ahead of this host's clock an `issued_at` may be, in seconds: one
+  # far in the future would outdate every later endorsement
+  @max_ahead 24 * 60 * 60
+
   @type refusal ::
           :malformed
           | :invalid_url
           | :foreign_gateway
           | :not_owner
           | :bad_signature
+          | :issued_in_future
           | :not_newer
 
   @doc "Whether this host may run a node at all: the deployment is set and the node is not switched off"
@@ -51,7 +57,8 @@ defmodule Custodian.Endorsement do
     with {:ok, node} <- identity(),
          endorsement = Map.merge(node, posted(args)),
          :ok <- Descriptor.check_fields(endorsement),
-         :ok <- check_owner_signed(endorsement) do
+         :ok <- check_owner_signed(endorsement),
+         :ok <- check_issued_at(endorsement) do
       endorsement
       |> Map.put(:node_sig, node_signature(endorsement))
       |> KeyStore.AdminDb.put_endorsement()
@@ -76,6 +83,12 @@ defmodule Custodian.Endorsement do
       false -> {:error, :bad_signature}
       _ -> {:error, :not_owner}
     end
+  end
+
+  defp check_issued_at(%{issued_at: issued_at}) do
+    if issued_at > TimeKeeper.now_unix() + @max_ahead,
+      do: {:error, :issued_in_future},
+      else: :ok
   end
 
   defp node_signature(endorsement) do

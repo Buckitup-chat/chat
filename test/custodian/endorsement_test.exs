@@ -5,6 +5,7 @@ defmodule Custodian.EndorsementTest do
 
   import Chat.Test.RecoveryNodeFixtures
 
+  alias Chat.TimeKeeper
   alias Custodian.Endorsement
   alias Custodian.KeyStore
 
@@ -117,6 +118,13 @@ defmodule Custodian.EndorsementTest do
       end
     end
 
+    test "issued more than a day ahead of this host's clock", ctx do
+      body = endorsement(ctx.owner, ctx.draft, %{issued_at: in_a_day() + 10})
+
+      assert {:error, :issued_in_future} == Endorsement.accept(body)
+      assert ctx.stored == KeyStore.AdminDb.endorsement()
+    end
+
     test "malformed bodies", ctx do
       body = endorsement(ctx.owner, ctx.draft, ctx.newer)
 
@@ -143,6 +151,12 @@ defmodule Custodian.EndorsementTest do
       assert {:error, :not_owner} == Endorsement.accept(body)
       assert ctx.stored == KeyStore.AdminDb.endorsement()
     end
+  end
+
+  test "accepts one issued a day ahead of this host's clock", %{owner: owner, draft: draft} do
+    body = endorsement(owner, draft, %{issued_at: in_a_day()})
+
+    assert :ok == Endorsement.accept(body)
   end
 
   test "of concurrent endorsements the newest stays", %{owner: owner, draft: draft} do
@@ -199,4 +213,8 @@ defmodule Custodian.EndorsementTest do
     assert {:error, :disabled} == Endorsement.accept(%{})
     assert nil == Chat.AdminDb.get(:recovery_node_key)
   end
+
+  # Helpers
+
+  defp in_a_day, do: TimeKeeper.now_unix() + 24 * 60 * 60
 end

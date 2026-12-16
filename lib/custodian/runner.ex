@@ -5,9 +5,10 @@ defmodule Custodian.Runner do
   `Chat.Recovery.Connectivity` starts it while the device is online and an
   endorsement is in force: from boot on a server, with the internet on a device.
 
-  `Custodian.Supervisor` cannot start while Postgres is down, starting or not
-  migrated yet. The runner tries again with exponential backoff, also when the
-  node's tree has died.
+  A node whose tree has died, or did not start, is started again with
+  exponential backoff. The backoff starts over only once a node has stayed up for
+  `max_backoff`, so one that starts and soon dies is not restarted at full speed.
+  Waiting for Postgres is not the runner's work: `Custodian.Api` does it.
   """
 
   use GenServer
@@ -58,6 +59,7 @@ defmodule Custodian.Runner do
   def handle_info(message, %{node: node} = state) do
     case message do
       :start -> start_node(state)
+      {:stayed_up, ^node} -> {:noreply, %{state | failures: 0}}
       {:EXIT, ^node, reason} -> %{state | node: nil} |> back_off(reason)
       _ -> {:noreply, state}
     end
@@ -65,8 +67,13 @@ defmodule Custodian.Runner do
 
   defp start_node(state) do
     case safely(state.start_node) do
-      {:ok, pid} -> {:noreply, %{state | node: pid, failures: 0}}
-      {:error, reason} -> back_off(state, reason)
+      {:ok, pid} ->
+        # With the pid, as the node may die before the message comes
+        Process.send_after(self(), {:stayed_up, pid}, state.max_backoff)
+        {:noreply, %{state | node: pid}}
+
+      {:error, reason} ->
+        back_off(state, reason)
     end
   end
 

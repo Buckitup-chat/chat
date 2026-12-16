@@ -11,7 +11,9 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
   alias Chat.Recovery.Connectivity
+  alias Custodian.Api
   alias Custodian.Descriptor
+  alias Custodian.Runner
 
   @admin_keys [:pq_admin, :recovery_node_key, :recovery_node_endorsement]
 
@@ -47,6 +49,12 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   end
 
   defp forget_node, do: Enum.each(@admin_keys, &CubDB.delete(AdminDb.db(), &1))
+
+  @doc "Returns once the node, if one was started, has checked its store"
+  def await_node do
+    # Each answers after the start, or the check, that it has queued
+    for name <- [Runner, Api], pid = Process.whereis(name), do: :sys.get_state(pid)
+  end
 
   def create_account(name \\ "Owner") do
     identity = User.generate_pq_identity(name)

@@ -78,9 +78,8 @@ defmodule Custodian.EndorsedNodeTest do
     :ok = owner |> endorsement(draft) |> Endorsement.accept()
   end
 
-  # A started runner has tried to start the node once it answers
   defp node_runs? do
-    if pid = Process.whereis(Runner), do: :sys.get_state(pid)
+    await_node()
 
     match?({:ok, _}, Custodian.call(:health))
   end

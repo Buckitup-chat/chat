@@ -12,7 +12,8 @@ defmodule Custodian.NodeUrlTest do
           "https://node.example:8443/recovery/node",
           "https://node.example/behind-proxy/recovery/node",
           "https://xn--80ak6aa92e.example/recovery/node",
-          "https://gateway.example/recovery/via/#{@id}"
+          "https://gateway.example/recovery/via/#{@id}",
+          "https://gateway.example/behind-proxy/recovery/via/#{@id}"
         ] do
       assert :ok == NodeUrl.check(url, @id)
     end
@@ -45,6 +46,10 @@ defmodule Custodian.NodeUrlTest do
           "https://node.example",
           "https://gateway.example/recovery/via/#{@id}/node",
           "https://gateway.example/Recovery/Via/#{@other_id}",
+          "https://gateway.example/recovery/via/#{@other_id}/recovery/node",
+          "https://gateway.example/recovery/via/#{@id}/recovery/node",
+          "https://gateway.example/recovery/via/recovery/node",
+          "https://gateway.example/recovery/via/#{@other_id}/recovery/via/#{@id}",
           "https://localhost/recovery/node",
           "https://buckitup.local/recovery/node",
           "https://192.168.0.2/recovery/node",

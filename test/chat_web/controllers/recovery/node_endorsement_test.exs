@@ -55,6 +55,7 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
     for {body, status, error} <- [
           {endorsement(create_account("Stranger"), draft), 403, "not_owner"},
           {endorsement(owner, draft, %{}, %{chain: "eip155:1"}), 403, "bad_signature"},
+          {endorsement(owner, draft, %{issued_at: 99_999_999_999}), 422, "issued_in_future"},
           {endorsement(owner, draft, %{urls: [foreign]}), 400, "foreign_gateway"},
           {endorsement(owner, draft, %{urls: ["http://a.example"]}), 400, "invalid_url"},
           {%{}, 400, "malformed"}
@@ -94,7 +95,7 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
   # The switch starts the node after a cast: these calls return once it did
   defp await_node_start do
     Connectivity.online?()
-    if pid = Process.whereis(Runner), do: :sys.get_state(pid)
+    await_node()
   end
 
   defp atomize(draft),

@@ -1,7 +1,7 @@
 defmodule Chat.Recovery.Eth.Rpc do
   @moduledoc """
   The Ethereum JSON-RPC reads the recovery services make: `eth_blockNumber`,
-  `eth_getLogs`, `eth_call`.
+  `eth_chainId`, `eth_getBlockByNumber`, `eth_getLogs`, `eth_call`.
 
   Two failures, kept apart so a caller can tell the chain's answer from its
   absence (and answer `503` on the latter):
@@ -27,12 +27,22 @@ defmodule Chat.Recovery.Eth.Rpc do
     end
   end
 
-  defp from_quantity(quantity) do
-    with "0x" <> hex <- quantity,
-         {number, ""} when number >= 0 <- Integer.parse(hex, 16) do
-      {:ok, number}
-    else
-      _ -> {:error, :unreachable}
+  @doc "The chain the node is on."
+  @spec chain_id(String.t(), keyword()) :: {:ok, non_neg_integer()} | error()
+  def chain_id(url, opts \\ []) do
+    with {:ok, quantity} <- request(url, "eth_chainId", [], opts) do
+      from_quantity(quantity)
+    end
+  end
+
+  @doc "When block `number` was produced, in unix seconds."
+  @spec block_timestamp(String.t(), non_neg_integer(), keyword()) ::
+          {:ok, non_neg_integer()} | error()
+  def block_timestamp(url, number, opts \\ []) do
+    case request(url, "eth_getBlockByNumber", [to_quantity(number), false], opts) do
+      {:ok, %{"timestamp" => timestamp}} -> from_quantity(timestamp)
+      {:ok, _} -> {:error, :unreachable}
+      error -> error
     end
   end
 
@@ -50,7 +60,11 @@ defmodule Chat.Recovery.Eth.Rpc do
       "topics" => topics
     }
 
-    request(url, "eth_getLogs", [filter], opts)
+    case request(url, "eth_getLogs", [filter], opts) do
+      {:ok, logs} when is_list(logs) -> {:ok, logs}
+      {:ok, _} -> {:error, :unreachable}
+      error -> error
+    end
   end
 
   @doc "`eth_call` of `data` (`0x` hex calldata) on `to`, at `block` (number or tag)."
@@ -59,7 +73,11 @@ defmodule Chat.Recovery.Eth.Rpc do
   def call(url, to, data, block \\ "latest", opts \\ []) do
     block_tag = if is_integer(block), do: to_quantity(block), else: block
 
-    request(url, "eth_call", [%{"to" => to, "data" => data}, block_tag], opts)
+    case request(url, "eth_call", [%{"to" => to, "data" => data}, block_tag], opts) do
+      {:ok, "0x" <> _ = result} -> {:ok, result}
+      {:ok, _} -> {:error, :unreachable}
+      error -> error
+    end
   end
 
   defp request(url, method, params, opts) do
@@ -76,10 +94,20 @@ defmodule Chat.Recovery.Eth.Rpc do
     end
   end
 
-  defp rpc_error(%{"code" => code, "message" => message}) when is_integer(code),
-    do: {:error, {:rpc, code, message}}
+  defp rpc_error(%{"code" => code, "message" => message})
+       when is_integer(code) and is_binary(message),
+       do: {:error, {:rpc, code, message}}
 
   defp rpc_error(_), do: {:error, :unreachable}
+
+  defp from_quantity(quantity) do
+    with "0x" <> hex <- quantity,
+         {number, ""} when number >= 0 <- Integer.parse(hex, 16) do
+      {:ok, number}
+    else
+      _ -> {:error, :unreachable}
+    end
+  end
 
   defp to_quantity(n), do: "0x" <> Integer.to_string(n, 16)
 end

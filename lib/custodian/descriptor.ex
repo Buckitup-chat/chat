@@ -11,12 +11,13 @@ defmodule Custodian.Descriptor do
   alias Chat.Data.User
   alias Custodian.Id
   alias Custodian.NodeUrl
+  alias Enigma.Secp256k1
 
   @format "buckitup/recovery-node/v1"
   @max_urls 16
   # Year 5138 in seconds: a timestamp in milliseconds would outdate every later one
   @max_issued_at 100_000_000_000
-  @n 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+  @n Secp256k1.order()
 
   @type fields :: %{
           required(:id) => String.t(),

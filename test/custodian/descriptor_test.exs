@@ -8,9 +8,9 @@ defmodule Custodian.DescriptorTest do
 
   alias Custodian.Descriptor
   alias Custodian.Endorsement
+  alias Enigma.Secp256k1
 
   @vectors "test/fixtures/recovery/node_key_vectors.json" |> File.read!() |> Jason.decode!()
-  @n 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
   test "signs the bytes the SDK signs" do
     for {%{"message" => message}, i} <- Enum.with_index(@vectors["signatures"]) do
@@ -68,7 +68,7 @@ defmodule Custodian.DescriptorTest do
     defp with_high_s("0x" <> hex) do
       <<r::256, s::256>> = Base.decode16!(hex, case: :lower)
 
-      "0x" <> Base.encode16(<<r::256, @n - s::256>>, case: :lower)
+      "0x" <> Base.encode16(<<r::256, Secp256k1.order() - s::256>>, case: :lower)
     end
 
     test "refuses a missing or foreign operator signature", %{owner: owner} = ctx do

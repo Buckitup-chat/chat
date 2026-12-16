@@ -54,7 +54,7 @@ defmodule Chat.Recovery.ReadApiTest do
           {%{"error" => %{"code" => -32_000, "message" => "execution reverted"}}, :not_found},
           {%{"error" => %{"code" => -32_000, "message" => nil}}, :unreachable},
           {%{"result" => "0x"}, :bad_answer},
-          {%{"result" => nil}, :bad_answer}
+          {%{"result" => nil}, :unreachable}
         ] do
       RecoveryChain.stub_answers(fn _ -> answer end)
 

@@ -391,10 +391,11 @@ ChatWeb recovery node controller → Custodian.call/2 → the node
 Controllers call `Custodian.call/2`, which in the chat-VM mode is a function
 call and in the own-process mode an HTTP call to the node's localhost
 listener (§ Two ways to run). With no node running, it answers `503` for
-deposits and releases, and `/info` says why: not endorsed, or offline. The
-node's tree starts when a valid endorsement is stored and, on a device, the
-device is online. It starts again on every boot, and on a device on every
-return online (§ On a device: started by connectivity).
+deposits and releases, and `/info` says why: not endorsed, offline, or a share
+store of a format this version cannot use (`store_unusable`). The node's tree
+starts when a valid endorsement is stored and, on a device, the device is
+online. It starts again on every boot, and on a device on every return online
+(§ On a device: started by connectivity).
 
 ### Two ways to run
 

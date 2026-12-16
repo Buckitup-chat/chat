@@ -16,9 +16,6 @@ defmodule Custodian.Endorsement do
   alias Custodian.KeyStore
   alias Custodian.NodeUrl
 
-  # A device serves under a name that is not public
-  @has_own_url Mix.target() == :host
-
   # How far ahead of this host's clock an `issued_at` may be, in seconds: one
   # far in the future would outdate every later endorsement
   @max_ahead 24 * 60 * 60
@@ -49,7 +46,12 @@ defmodule Custodian.Endorsement do
     end
   end
 
-  defp own_base, do: if(@has_own_url, do: ChatWeb.Endpoint.url())
+  # A device serves under a name that is not public
+  if Mix.target() == :host do
+    defp own_base, do: ChatWeb.Endpoint.url()
+  else
+    defp own_base, do: nil
+  end
 
   @doc "Stores the owner's endorsement, `args` as posted, if it passes every check"
   @spec accept(map()) :: :ok | {:error, :disabled | refusal()}

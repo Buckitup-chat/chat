@@ -10,6 +10,7 @@ defmodule Custodian.EndorsedNodeTest do
   import Chat.Test.RecoveryNodeFixtures
 
   alias Chat.Recovery.Connectivity
+  alias Custodian.Api
   alias Custodian.Endorsement
   alias Custodian.Runner
   alias Phoenix.PubSub
@@ -58,6 +59,34 @@ defmodule Custodian.EndorsedNodeTest do
     internet(true)
     assert_receive {:recovery_connectivity, true}, 500
     refute node_runs?()
+  end
+
+  test "an endorsed node says its store is unusable until a usable one comes", ctx do
+    set_store_format(2)
+    endorse_node(ctx.owner)
+    start_switch(always_online: true)
+    await_node()
+    assert {:error, :not_running, :store_unusable} = Custodian.call(:health)
+    assert {:error, :not_running, :store_unusable} = Custodian.call(:info)
+
+    set_store_format(1)
+    switch_default()
+    assert {:ok, _} = Custodian.call(:health)
+  end
+
+  test "a restarted node forgets that its store was unusable", ctx do
+    set_store_format(2)
+    endorse_node(ctx.owner)
+    start_switch(always_online: true)
+    await_node()
+    assert Api.store_unusable?()
+
+    stop_supervised!(Connectivity.Supervisor)
+    refute Api.store_unusable?()
+
+    set_store_format(1)
+    start_switch(always_online: true)
+    assert node_runs?()
   end
 
   # Helpers

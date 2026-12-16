@@ -6,11 +6,9 @@ defmodule Custodian.SupervisorTest do
   import Chat.Test.RecoveryNodeFixtures
 
   alias Chat.AdminDb
-  alias Chat.Storage.Unit
   alias Custodian.Api
   alias Custodian.KeyStore
   alias Custodian.Store
-  alias Phoenix.PubSub
 
   @key :recovery_node_key
   @depositor "0x" <> String.duplicate("a", 40)
@@ -71,14 +69,14 @@ defmodule Custodian.SupervisorTest do
   end
 
   test "never serves a store a newer node has migrated, nor makes a key" do
-    set_format(2)
+    set_store_format(2)
     start_node(retry_after: 1)
 
     assert {:error, :not_running, _} = Custodian.call(:health)
     assert nil == AdminDb.get(@key)
 
     # No retry: not even a store that became usable is looked at again
-    set_format(1)
+    set_store_format(1)
     Process.sleep(20)
     await_node()
     assert :error == Api.identity()
@@ -89,11 +87,11 @@ defmodule Custodian.SupervisorTest do
       start_node()
       {:ok, %{nodeId: id}} = Custodian.call(:health)
 
-      set_format(2)
+      set_store_format(2)
       switch_default()
       assert {:error, :not_running, _} = Custodian.call(:health)
 
-      set_format(1)
+      set_store_format(1)
       switch_default()
       assert {:ok, %{nodeId: ^id}} = Custodian.call(:health)
     end
@@ -108,11 +106,6 @@ defmodule Custodian.SupervisorTest do
 
       assert :error == Api.identity()
     end
-
-    defp switch_default do
-      PubSub.broadcast(Chat.PubSub, "storage", {:default_switched, Unit.internal()})
-      await_node()
-    end
   end
 
   # Helpers
@@ -121,7 +114,4 @@ defmodule Custodian.SupervisorTest do
     start_supervised!({Custodian.Supervisor, opts})
     await_node()
   end
-
-  defp set_format(format),
-    do: Repo.query!("UPDATE recovery_node_meta SET store_format = $1", [format])
 end

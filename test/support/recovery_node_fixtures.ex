@@ -11,9 +11,12 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
   alias Chat.Recovery.Connectivity
+  alias Chat.Repo
+  alias Chat.Storage.Unit
   alias Custodian.Api
   alias Custodian.Descriptor
   alias Custodian.Runner
+  alias Phoenix.PubSub
 
   @admin_keys [:pq_admin, :recovery_node_key, :recovery_node_endorsement]
 
@@ -54,6 +57,16 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   def await_node do
     # Each answers after the start, or the check, that it has queued
     for name <- [Runner, Api], pid = Process.whereis(name), do: :sys.get_state(pid)
+  end
+
+  @doc "Marks the store as written by a node of another version"
+  def set_store_format(format),
+    do: Repo.query!("UPDATE recovery_node_meta SET store_format = $1", [format])
+
+  @doc "Tells the node that the Default unit switched, and returns once it has checked the store"
+  def switch_default do
+    PubSub.broadcast(Chat.PubSub, "storage", {:default_switched, Unit.internal()})
+    await_node()
   end
 
   def create_account(name \\ "Owner") do

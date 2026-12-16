@@ -9,7 +9,8 @@ defmodule Custodian.Api do
   - A store that does not answer (Postgres down, starting or not migrated yet)
     is asked again with exponential backoff.
   - A store of a format this code cannot use stops the node from serving for
-    good. There is no retry: the process stays, so that nothing restarts it.
+    good. There is no retry: the process stays, so that nothing restarts it,
+    and `store_unusable?/0` tells why the node is down.
   - A switch of the Default storage unit brings another store. The node stops
     serving and the check runs again, whatever it said about the old one.
   """
@@ -35,19 +36,24 @@ defmodule Custodian.Api do
 
   @doc "The serving node's identity, `:error` when no node runs or its store is not checked yet"
   @spec identity() :: {:ok, %{id: String.t()}} | :error
-  def identity do
-    # Not asked of the process: the check may keep it busy for seconds
-    case :ets.whereis(__MODULE__) do
-      :undefined -> :error
-      table -> table |> :ets.lookup(:identity) |> published()
+  def identity, do: published(:identity)
+
+  @doc "Whether the node stays down because its store has a format this code cannot use"
+  @spec store_unusable?() :: boolean()
+  def store_unusable?, do: published(:store_unusable) == {:ok, true}
+
+  # Not asked of the process: the check may keep it busy for seconds
+  defp published(key) do
+    with table when table != :undefined <- :ets.whereis(__MODULE__),
+         [{^key, value}] <- :ets.lookup(table, key) do
+      {:ok, value}
+    else
+      _ -> :error
     end
   rescue
     # The node stopped during the call
     ArgumentError -> :error
   end
-
-  defp published([{:identity, identity}]), do: {:ok, identity}
-  defp published([]), do: :error
 
   @doc "Runs one operation of the node"
   def handle(op, _args, identity) do
@@ -89,7 +95,7 @@ defmodule Custodian.Api do
   def handle_info(message, %{retry: retry} = state) do
     case message do
       {:default_switched, _unit} ->
-        :ets.delete(__MODULE__, :identity)
+        :ets.delete_all_objects(__MODULE__)
         check(%{state | failures: 0})
 
       {:check, ^retry} ->
@@ -112,6 +118,7 @@ defmodule Custodian.Api do
 
       {:error, {:store_format, _} = reason} ->
         ["node stays down, its store is unusable: ", inspect(reason)] |> log(:error)
+        :ets.insert(__MODULE__, {:store_unusable, true})
         {:noreply, state}
 
       {:error, reason} ->

@@ -15,7 +15,7 @@ defmodule Custodian do
   alias Custodian.Runner
 
   @type op :: :health | :info | :deposit | :release | :holding | :draft | :endorse
-  @type reason :: :disabled | :offline | :not_endorsed | :starting
+  @type reason :: :disabled | :offline | :not_endorsed | :store_unusable | :starting
 
   @doc """
   Runs `op` on the node.
@@ -24,6 +24,8 @@ defmodule Custodian do
   - `:disabled`: the configuration does not let this host run a node;
   - `:offline`: this device has no internet;
   - `:not_endorsed`: the owner has not endorsed the node;
+  - `:store_unusable`: its store has a format this code cannot use. It stays
+    down until the Default storage unit switches or the node starts anew;
   - `:starting`: it is endorsed and online, and not up yet.
 
   `:draft` and `:endorse` need no running node: they are how one comes to run.
@@ -80,6 +82,7 @@ defmodule Custodian do
       not Endorsement.allowed?() -> :disabled
       not online?() -> :offline
       not Endorsement.in_force?() -> :not_endorsed
+      Api.store_unusable?() -> :store_unusable
       true -> :starting
     end
   end

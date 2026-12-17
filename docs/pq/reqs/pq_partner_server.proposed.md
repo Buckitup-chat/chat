@@ -1,4 +1,4 @@
-# Partner server with its own interface (YourTake)
+# Partner server with its own interface
 
 **Status:** proposed.
 **Checked against:** `chat` `main` @ bc6bbac2, `@buckitup/pq-client` 1.3.1
@@ -7,30 +7,31 @@
 guest admission, venues, phases) and `../external_client.md` (wire contract).
 Everything there still applies; this document covers where the BuckitUp server
 runs for a partner, how it is reached, and how it is set up and kept up to date.
+How to run it today, before W1 and W2: `../partner_server_operator.md`.
 
 ## Goal
 
-YourTake runs an unmodified BuckitUp server (`chat` release) on its own cloud
-host, next to its own Go server. YourTake's server, or a reverse proxy in front
-of it, serves YourTake's web interface and its API, and passes the BuckitUp
-paths to the BuckitUp server. For the browser everything is one origin:
-YourTake's domain.
+The partner runs an unmodified BuckitUp server (`chat` release) on its own
+cloud host, next to its own server. The partner's server, or a reverse proxy in
+front of it, serves the partner's web interface and its API, and passes the
+BuckitUp paths to the BuckitUp server. For the browser everything is one origin:
+the partner's domain.
 
 ```
-browser ── https://yourtake.example ──► reverse proxy (TLS)
+browser ── https://partner.example ──► reverse proxy (TLS)
                                           ├─ /electric/v1/*  ─► chat (Elixir) ─► Postgres
                                           ├─ /webrtc-socket  ─► chat (Elixir)
-                                          └─ everything else ─► YourTake (interface, Go API)
+                                          └─ everything else ─► partner (interface, API)
 ```
 
 Why this layout:
-- One origin: no CORS, YourTake's cookies work as they do today, and passkeys
-  and vaults belong to YourTake's domain.
+- One origin: no CORS, the partner's cookies work as they do today, and
+  passkeys and vaults belong to the partner's domain.
 - BuckitUp's development and debug pages are not reachable: the proxy does not
   pass them.
-- BuckitUp does not host or update YourTake's interface.
+- BuckitUp does not host or update the partner's interface.
 
-A BuckitUp device serving YourTake's interface without internet (firmware
+A BuckitUp device serving the partner's interface without internet (firmware
 image) is a later step, not covered here.
 
 ## Out of scope
@@ -38,7 +39,7 @@ image) is a later step, not covered here.
 - Protocol, access model and guest admission: see the messaging requirement.
 - Narrowing a guest's write right to one venue: the backend cannot
   (`write_gate.ex`, `vouch_token.ex`); accepted there.
-- Syncing YourTake's server with BuckitUp's: servers sync only within one
+- Syncing the partner's server with BuckitUp's: servers sync only within one
   organisation.
 
 ## What works today
@@ -71,10 +72,10 @@ messaging requirement first runs on the partner's server.
 
 ## Who does what
 
-- **YourTake** runs the host: the `chat` release, its Postgres, the reverse
+- **The partner** runs the host: the `chat` release, its Postgres, the reverse
   proxy and TLS. It builds its interface with the SDK version it chooses.
 - **BuckitUp** ships `chat` releases and SDK releases. Security and protocol
-  fixes reach the partner as a new `chat` release, installed by YourTake.
+  fixes reach the partner as a new `chat` release, installed by the partner.
 
 ## Deployment
 
@@ -94,7 +95,7 @@ from outside.
 ### BuckitUp server
 
 - The `chat` release, built and started as `.github/workflows/deploy-staging.yml`
-  does, with `DOMAIN` = YourTake's domain, `PORT` = the internal port the proxy
+  does, with `DOMAIN` = the partner's domain, `PORT` = the internal port the proxy
   targets, `DATABASE_URL`, `SECRET_KEY_BASE` (W1) and `OWNER_USER_HASH` (W2).
 - Postgres with `wal_level = logical`: the server's Electric reads changes by
   logical replication.
@@ -102,7 +103,10 @@ from outside.
 
 ### First owner and access mode
 
-1. Create the YourTake administrator account in YourTake's interface; note its
+With W2 done. Until then: `../partner_server_operator.md` § 2.5 (the BuckitUp
+paths open only to the administrator's IP until their card is in).
+
+1. Create the partner's administrator account in the partner's interface; note its
    `user_hash` (known from its keys before any server sees it).
 2. Start the server with `OWNER_USER_HASH` set to it (W2).
 3. Sign in as the administrator; check `GET /electric/v1/device_identity`
@@ -153,5 +157,5 @@ across domains use the same.
       `/webrtc-socket` do not reach the BuckitUp server.
 - [ ] The SDK exports backup export/import and the device-link relay;
       `chat-frontend` uses them; the owner's account moves to a second device by
-      either, in YourTake's interface.
-- [ ] Phase 2 of the messaging requirement passes on YourTake's server.
+      either, in the partner's interface.
+- [ ] Phase 2 of the messaging requirement passes on the partner's server.

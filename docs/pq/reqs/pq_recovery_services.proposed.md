@@ -577,7 +577,9 @@ none of them. The read API stays up regardless.
 - **The read API while offline or behind.** The read endpoints keep serving
   what is indexed. `GET /recovery/api/health` reports `indexing` (true or
   false), `indexed_block` and `head_block` (the last seen), so a client can
-  tell stale data from current data. A client that needs the current round
+  tell stale data from current data. Its `status` is `ok` only if the indexer
+  read the chain in the last 60 seconds. Until something was indexed, the
+  endpoints that read the index answer `503`, not an empty list. A client that needs the current round
   state reads the chain itself (§ In the app).
 
 ### The node across offline periods

@@ -27,7 +27,7 @@ defmodule Chat.Recovery.IndexerTest do
     assert_receive {:read, @first..@last//1}, 1_000
     wait_until_indexed!(@last)
 
-    assert %{indexing: true, indexed_block: @last, head_block: @head} == Indexer.status()
+    assert %{indexing: true, indexed_block: @last, head_block: @head} = Indexer.status()
 
     assert length(RecoveryChain.logs()) == Repo.aggregate(IndexedEvent, :count)
   end
@@ -85,6 +85,22 @@ defmodule Chat.Recovery.IndexerTest do
     after
       1_000 -> raise "the RPC was not asked"
     end
+  end
+
+  test "the last pass is told by its age, and a new process has none" do
+    RecoveryChain.stub(@head)
+    start_indexer()
+    wait_until_indexed!(@last)
+    assert Indexer.status().last_pass_age in 0..1
+    stop_supervised!(Indexer)
+
+    stub_busy_rpc()
+
+    capture_log(fn ->
+      start_indexer(poll_every: 1_000)
+      next_ask!()
+      assert %{indexing: true, last_pass_age: nil} = Indexer.status()
+    end)
   end
 
   test "a range the RPC refuses is cut until it passes" do
@@ -162,7 +178,7 @@ defmodule Chat.Recovery.IndexerTest do
 
         assert capture_log(&register_indexer/0) =~ "CHAIN_ID and START_BLOCK"
 
-        assert %{indexing: false, indexed_block: nil, head_block: nil} == Indexer.status()
+        assert %{indexing: false, indexed_block: nil, head_block: nil} = Indexer.status()
       end
     end
 

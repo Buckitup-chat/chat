@@ -70,11 +70,15 @@ defmodule Chat.Recovery.Eth.RpcTest do
     end
   end
 
-  test "a JSON-RPC error is {:rpc, code, message}" do
-    stub(fn _ -> %{"error" => %{"code" => 3, "message" => "execution reverted"}} end)
+  test "a JSON-RPC error is {:rpc, code, message, data}" do
+    for data <- ["0x9a117e98", "Reverted 0x9a117e98", %{"see" => "docs"}] do
+      stub(fn _ ->
+        %{"error" => %{"code" => 3, "message" => "execution reverted", "data" => data}}
+      end)
 
-    assert {:error, {:rpc, 3, "execution reverted"}} =
-             Rpc.call(@url, "0xc0", "0xd0", "latest", opts())
+      assert {:error, {:rpc, 3, "execution reverted", data}} ==
+               Rpc.call(@url, "0xc0", "0xd0", "latest", opts())
+    end
   end
 
   test "a JSON-RPC error on a non-200 status is still the node's answer" do
@@ -84,7 +88,7 @@ defmodule Chat.Recovery.Eth.RpcTest do
       |> Req.Test.json(%{"error" => %{"code" => 3, "message" => "execution reverted"}})
     end)
 
-    assert {:error, {:rpc, 3, "execution reverted"}} =
+    assert {:error, {:rpc, 3, "execution reverted", nil}} =
              Rpc.call(@url, "0xc0", "0xd0", "latest", opts())
   end
 

@@ -24,6 +24,7 @@ defmodule Custodian.Api do
   use Toolbox.OriginLog
 
   alias Chat.Recovery.Config
+  alias Custodian.Deposit
   alias Custodian.Endorsement
   alias Custodian.KeyStore
   alias Custodian.Release
@@ -79,7 +80,7 @@ defmodule Custodian.Api do
         Release.holding(args, [])
 
       :deposit ->
-        {:error, :not_implemented}
+        Deposit.deposit(args, identity.id, [])
     end
   end
 

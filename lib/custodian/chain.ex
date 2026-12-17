@@ -20,6 +20,7 @@ defmodule Custodian.Chain do
   @no_owner "0x0000000000000000000000000000000000000000"
 
   @type error :: {:error, :unreachable | :bad_answer}
+  @type secret :: %{owner: String.t(), revoked: boolean(), round_state: non_neg_integer()}
 
   @doc "Whether `account` may decrypt `secret_id` now; `false` for an unknown secret"
   @spec can_decrypt?(String.t(), String.t(), keyword()) :: {:ok, boolean()} | error()
@@ -48,11 +49,46 @@ defmodule Custodian.Chain do
     end
   end
 
-  defp read(name, args, rpc_opts) do
+  @doc """
+  What a deposit is gated on: the secret's owner (lowercase), whether it is
+  revoked and its raw `roundState`, all read at one block. `nil` while the
+  secret is not on chain.
+
+  At one block, so that a load-balanced RPC cannot answer an owner and a round
+  state from either side of an `initiateRecovery`.
+  """
+  @spec secret(String.t(), keyword()) :: {:ok, secret() | nil} | error()
+  def secret(secret_id, rpc_opts \\ []) do
+    with {:ok, block} <- head(rpc_opts),
+         {:ok, %{owner: "0x" <> _ = owner, revoked: revoked}} when is_boolean(revoked) <-
+           read("getSecret", [secret_id], rpc_opts, block),
+         {:on_chain, true} <- {:on_chain, String.downcase(owner) != @no_owner},
+         {:ok, round_state} when is_integer(round_state) <-
+           read("roundState", [secret_id], rpc_opts, block) do
+      {:ok, %{owner: String.downcase(owner), revoked: revoked, round_state: round_state}}
+    else
+      {:on_chain, false} -> {:ok, nil}
+      {:error, :not_found} -> {:ok, nil}
+      {:error, _} = error -> error
+      {:ok, _} -> {:error, :bad_answer}
+    end
+  end
+
+  defp head(rpc_opts) do
+    with "" <> url <- Config.rpc_url() || {:error, :unreachable},
+         {:ok, block} <- Rpc.block_number(url, configured(rpc_opts)) do
+      {:ok, block}
+    else
+      {:error, {:rpc, _, _, _}} -> {:error, :unreachable}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp read(name, args, rpc_opts, block \\ "latest") do
     with "" <> url <- Config.rpc_url() || {:error, :unreachable},
          "" <> contract <- Config.secret_recovery_address() || {:error, :unreachable},
          data = Abi.encode_call(:secret_recovery, name, Enum.map(args, &String.downcase/1)),
-         {:ok, result} <- Rpc.call(url, contract, data, "latest", configured(rpc_opts)),
+         {:ok, result} <- Rpc.call(url, contract, data, block, configured(rpc_opts)),
          {:ok, value} <- Abi.decode_result(:secret_recovery, name, length(args), result) do
       {:ok, value}
     else

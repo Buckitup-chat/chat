@@ -171,7 +171,13 @@ defmodule Custodian.Store do
     :ok
   end
 
-  defp check_window(ts) do
+  @doc """
+  Whether a request signed at `ts` is in the window `claim_nonce/2` accepts.
+  Lets a request be refused before it costs a chain read; `claim_nonce/2`
+  checks again.
+  """
+  @spec check_window(integer()) :: :ok | {:error, :stale | :future}
+  def check_window(ts) do
     age = TimeKeeper.now_unix() - ts
 
     cond do

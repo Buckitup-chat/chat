@@ -8,8 +8,10 @@ defmodule Custodian.EndorsedNodeTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.RecoveryNodeFixtures
+  import Support.RetryHelper, only: [retry_until: 2]
 
   alias Chat.Recovery.Connectivity
+  alias Chat.Storage.Unit
   alias Custodian.Api
   alias Custodian.Endorsement
   alias Custodian.Runner
@@ -61,17 +63,13 @@ defmodule Custodian.EndorsedNodeTest do
     refute node_runs?()
   end
 
-  test "an endorsed node says its store is unusable until a usable one comes", ctx do
+  test "an endorsed node says its store is unusable", ctx do
     set_store_format(2)
     endorse_node(ctx.owner)
     start_switch(always_online: true)
     await_node()
     assert {:error, :not_running, :store_unusable} = Custodian.call(:health)
     assert {:error, :not_running, :store_unusable} = Custodian.call(:info)
-
-    set_store_format(1)
-    switch_default()
-    assert {:ok, _} = Custodian.call(:health)
   end
 
   test "a restarted node forgets that its store was unusable", ctx do
@@ -89,7 +87,44 @@ defmodule Custodian.EndorsedNodeTest do
     assert node_runs?()
   end
 
+  test "an endorsed node on a store not migrated yet is starting, not unusable", ctx do
+    set_store_format(0)
+    endorse_node(ctx.owner)
+    start_switch(always_online: true)
+    await_node()
+
+    assert {:error, :not_running, :starting} = Custodian.call(:health)
+    refute Api.store_unusable?()
+  end
+
+  test "the node serves once the migrations of its store have run", ctx do
+    set_store_format(0)
+    endorse_node(ctx.owner)
+    start_switch(always_online: true)
+    await_node()
+
+    set_store_format(1)
+    migrated()
+
+    retry_until(500, fn -> assert {:ok, _} = Custodian.call(:health) end)
+  end
+
+  test "a store of a newer format stays unusable after the migrations", ctx do
+    set_store_format(2)
+    endorse_node(ctx.owner)
+    start_switch(always_online: true)
+    await_node()
+
+    migrated()
+    :sys.get_state(Api)
+
+    assert {:error, :not_running, :store_unusable} = Custodian.call(:health)
+  end
+
   # Helpers
+
+  defp migrated,
+    do: PubSub.broadcast(Chat.PubSub, "storage", {:store_migrated, Unit.internal()})
 
   # Returns once the switch has handled its start, the node's start included
   defp start_switch(opts) do

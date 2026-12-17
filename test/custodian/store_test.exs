@@ -101,6 +101,12 @@ defmodule Custodian.StoreTest do
       assert {:error, {:store_format, 2}} = Store.check_format()
     end
 
+    test "tells an older store from an unusable one: its migrations have not run yet" do
+      Repo.query!("UPDATE recovery_node_meta SET store_format = 0")
+
+      assert {:error, :not_migrated} = Store.check_format()
+    end
+
     test "refuses a store without a format" do
       Repo.query!("DELETE FROM recovery_node_meta")
 

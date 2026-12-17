@@ -12,11 +12,9 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   alias Chat.Recovery.Config
   alias Chat.Recovery.Connectivity
   alias Chat.Repo
-  alias Chat.Storage.Unit
   alias Custodian.Api
   alias Custodian.Descriptor
   alias Custodian.Runner
-  alias Phoenix.PubSub
 
   @admin_keys [:pq_admin, :recovery_node_key, :recovery_node_endorsement]
 
@@ -62,12 +60,6 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   @doc "Marks the store as written by a node of another version"
   def set_store_format(format),
     do: Repo.query!("UPDATE recovery_node_meta SET store_format = $1", [format])
-
-  @doc "Tells the node that the Default unit switched, and returns once it has checked the store"
-  def switch_default do
-    PubSub.broadcast(Chat.PubSub, "storage", {:default_switched, Unit.internal()})
-    await_node()
-  end
 
   def create_account(name \\ "Owner") do
     identity = User.generate_pq_identity(name)

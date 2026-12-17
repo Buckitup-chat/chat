@@ -5,7 +5,8 @@ defmodule Custodian.Store do
   node's shares never leave it).
 
   The store stays on the internal unit, whichever unit is `Default`. The node
-  key is there too, in AdminDB, and no share opens without it. No Electric
+  key is in AdminDB, a separate database on the same internal storage; either
+  can be lost alone, and no share opens without the key. No Electric
   shape, publication or `Chat.Storage.Link` plan carries the tables, because
   links copy only the schemas of `Chat.Data.Shapes`.
 
@@ -31,15 +32,17 @@ defmodule Custodian.Store do
   @doc """
   Whether this code can use the store. Call it before the node starts.
 
+  An older format is `:not_migrated`: this code's migrations have not run yet.
   Migrations only go forward, so an older node can meet a store a newer one has
-  migrated. It must not touch it.
+  migrated, a newer format. It must not touch it, nor a store without a format.
   """
-  @spec check_format() :: :ok | {:error, {:store_format, integer() | nil}}
+  @spec check_format() :: :ok | {:error, :not_migrated | {:store_format, integer() | nil}}
   def check_format do
     from(m in "recovery_node_meta", select: m.store_format)
     |> repo().one()
     |> case do
       @format -> :ok
+      older when is_integer(older) and older < @format -> {:error, :not_migrated}
       other -> {:error, {:store_format, other}}
     end
   end

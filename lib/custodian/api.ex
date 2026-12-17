@@ -6,9 +6,12 @@ defmodule Custodian.Api do
   makes the node key if there is none and then publishes the node's identity.
   Operations run in the caller, so a slow one does not hold the others.
 
-  - A store that does not answer (Postgres down, starting or not migrated yet)
-    is asked again with exponential backoff.
-  - A store of a format this code cannot use stops the node from serving for
+  - A store that does not answer (Postgres down or starting) is asked again
+    with exponential backoff.
+  - A store of an older format waits for this code's migrations: the node
+    reports `:starting` and checks again on `{:store_migrated, _}` on
+    `"storage"`, without a retry of its own.
+  - A store of a newer format, or of none, stops the node from serving for
     good. There is no retry: the process stays, so that nothing restarts it,
     and `store_unusable?/0` tells why the node is down.
 
@@ -76,12 +79,14 @@ defmodule Custodian.Api do
   @impl true
   def init(opts) do
     :ets.new(__MODULE__, [:named_table, :protected, read_concurrency: true])
+    # Before the first check, so that migrations ending in between are not missed
+    Phoenix.PubSub.subscribe(Chat.PubSub, "storage")
 
     state =
       @defaults
       |> Keyword.merge(opts)
       |> Map.new()
-      |> Map.put(:failures, 0)
+      |> Map.merge(%{failures: 0, waiting_migration: false})
 
     {:ok, state, {:continue, :check}}
   end
@@ -90,14 +95,24 @@ defmodule Custodian.Api do
   def handle_continue(:check, state), do: check(state)
 
   @impl true
-  def handle_info(:check, state), do: check(state)
+  def handle_info(msg, state) do
+    case {msg, state} do
+      {:check, _} -> check(state)
+      {{:store_migrated, _unit}, %{waiting_migration: true}} -> check(state)
+      _ -> {:noreply, state}
+    end
+  end
 
   defp check(state) do
     case safely(state.check_format) do
       :ok ->
         KeyStore.AdminDb.load_or_create()
         :ets.insert(__MODULE__, {:identity, %{id: KeyStore.AdminDb.id()}})
-        {:noreply, state}
+        {:noreply, %{state | waiting_migration: false}}
+
+      {:error, :not_migrated} ->
+        log("store is not migrated yet, waiting for the migrations", :info)
+        {:noreply, %{state | waiting_migration: true}}
 
       {:error, {:store_format, _} = reason} ->
         ["node stays down, its store is unusable: ", inspect(reason)] |> log(:error)

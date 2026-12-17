@@ -154,15 +154,28 @@ threshold instead: a secret split *k*-of-*n* across nodes survives the loss of
   **key store**, apart from the shares, so a Postgres dump alone yields
   nothing. The key store is AdminDB when the node runs in the chat VM, and the
   node's own CubDB file when it runs as its own process (§ Two ways to run).
-- In the chat VM the share table and the spent nonces stay on the device's
-  **internal** storage unit, where AdminDB is, whichever unit is the `Default`.
-  Attaching or pulling a main drive changes neither what the node holds nor
-  which nonces it refuses.
+- In the chat VM the share table and the spent nonces stay in the Postgres of
+  the **internal** storage unit, whichever unit is the `Default`: on the
+  device's internal storage, as AdminDB is. Attaching or pulling a main drive
+  changes neither what the node holds nor which nonces it refuses.
+- While main is the `Default`, the `main ~> internal` link can fill the
+  internal storage (`pq_storage_units` § Internal overflow). A full internal
+  disk then stops deposits and releases (each release spends a nonce), even
+  with room on main. Handling a full disk is out of scope here and tracked in
+  [#613](https://github.com/Buckitup-chat/chat/issues/613#issuecomment-7796827009).
 - Neither the shares nor the key reach another drive: no `Link` plan carries
   the share table, and the key store is single-drive today (for AdminDB:
-  `pq_access_gating`, Open question 3). Shares are useless without the key, so
-  both live and die together. Losing the internal storage is losing the node,
-  and the threshold covers that.
+  `pq_access_gating`, Open question 3). Losing the internal storage is losing
+  the node, and the threshold covers that.
+- The share table (the internal unit's Postgres) and the key store (AdminDB)
+  are separate databases on the same storage, and either can be lost alone:
+  - If only Postgres is lost (platform runs `initdb` again when `PG_VERSION`
+    is missing), the node keeps its id and endorsement and holds nothing:
+    `/health` answers `secrets: 0`, and the holding check
+    (`GET /recovery/node/shares/:id` answers `404`) shows the loss.
+  - If only the key store is lost, the node gets a new key and id and needs a
+    new endorsement, while the old shares stay in Postgres and no longer open.
+    It must not count them or report them as held.
 
 **The node id is derived from the node key**: `n_` + lowercase hex of the first
 16 bytes of `SHA3-256(node public key)`. The key is a secp256k1 key the node

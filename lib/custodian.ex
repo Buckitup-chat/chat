@@ -26,7 +26,8 @@ defmodule Custodian do
   - `:not_endorsed`: the owner has not endorsed the node;
   - `:store_unusable`: its store has a format this code cannot use. It stays
     down until the node starts anew;
-  - `:starting`: it is endorsed and online, and not up yet.
+  - `:starting`: it is endorsed and online, and not up yet, for example while
+    the migrations of its store have not run.
 
   `:draft` and `:endorse` need no running node: they are how one comes to run.
   `:info` of a node that only lacks its endorsement answers the descriptor

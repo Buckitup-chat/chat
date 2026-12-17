@@ -5,6 +5,7 @@ defmodule Chat.Db.Boot.RepoReadyTest do
   import Support.Rewire
 
   alias Chat.Db.Boot.RepoReady
+  alias Chat.Storage.Unit
   alias Ecto.Adapters.SQL.Sandbox
 
   defmodule FakeRepo do
@@ -60,6 +61,33 @@ defmodule Chat.Db.Boot.RepoReadyTest do
       log = capture_log(fn -> assert [] = RepoReady.run_migrations(FakeRepo) end)
 
       assert log =~ "Migration on #{FakeRepo} failed"
+    end
+  end
+
+  describe "store migrated event" do
+    setup do
+      Phoenix.PubSub.subscribe(Chat.PubSub, "storage")
+    end
+
+    test "is broadcast once the internal unit's repo is migrated" do
+      :ok = Sandbox.checkout(Chat.Repo)
+      internal = Unit.internal()
+
+      capture_log(fn -> RepoReady.run_migrations(Chat.Repo) end)
+
+      assert_receive {:store_migrated, ^internal}
+    end
+
+    test "is not broadcast for another repo" do
+      capture_log(fn -> StubbedRepoReady.run_migrations(FakeRepo) end)
+
+      refute_receive {:store_migrated, _}, 50
+    end
+
+    test "is not broadcast when migrating fails" do
+      capture_log(fn -> RepoReady.run_migrations(FakeRepo) end)
+
+      refute_receive {:store_migrated, _}, 50
     end
   end
 

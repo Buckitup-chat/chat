@@ -8,7 +8,7 @@ defmodule Chat.Data.File.ChunkWriterTest do
 
   setup do
     registry = :"test_registry_#{System.unique_integer([:positive])}"
-    Registry.start_link(keys: :unique, name: registry)
+    start_supervised!({Registry, keys: :unique, name: registry})
 
     writer_name = {:via, Registry, {registry, {:writer, @drive_id}}}
 
@@ -17,15 +17,20 @@ defmodule Chat.Data.File.ChunkWriterTest do
 
     File.mkdir_p!(tmp_dir)
 
-    {:ok, pid} =
-      GenServer.start_link(ChunkWriter, [unit: %Unit{id: @drive_id, role: :main, root: tmp_dir}],
-        name: writer_name
-      )
+    # ExUnit stops supervised children before on_exit runs, so no manual stop (it raced with link exit)
+    pid =
+      start_supervised!(%{
+        id: ChunkWriter,
+        start:
+          {GenServer, :start_link,
+           [
+             ChunkWriter,
+             [unit: %Unit{id: @drive_id, role: :main, root: tmp_dir}],
+             [name: writer_name]
+           ]}
+      })
 
-    on_exit(fn ->
-      if Process.alive?(pid), do: GenServer.stop(pid)
-      File.rm_rf!(tmp_dir)
-    end)
+    on_exit(fn -> File.rm_rf!(tmp_dir) end)
 
     %{pid: pid, writer: writer_name, tmp_dir: tmp_dir}
   end

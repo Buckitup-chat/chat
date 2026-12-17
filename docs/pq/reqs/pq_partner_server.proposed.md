@@ -94,8 +94,8 @@ from outside.
 
 ### BuckitUp server
 
-- The `chat` release, built and started as `.github/workflows/deploy-staging.yml`
-  does, with `DOMAIN` = the partner's domain, `PORT` = the internal port the proxy
+- The `chat` release, built and started as `../partner_server_operator.md`
+  describes, with `DOMAIN` = the partner's domain, `PORT` = the internal port the proxy
   targets, `DATABASE_URL`, `SECRET_KEY_BASE` (W1) and `OWNER_USER_HASH` (W2).
 - Postgres with `wal_level = logical`: the server's Electric reads changes by
   logical replication.
@@ -110,9 +110,9 @@ With W2 done; until then, `../partner_server_operator.md` § 2.5.
 2. Start the server with `OWNER_USER_HASH` set to it (W2).
 3. Sign in as the administrator; check `GET /electric/v1/device_identity`
    returns it as `admin`.
-4. Set the access mode (messaging requirement § Access mode). The settings page
-   is not passed by the proxy: the host operator reaches it on the internal
-   port (for example through an SSH tunnel).
+4. Set the access mode (messaging requirement § Access mode) from the
+   release's console on the host (`../partner_server_operator.md` § 2.5). The
+   settings page is not passed by the proxy.
 
 ## Required work
 

@@ -35,14 +35,14 @@ the proxy never passes `/app` (see § 2.6).
 | Item | Requirement |
 |---|---|
 | Host | Linux x86_64 or arm64; build host = same OS and CPU architecture as the run host (an Elixir release bundles the Erlang runtime) **[upstream: Elixir release docs]**. Size: 2 vCPU, 4 GB RAM, 40 GB disk to start **[estimate]**; the same software runs on a 4 GB Raspberry Pi 4 with Postgres on the same board (`docs/pq/reqs/pg_constraints.md:64-65`). File chunks are stored on the local disk, not in Postgres (§ 3.2); uploads are refused when free disk drops below 50 MB (`lib/chat_web/controllers/file_chunk_controller.ex:19`, `:150`). |
-| PostgreSQL | `wal_level = logical` (Electric reads changes by logical replication: spec `reqs/pq_partner_server.proposed.md`, § BuckitUp server; CI runs with it, `ci.yml:151`). CI also sets `max_replication_slots=10`, `max_wal_senders=10` (`ci.yml:151`). The server creates the replication slot `electric_slot_default` and the publication `electric_publication_default` itself (`lib/chat/storage/default/electric.ex:22-23`, `:96-112`; `lib/chat/storage/pg/logical_replicator.ex:172-184`). |
+| PostgreSQL | `wal_level = logical` (Electric reads changes by logical replication: spec `reqs/pq_partner_server.proposed.md`, § BuckitUp server; CI runs with it, `ci.yml:151`). CI also sets `max_replication_slots=10`, `max_wal_senders=10` (`ci.yml:151`). The server creates the replication slot `electric_slot_default` itself (`lib/chat/storage/default/electric.ex:22-23`, `:96-112`; `lib/chat/storage/pg/logical_replicator.ex:172-184`); the publication `electric_publication_default` is created by a migration (`priv/repo/migrations/20251122153803_setup_electric_replication.exs:6-19`). |
 | Postgres role | Our deployments connect as the `postgres` superuser (`config/dev.exs:94`, `priv/repo/migrations/20260718100008_revoke_delete_on_review_tables.exs:10-15`). A non-superuser role needs: owner of the database (migrations create tables and a publication), and the `REPLICATION` attribute (slot creation, Electric's replication stream) **[unverified: we have not run with a limited role]**. |
 | Postgres TLS | Electric's replication connection is built from host, port, database, user and password only; SSL options from `DATABASE_URL` are not passed on (`lib/chat/storage/default/electric.ex:120-132`). Use a Postgres reachable without TLS on a private network or localhost. **[unverified: whether a TLS-only Postgres fails]** |
 | Domain | The public domain browsers use (one origin with your UI). It is **permanent** for the deployment: the server's scope id is derived from it (`lib/chat/device_id/default.ex:14-27`, e.g. `Server_partner_example`), every vouch scope names that id, and passkeys/vaults are bound to the domain (`reqs/pq_partner_server.proposed.md`, § What works today). |
 | TLS | Terminated on your proxy. The release has no TLS listener as long as no certificate directory `<parent of the checkout>/cert/<DOMAIN>/` exists on the build host (`config/prod.exs:24-38`, `:66-85`). Make sure it does not exist. |
 | Reverse proxy | Passes exactly two path prefixes to the chat port (§ 2.6). |
 | Firewall | The chat HTTP port reachable only from the proxy (`reqs/pq_partner_server.proposed.md`, § BuckitUp server): every page we do not want public (`/dashboard`, `/log`, `/electric/*` sandboxes, `/naive_api*`, …) is served on that port with no auth (`lib/chat_web/router.ex:80-126`, `:149-155`, `:232-241`; `lib/chat_web/router/recovery_routes.ex:24-46`; `lib/chat_web/router/electric_live_routes.ex:13-55`). The port binds all interfaces; there is no env var to bind it to localhost (`config/prod.exs:70`) **[unverified: Phoenix/Cowboy default bind]**. Also block EPMD (4369) and the Erlang distribution port from outside **[upstream: Elixir release default]**. TURN ports: § 5, item 4. |
-| Build access | Public GitHub and hex.pm. Git dependencies (`mix.exs:112`, `:143`, `:152-159`) are public repositories (checked 2026-12-11). |
+| Build access | Public GitHub and hex.pm. Git dependencies (`mix.exs:110`, `:143`, `:152-159`) are public repositories (checked 2026-12-11). |
 
 ---
 
@@ -69,7 +69,7 @@ It reads `DOMAIN`, `PORT` and `SECRET_KEY_BASE` (`config/prod.exs:13-18`, `:70`,
 # Build host: Erlang 28.3, Elixir 1.20.1-otp-28, Node.js 22.12.0 (asdf: `asdf install` reads .tool-versions)
 git clone https://github.com/Buckitup-chat/chat.git && cd chat
 git checkout <commit we name>              # we give you a commit hash per release
-test ! -e ../cert                          # no cert dir → plain HTTP listener (config/prod.exs:24-38)
+test ! -e ../cert || echo 'STOP: remove ../cert'   # no cert dir → plain HTTP listener (config/prod.exs:24-38)
 
 export MIX_ENV=prod
 export DOMAIN=partner.example             # public domain, permanent
@@ -133,7 +133,8 @@ erl -noshell -eval '
 Then build the release as above. On each server, after unpacking:
 
 ```sh
-/opt/chat/current/bin/chat eval 'IO.inspect(:crypto.info_lib())'   # must show OpenSSL 3.5.x
+# eval runs config/runtime.exs, which needs the env file of § 2.2
+sudo sh -c 'set -a; . /etc/chat/chat.env; exec /opt/chat/current/bin/chat eval "IO.inspect(:crypto.info_lib())"'   # must show OpenSSL 3.5.x
 ```
 
 If it shows 3.0, Erlang was built against the system OpenSSL: rebuild it
@@ -160,10 +161,10 @@ already in the repo, and migrations run at every start (§ 2.4).
 | `SECRET_KEY_BASE` | yes | **build and run** | `openssl rand -base64 48` or `mix phx.gen.secret` | Signs Phoenix cookies/sessions. Build value is the one used (`config/prod.exs:72-77`); at start the release refuses to boot without it but does not apply it (`config/runtime.exs:45-50`). Never log it. |
 | `DATABASE_URL` | yes | run | `ecto://chat:PASS@127.0.0.1:5432/chat` | Postgres (`config/runtime.exs:61-70`) |
 | `POOL_SIZE` | no | run | `10` (default) | Ecto pool (`config/runtime.exs:70`). Electric opens its own connections on top **[unverified: how many]** |
-| `TURN_PUBLIC_IP` | no | run | `203.0.113.10` | Public IP of the built-in TURN relay. Unset → `DOMAIN` is resolved via DNS (`lib/chat/turn/config.ex:33-43`). See § 5, item 4 |
-| `TURN_URIS` | no | run | `turn:turn.partner.example:3478?transport=udp` | Comma-separated TURN URIs given to clients; default `turn:<DOMAIN>:3478` udp+tcp (`lib/chat/turn/config.ex:100-119`) |
+| `TURN_PUBLIC_IP` | no | run | `203.0.113.10` | Public IP of the built-in TURN relay. Unset → `DOMAIN` is resolved via DNS (`lib/chat/turn/config.ex:33-43`). Does not change the URIs given to clients: set `TURN_URIS` too. See § 5, item 4 |
+| `TURN_URIS` | no | run | `turn:203.0.113.10:3478?transport=udp,turn:203.0.113.10:3478?transport=tcp` | Comma-separated TURN URIs given to clients; default `turn:<DOMAIN>:3478` udp+tcp, `TURN_PUBLIC_IP` only when `DOMAIN` is unset (`lib/chat/turn/config.ex:100-119`) |
 | `TURN_TTL_SECONDS`, `TURN_RATE_PER_IP_HOUR` | no | run | `600`, `60` (defaults) | TURN credential TTL and per-IP rate (`lib/chat/turn/config.ex:6-7`, `:22-23`) |
-| `CHAT_GIT_COMMIT` | no | run | commit hash | Only for the version line in the log (`lib/chat/application.ex:155-167`) |
+| `CHAT_GIT_COMMIT` | not used | — | — | The log's version line takes `RELEASE_SYS_CONFIG` first, which a release always sets (`lib/chat/application.ex:155-167`); see § 3.3 |
 | `BUCKITUP_FW_KEYS` | **leave unset** | run | — | Firmware keys for BuckitUp devices; invalid value stops boot (`config/runtime.exs:15-20`, `README.md:19`) |
 | `RPC_URL`, `CHAIN_ID`, `SECRET_RECOVERY_ADDRESS`, `KEY_REGISTRY_ADDRESS`, `START_BLOCK`, `REORG_DEPTH`, `RECOVERY_GATEWAY`, `INDEXER_ENABLED`, `NOTIFICATIONS_ENABLED`, `NODE_ALLOWED` | **leave unset** | run | — | Our recovery services. Without `RPC_URL` and both contract addresses they are all off; a malformed value stops boot (`lib/chat/recovery/config.ex:6-17`). Names are generic: make sure the service's environment does not inherit them from elsewhere |
 | `APP_NAME`, `PHX_HOST` | **leave unset** | build/run | — | Gigalixir only; `APP_NAME` switches host, bind address and secret handling (`config/prod.exs:16`, `config/runtime.exs:52-57`, `:72-84`) |
@@ -312,7 +313,7 @@ curl -si "$D/electric/v1/shapes?table=user_cards&offset=-1" | grep -i '^electric
 curl -s -o /dev/null -w '%{http_code}\n' -X OPTIONS $D/electric/v1/ingest -H 'Origin: https://example.org' -H 'Access-Control-Request-Method: POST'   # 200/204
 curl -si --http1.1 "$D/webrtc-socket/websocket?vsn=2.0.0" \
   -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' | head -1                         # HTTP/1.1 101
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' --max-time 5 | head -1            # HTTP/1.1 101
 # Must NOT be answered by the chat server (expect your own 404/UI):
 for p in /dashboard /log /electric /electric/admin_sandbox /naive_api_console /live/websocket /proxy-api/select /recovery/node/info; do
   printf '%s ' $p; curl -s -o /dev/null -w '%{http_code}\n' $D$p; done
@@ -329,11 +330,11 @@ Then the Phase 0 check of the messaging spec: your test client ingests a signed
 - We announce a release as a commit hash (there are no tags, § 2.1). Security
   and protocol fixes reach you only this way (`reqs/pq_partner_server.proposed.md`, § Who does what).
 - Back up (§ 3.2) → build as § 2.1 with the **same** `DOMAIN`, `PORT`,
-  `SECRET_KEY_BASE` → unpack to `/opt/chat/<vsn>` → `systemctl stop chat` →
+  `SECRET_KEY_BASE` → unpack to `/opt/chat/<vsn>` (`tar -C /opt/chat/<vsn> --strip-components=1 -xzf chat-<hash>.tar.gz`) → `systemctl stop chat` →
   switch the `current` symlink → `systemctl start chat` → § 2.7.
 - Migrations run automatically at start. A failed migration is **logged and
   the server keeps running** (`lib/chat/db/boot/repo_ready.ex:55-58`): after
-  every upgrade grep the log for `Migration on Chat.Repo failed` and
+  every upgrade grep the log for `Migration on Elixir.Chat.Repo failed` and
   `Successfully ran N migrations` (`repo_ready.ex:50-52`, `:57`).
 - Rollback: there is no automatic down-migration; roll back = previous release
   + restore of the backup taken before the upgrade.
@@ -361,7 +362,10 @@ the slot and the publication (`lib/chat/storage/default/electric.ex:70-89`).
 - Console logger, level `info` (`config/config.exs:52-54`, `config/prod.exs:105`):
   with systemd → `journalctl -u chat`. Request params `password` and `data_b64`
   are filtered (`config/config.exs:64`).
-- The first lines show the version (`lib/chat/application.ex:151-167`).
+- The running version is in `/opt/chat/current/releases/start_erl.data`. The
+  log's first `[chat]` line is meant to show it, but it takes the 4th segment of
+  the release path (`lib/chat/application.ex:151-167`), which under `/opt/chat/<vsn>`
+  is `releases`.
 - A copy is kept in AdminDb (`application.ex:122`) and served at `/log` on the
   internal port only (`router.ex:95`).
 
@@ -408,8 +412,10 @@ the slot and the publication (`lib/chat/storage/default/electric.ex:70-89`).
    `:46-50`), and listens on `0.0.0.0:3478` udp+tcp with relay ports
    49152–50175 (`lib/chat/turn/supervisor.ex:11`, `:30-39`;
    `lib/chat/turn/listener.ex:9-12`). Behind your proxy `DOMAIN` resolves to the
-   proxy, so the advertised relay address is wrong unless you set
-   `TURN_PUBLIC_IP` and open those ports to the chat host. There is no switch
+   proxy, so the relay is wrong unless you set `TURN_PUBLIC_IP` (the address
+   it allocates on) and `TURN_URIS` (the address given to clients, which
+   otherwise stays `DOMAIN`, `lib/chat/turn/config.ex:100-113`), and open those
+   ports to the chat host. There is no switch
    to turn it off. If you do not need it, firewall those ports. Whether your
    client needs TURN at all (it is used by the optical handshake,
    `docs/pq/external_client.md:24`) is open.

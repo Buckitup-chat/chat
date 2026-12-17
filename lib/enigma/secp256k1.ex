@@ -10,6 +10,10 @@ defmodule Enigma.Secp256k1 do
   @order 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
   @half_order div(@order, 2)
 
+  @doc "The order of the curve's group (`n`): the bound of private keys and of `r` and `s`."
+  @spec order() :: pos_integer()
+  def order, do: @order
+
   def generate_keys do
     {public, private} = :crypto.generate_key(:ecdh, @curve)
     {private, compress(public)}

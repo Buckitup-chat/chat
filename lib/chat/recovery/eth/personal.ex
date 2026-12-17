@@ -7,9 +7,10 @@ defmodule Chat.Recovery.Eth.Personal do
 
   alias Chat.Recovery.Eth.Abi.Codec
   alias Chat.Recovery.Eth.Keccak
+  alias Enigma.Secp256k1
 
   @p 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-  @n 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+  @n Secp256k1.order()
 
   @doc "The EIP-191 digest of `message`: Keccak-256 of the prefixed message."
   @spec hash(binary()) :: <<_::256>>

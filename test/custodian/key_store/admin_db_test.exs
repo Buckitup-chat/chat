@@ -6,9 +6,10 @@ defmodule Custodian.KeyStore.AdminDbTest do
   alias Chat.AdminDb
   alias Chat.Recovery.Ecies
   alias Custodian.KeyStore
+  alias Enigma.Secp256k1
 
   @vectors "test/fixtures/recovery/node_key_vectors.json" |> File.read!() |> Jason.decode!()
-  @half_n div(0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141, 2)
+  @half_n div(Secp256k1.order(), 2)
   @key :recovery_node_key
 
   setup do

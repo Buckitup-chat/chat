@@ -32,6 +32,8 @@ defmodule ChatWeb.Router.RecoveryRoutes do
         scope "/node" do
           get "/health", NodeController, :health
           get "/info", NodeController, :info
+          get "/endorsement/draft", NodeController, :endorsement_draft
+          post "/endorsement", NodeController, :endorse
           post "/shares", NodeController, :deposit
           get "/shares/:id", NodeController, :holding
           post "/shares/:id/release", NodeController, :release

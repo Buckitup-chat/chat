@@ -62,7 +62,8 @@ defmodule Chat.Application do
         Chat.Turn.RateLimiter,
         Chat.Turn.AllocationTracker,
         # Recovery services follow the internet (always online on host)
-        {Chat.Recovery.Connectivity.Supervisor, services: [RecoveryIndexer.service()]},
+        {Chat.Recovery.Connectivity.Supervisor,
+         services: [RecoveryIndexer.service(), Custodian.Runner.service()]},
         # Start the Endpoint (http/https)
         {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},
         # Device relay listeners are driven by platform via Chat.Turn.LanRelay

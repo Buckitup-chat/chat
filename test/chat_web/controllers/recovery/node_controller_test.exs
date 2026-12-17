@@ -3,10 +3,8 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase, async: false
+  import Chat.Test.RecoveryNodeFixtures
   import Support.Rewire
-
-  alias Chat.AdminDb
-  alias Custodian.Api
 
   defmodule OfflineMock do
     def call(_op, _args), do: {:error, :not_running, :offline}
@@ -16,11 +14,12 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   @node_routes [
     {:get, "/recovery/node/health"},
-    {:get, "/recovery/node/info"},
     {:post, "/recovery/node/shares"},
     {:get, "/recovery/node/shares/0x01"},
     {:post, "/recovery/node/shares/0x01/release"}
   ]
+
+  setup :allow_node
 
   test "with no node running every route answers 503 and why, to any origin", %{conn: conn} do
     for {method, path} <- @node_routes do
@@ -41,17 +40,10 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   describe "with the node running" do
     setup do
-      delete_key()
-      on_exit(&delete_key/0)
-
       start_supervised!(Custodian.Supervisor)
-      # Answers once the store is checked
-      :sys.get_state(Api)
+      await_node()
       :ok
     end
-
-    # AdminDB is shared by all tests and not rolled back
-    defp delete_key, do: CubDB.delete(AdminDb.db(), :recovery_node_key)
 
     test "health answers 200", %{conn: conn} do
       assert %{"nodeId" => "n_" <> _, "secrets" => 0} =

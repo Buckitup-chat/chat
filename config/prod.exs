@@ -68,7 +68,7 @@ else
     cache_static_manifest: "priv/static/cache_manifest.json",
     # Possibly not needed, but doesn't hurt
     http: [port: System.get_env("PORT")],
-    url: [host: hostname, port: 443],
+    url: [scheme: "https", host: hostname, port: 443],
     secret_key_base:
       Map.get(
         System.get_env(),

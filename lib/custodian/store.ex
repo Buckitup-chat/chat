@@ -58,6 +58,10 @@ defmodule Custodian.Store do
     |> repo().one()
   end
 
+  @doc "Whether claims are staged for `secret_id`, waiting for the chain to name its owner."
+  @spec claims?(String.t()) :: boolean()
+  def claims?(secret_id), do: secret_id |> String.downcase() |> staged() |> repo().exists?()
+
   @doc "How many secrets the node holds a promoted share of."
   @spec holdings_count() :: non_neg_integer()
   def holdings_count,

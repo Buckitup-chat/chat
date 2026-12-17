@@ -19,7 +19,7 @@ defmodule Chat.Recovery.ReadApi do
   alias Chat.Db
   alias Chat.Recovery.Config
   alias Chat.Recovery.Eth.Abi
-  alias Chat.Recovery.Eth.Keccak
+  alias Chat.Recovery.Eth.Revert
   alias Chat.Recovery.Eth.Rpc
   alias Chat.Recovery.Indexer
   alias Chat.Recovery.Indexer.Store
@@ -33,12 +33,6 @@ defmodule Chat.Recovery.ReadApi do
 
   # The indexer passes every 10 s: older than this, it cannot reach the chain
   @max_pass_age 60
-
-  @unknown_secret "SecretDoesNotExist()"
-                  |> Keccak.hash()
-                  |> binary_part(0, 4)
-                  |> Base.encode16(case: :lower)
-                  |> then(&("0x" <> &1))
 
   @type error ::
           {:error, :not_configured | :not_indexed | :not_found | :unreachable | :bad_answer}
@@ -128,31 +122,9 @@ defmodule Chat.Recovery.ReadApi do
          shareHash: share.share_hash
        }}
     else
-      {:error, {:rpc, code, message, data}} -> {:error, refusal(code, message, data)}
+      {:error, {:rpc, code, message, data}} -> {:error, Revert.classify(code, message, data)}
       {:error, :malformed} -> {:error, :bad_answer}
       {:error, _} = error -> error
-    end
-  end
-
-  defp refusal(code, message, data) do
-    revert_data = revert_data(data)
-
-    cond do
-      revert_data && String.starts_with?(revert_data, @unknown_secret) -> :not_found
-      code == 3 or revert_data != nil or message =~ ~r/revert|VM execution error/i -> :bad_answer
-      # Any other error is the node's own
-      true -> :unreachable
-    end
-  end
-
-  # Not always the bare hex: some nodes send "Reverted 0x…"
-  defp revert_data(data) do
-    with true <- is_binary(data),
-         [hex] <- Regex.run(~r/0x[0-9a-f]*/i, data),
-         true <- byte_size(hex) >= byte_size(@unknown_secret) do
-      String.downcase(hex)
-    else
-      _ -> nil
     end
   end
 

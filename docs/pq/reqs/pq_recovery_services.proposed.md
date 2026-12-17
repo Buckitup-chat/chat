@@ -408,7 +408,10 @@ Controllers call `Custodian.call/2`, which in the chat-VM mode is a function
 call and in the own-process mode an HTTP call to the node's localhost
 listener (§ Two ways to run). With no node running, it answers `503` for
 deposits and releases, and `/info` says why: not endorsed, offline, or a share
-store of a format this version cannot use (`store_unusable`). The node's tree
+store of a format this version cannot use (`store_unusable`). A running node
+answers `503` too when it cannot answer now: the chain does not answer
+(`chain_unreachable`), or its store does not, a stopped Postgres or a full
+disk (`store_unavailable`). The node's tree
 starts when a valid endorsement is stored and, on a device, the device is
 online. It starts again on every boot, and on a device on every return online
 (§ On a device: started by connectivity).

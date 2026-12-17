@@ -88,7 +88,8 @@ defmodule Chat.Test.RecoveryReleaseFixtures do
 
   @doc """
   The contract as `answers` say: `can_decrypt:` a boolean or an RPC error map,
-  `owner:` the secret's owner address or `nil` for a secret not on chain.
+  `owner:` the secret's owner address or `nil` for a secret not on chain,
+  `revoked: true` for a revoked one.
   """
   def stub_contract(answers) do
     can_decrypt = selector("canDecrypt", 2)
@@ -100,7 +101,7 @@ defmodule Chat.Test.RecoveryReleaseFixtures do
           answer_can_decrypt(Keyword.get(answers, :can_decrypt))
 
         String.starts_with?(data, get_secret) ->
-          answer_get_secret(Keyword.get(answers, :owner))
+          answer_get_secret(Keyword.get(answers, :owner), Keyword.get(answers, :revoked, false))
       end
     end)
   end
@@ -122,20 +123,20 @@ defmodule Chat.Test.RecoveryReleaseFixtures do
     end
   end
 
-  defp answer_get_secret(owner) do
+  defp answer_get_secret(owner, revoked?) do
     case owner do
       nil ->
         %{"error" => %{"code" => 3, "message" => "execution reverted", "data" => "0x9a117e98"}}
 
       %{address: address} ->
-        %{"result" => secret_result(address)}
+        %{"result" => secret_result(address, revoked?)}
     end
   end
 
-  defp secret_result(owner) do
+  defp secret_result(owner, revoked?) do
     %{outputs: outputs} = Definitions.function(:secret_recovery, "getSecret", 1)
     {_names, types} = Enum.unzip(outputs)
-    values = [owner, false, "", 2, 0, 0, 0, false, owner, 0, 1]
+    values = [owner, revoked?, "", 2, 0, 0, 0, false, owner, 0, 1]
 
     types |> Codec.encode(values) |> Codec.hex()
   end

@@ -13,6 +13,7 @@ defmodule Custodian.ReleaseTest do
   alias Chat.TimeKeeper
   alias Custodian.KeyStore
   alias Custodian.Release
+  alias Custodian.Store
   alias Custodian.Store.Share
 
   setup :allow_node
@@ -105,6 +106,42 @@ defmodule Custodian.ReleaseTest do
                Release.release(request, node_id(), RecoveryChain.rpc_opts())
     end
 
+    test "the same request sent again after a 503 from canDecrypt is served", ctx do
+      request = release_request(ctx.owner, ctx.id)
+
+      stub_contract(can_decrypt: rpc_down())
+
+      assert {:error, :not_running, :chain_unreachable} =
+               Release.release(request, node_id(), RecoveryChain.rpc_opts())
+
+      stub_contract(can_decrypt: true)
+      assert {:ok, %{version: 1}} = Release.release(request, node_id(), RecoveryChain.rpc_opts())
+    end
+
+    test "the same request sent again after a 503 while settling a claim is served" do
+      depositor = wallet()
+      id = secret_id()
+      stage_share(id, depositor)
+      request = release_request(depositor, id)
+
+      RecoveryChain.stub_answers(fn _ -> rpc_down() end)
+
+      assert {:error, :not_running, :chain_unreachable} =
+               Release.release(request, node_id(), RecoveryChain.rpc_opts())
+
+      stub_contract(can_decrypt: true, owner: depositor)
+      assert {:ok, %{version: 1}} = Release.release(request, node_id(), RecoveryChain.rpc_opts())
+    end
+
+    test "a claim staged for a revoked secret is not released" do
+      depositor = wallet()
+      id = secret_id()
+      stage_share(id, depositor)
+      stub_contract(can_decrypt: true, owner: depositor, revoked: true)
+
+      assert {:error, :refused, :not_held} = release(depositor, id)
+    end
+
     test "a request out of its time window is refused", ctx do
       old = release_request(ctx.owner, ctx.id, %{ts: TimeKeeper.now_unix() - 400})
       ahead = release_request(ctx.owner, ctx.id, %{ts: TimeKeeper.now_unix() + 60})
@@ -154,6 +191,16 @@ defmodule Custodian.ReleaseTest do
 
       stub_contract(owner: depositor)
       assert {:ok, %{version: 1}} = holding(id)
+    end
+
+    test "a claim staged for a revoked secret is not promoted" do
+      depositor = wallet()
+      id = secret_id()
+      stage_share(id, depositor)
+      stub_contract(owner: depositor, revoked: true)
+
+      assert {:error, :refused, :not_held} = holding(id)
+      assert Store.claims?(id)
     end
 
     test "a wiped node reports not holding", ctx do

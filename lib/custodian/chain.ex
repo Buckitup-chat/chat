@@ -32,11 +32,15 @@ defmodule Custodian.Chain do
     end
   end
 
-  @doc "The on-chain owner of `secret_id` (lowercase), `nil` while it is not on chain"
+  @doc """
+  The on-chain owner of `secret_id` (lowercase); `nil` while it is not on chain,
+  and for a revoked secret, whose claims are never promoted
+  """
   @spec owner(String.t(), keyword()) :: {:ok, String.t() | nil} | error()
   def owner(secret_id, rpc_opts \\ []) do
     case read("getSecret", [secret_id], rpc_opts) do
       {:ok, %{owner: @no_owner}} -> {:ok, nil}
+      {:ok, %{revoked: true}} -> {:ok, nil}
       {:ok, %{owner: "0x" <> _ = owner}} -> {:ok, String.downcase(owner)}
       {:ok, _} -> {:error, :bad_answer}
       {:error, :not_found} -> {:ok, nil}

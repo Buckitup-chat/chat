@@ -8,12 +8,24 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   import Support.Rewire
 
   alias Chat.Test.RecoveryChain
+  alias ChatSupport.Mocks.Custodian.RaisingHoldingsMock
+  alias ChatSupport.Mocks.Custodian.RaisingStoreMock
+  alias Custodian.KeyStore
 
   defmodule OfflineMock do
     def call(_op, _args), do: {:error, :not_running, :offline}
   end
 
+  rewire(Custodian.Release, [{Custodian.Store, RaisingStoreMock}, as: StoreDownRelease])
+  rewire(Custodian.Release, [{Custodian.Holdings, RaisingHoldingsMock}, as: HoldingsDownRelease])
+
+  defmodule StoreDownMock do
+    def call(:release, args), do: StoreDownRelease.release(args, KeyStore.AdminDb.id(), [])
+    def call(:holding, args), do: HoldingsDownRelease.holding(args, [])
+  end
+
   rewire(ChatWeb.Recovery.NodeController, [{Custodian, OfflineMock}, as: OfflineNodeController])
+  rewire(ChatWeb.Recovery.NodeController, [{Custodian, StoreDownMock}, as: StoreDownController])
 
   @node_routes [
     {:get, "/recovery/node/health"},
@@ -39,6 +51,19 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
     response = OfflineNodeController.info(conn, %{})
 
     assert %{"error" => "not_running", "reason" => "offline"} == json_response(response, 503)
+  end
+
+  test "a store that raises answers 503 store_unavailable, not 500", %{conn: conn} do
+    KeyStore.AdminDb.load_or_create()
+    id = secret_id()
+    unavailable = %{"error" => "not_running", "reason" => "store_unavailable"}
+
+    assert unavailable ==
+             conn
+             |> StoreDownController.release(release_request(wallet(), id))
+             |> json_response(503)
+
+    assert unavailable == conn |> StoreDownController.holding(%{"id" => id}) |> json_response(503)
   end
 
   describe "with the node running" do

@@ -159,6 +159,18 @@ defmodule Custodian.Store do
     end
   end
 
+  @doc """
+  Gives back the nonce of a request signed at `ts` that the node could not
+  answer (`503`), so the client may send it again. A nonce already swept stays
+  gone: its `ts` is out of the window anyway.
+  """
+  @spec release_nonce(String.t(), integer()) :: :ok
+  def release_nonce(nonce, ts) do
+    from(n in Nonce, where: n.nonce == ^nonce and n.ts == ^ts) |> repo().delete_all()
+
+    :ok
+  end
+
   defp check_window(ts) do
     age = TimeKeeper.now_unix() - ts
 

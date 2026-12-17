@@ -21,7 +21,8 @@ defmodule Custodian.Release do
   `:invalid_signature`, `:recipient_mismatch`, `:nonce_used` (401);
   `:not_allowed` while `canDecrypt` is false (403); `:not_held` (404);
   `:chain_bad_answer` (502). An unreachable chain or store is not a refusal:
-  the node cannot answer now (503).
+  the node cannot answer now (503), and the nonce is given back, so the same
+  signed request may be sent again. A refusal still spends it.
   """
 
   use Toolbox.OriginLog
@@ -67,8 +68,7 @@ defmodule Custodian.Release do
     with {:ok, request} <- parse(params),
          {:ok, public_key} <- recover(request, node_id),
          :ok <- spend(request),
-         {:ok, share} <- held(request.id, rpc_opts),
-         :ok <- allowed(request, rpc_opts),
+         {:ok, share} <- held_and_allowed(request, rpc_opts),
          {:ok, plaintext} <- open(share) do
       ["release ", request.id, " to ", request.recipient] |> log(:info)
 
@@ -144,6 +144,20 @@ defmodule Custodian.Release do
     end
   end
 
+  # Spent first, so a replay costs no chain call; given back if the node could
+  # not answer
+  defp held_and_allowed(request, rpc_opts) do
+    result =
+      with {:ok, share} <- held(request.id, rpc_opts),
+           :ok <- allowed(request, rpc_opts),
+           do: {:ok, share}
+
+    with {:error, :not_running, _} <- result do
+      with_store(fn -> Store.release_nonce(request.nonce, request.ts) end)
+      result
+    end
+  end
+
   defp held(secret_id, rpc_opts) do
     case with_store(fn -> Holdings.held(secret_id, rpc_opts) end) do
       {:ok, nil} -> {:error, :refused, :not_held}
@@ -180,12 +194,17 @@ defmodule Custodian.Release do
     end
   end
 
-  # A full disk or a stopped Postgres is not the caller's fault
+  # A full disk, a stopped Postgres or a repo not started is not the caller's
+  # fault
   defp with_store(fun) do
     fun.()
   rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error] ->
-      ["store unavailable: ", Exception.message(e)] |> log(:error)
+    e ->
+      ["store unavailable: ", Exception.format(:error, e, __STACKTRACE__)] |> log(:error)
+      {:error, :not_running, :store_unavailable}
+  catch
+    :exit, reason ->
+      ["store unavailable: ", inspect(reason)] |> log(:error)
       {:error, :not_running, :store_unavailable}
   end
 

@@ -23,3 +23,15 @@ defmodule ChatSupport.Mocks.Custodian.ExitingHoldingsMock do
 
   def held(_secret_id, _rpc_opts), do: exit(:timeout)
 end
+
+defmodule ChatSupport.Mocks.Custodian.WriteDownStoreMock do
+  @moduledoc """
+  Stand-in for `Custodian.Store` in `Custodian.Deposit` whose writes raise, as
+  on a full disk; the time window is the real one
+  """
+
+  defdelegate check_window(ts), to: Custodian.Store
+
+  def stage(_secret_id, _version, _share_ecies, _depositor), do: raise("disk full")
+  def put(_secret_id, _version, _share_ecies, _owner), do: raise("disk full")
+end

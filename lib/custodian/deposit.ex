@@ -23,7 +23,8 @@ defmodule Custodian.Deposit do
   for a share too large), its time window (`401`), whether the share opens
   (`400`), the signature (`401`), the chain (`503` when it does not answer,
   never "not on chain"), the nonce, spent only now so that a refused retry does
-  not burn a good one (`401`). For a secret on chain: the owner signed it
+  not burn a good one (`401`), and given back if the store then cannot write
+  (`503`), so the same signed request may be sent again. For a secret on chain: the owner signed it
   (`401`), no recovery round is live and the secret is not revoked (`409`),
   then the version (`409` below the one held). A secret not on chain yet is
   filed under its signer and promoted once the chain names the owner
@@ -75,7 +76,7 @@ defmodule Custodian.Deposit do
          {:ok, signer} <- signer(request, share, node_id),
          {:ok, secret} <- read_secret(request.id, rpc_opts),
          :ok <- Request.spend(request.nonce, request.ts),
-         :ok <- file(request, signer, secret) do
+         :ok <- file_or_give_back(request, signer, secret) do
       staged? = is_nil(secret)
       ["deposit ", request.id, " v", Integer.to_string(request.version)] |> log(:info)
 
@@ -152,6 +153,12 @@ defmodule Custodian.Deposit do
       {:ok, secret} -> {:ok, secret}
       error -> Request.chain_error(error)
     end
+  end
+
+  defp file_or_give_back(request, signer, secret) do
+    Request.give_back_unless_answered(request.nonce, request.ts, fn ->
+      file(request, signer, secret)
+    end)
   end
 
   defp file(request, signer, secret) do

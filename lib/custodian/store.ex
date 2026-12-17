@@ -29,6 +29,10 @@ defmodule Custodian.Store do
   # How far ahead of this node's clock a request's `ts` may be
   @skew 30
 
+  # How long a staged claim waits for its secret to reach the chain, as the
+  # TypeScript node's `CLAIM_TTL_MS`
+  @claim_ttl 24 * 60 * 60
+
   @doc """
   Whether this code can use the store. Call it before the node starts.
 
@@ -154,9 +158,28 @@ defmodule Custodian.Store do
     # nonce may have been swept, and this would be its replay.
     with :ok <- check_window(ts),
          :ok <- insert_nonce(nonce, ts),
-         :ok <- check_window(ts) do
-      sweep_nonces()
+         :ok <- check_window(ts),
+         :ok <- sweep_nonces() do
+      sweep_claims()
     end
+  end
+
+  @doc """
+  Drops the claims staged more than a day ago whose secret has not reached the
+  chain, as the TypeScript node's `dropExpired`. A promoted share stays. Runs
+  with every spent nonce, so every accepted deposit and release sweeps.
+
+  Goes by `TimeKeeper`, which a client can push ahead until #1039 is fixed: a
+  claim can then be swept early.
+  """
+  @spec sweep_claims() :: :ok
+  def sweep_claims do
+    oldest = TimeKeeper.now() |> DateTime.add(-@claim_ttl)
+
+    from(s in Share, where: s.state == :staged and s.inserted_at < ^oldest)
+    |> repo().delete_all()
+
+    :ok
   end
 
   @doc """

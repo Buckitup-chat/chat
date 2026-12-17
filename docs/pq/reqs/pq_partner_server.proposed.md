@@ -103,11 +103,10 @@ from outside.
 
 ### First owner and access mode
 
-With W2 done. Until then: `../partner_server_operator.md` § 2.5 (the BuckitUp
-paths open only to the administrator's IP until their card is in).
+With W2 done; until then, `../partner_server_operator.md` § 2.5.
 
-1. Create the partner's administrator account in the partner's interface; note its
-   `user_hash` (known from its keys before any server sees it).
+1. Create the partner's administrator account in the partner's interface;
+   note its `user_hash` (known from its keys before any server sees it).
 2. Start the server with `OWNER_USER_HASH` set to it (W2).
 3. Sign in as the administrator; check `GET /electric/v1/device_identity`
    returns it as `admin`.

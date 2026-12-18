@@ -312,6 +312,8 @@ Legacy public rooms let any member approve. Here only owners and moderators admi
 
 ## Open questions
 
+An alternative for epochs and membership, keys in dialogs and vouches per epoch, is walked through in [pq_rooms_epochs.proposed.md](pq_rooms_epochs.proposed.md).
+
 1. Rotate the epoch key on a schedule as well, for example monthly, or only when someone is blocked, removed or leaves?
 2. A member who leaves: should their own messages stay, as in dialogs, or offer to retract them?
 3. Hard cap on members: enforce on the server (count of room vouches), or leave it to the client?

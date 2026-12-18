@@ -57,6 +57,9 @@ defmodule ChatSupport.Mocks.Custodian.ShareInsertFailsRepo do
   alias Chat.Storage.Unit
   alias Custodian.Store.Share
 
+  # raises on purpose: the store-down path under test
+  @dialyzer {:nowarn_function, insert!: 1, insert!: 2}
+
   def insert!(%Share{}, _opts \\ []),
     do: raise(DBConnection.ConnectionError, "connection lost on the share insert")
 

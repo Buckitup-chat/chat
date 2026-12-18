@@ -104,7 +104,7 @@ deSEC limits that affect this setup:
 |---|---|
 | `--keylength ec-384` | acme.sh 3.1.8 refuses `ec-256` without `--force`. Never add `--force` to the real issue: every rerun would then issue a new certificate (rate limits), and exit code 2 ("still valid") would be lost. |
 | `--dnssleep 120` | Let's Encrypt validates from several network perspectives. acme.sh's own check through a public resolver sees one node of an anycast DNS while others may not have the record yet, which fails intermittently with `During secondary validation: DNS problem: NXDOMAIN`. A fixed wait avoids that. It is saved per domain (`Le_DNSSleep`), so `acme.sh --cron` renewals wait too. |
-| `--server letsencrypt_test` first | A test certificate from the staging CA proves the DNS access without spending the real limits. Run it before hours of building. |
+| `--server letsencrypt_test` first, in its own `--config-home` | A test certificate from the staging CA proves the DNS access without spending the real limits. Run it before hours of building. Give it a separate config home and delete that afterwards: acme.sh saves the CA per domain, and in a shared home the real `--issue` would skip with exit 2 and leave the untrusted test certificate in place, renewed from staging too. |
 
 Install the certificate with `--install-cert … --ecc` into files nginx reads,
 with `--reloadcmd "systemctl reload nginx"`. A daily systemd timer running
@@ -176,7 +176,9 @@ migrations and creates the replication slot. Its database belongs to it.
 ## 5. Build
 
 Run as an unprivileged user (e.g. `buckitup`), with the checkouts under e.g.
-`/opt/buckitup/src/{chat,chat-frontend}`.
+`/opt/buckitup/src/{chat,chat-frontend}`. Root starts the build and passes
+the secrets into its environment, e.g.
+`cd / && runuser -u buckitup -- env SECRET_KEY_BASE="$(cat /etc/buckitup/secret_key_base)" … bash build.sh`.
 
 **Nothing named `cert/` next to the `chat` checkout.** `config/prod.exs`
 looks for `<parent of chat>/cert/<domain>/`. If it is there, the server opens
@@ -195,9 +197,9 @@ DOMAIN=chat.example.org npm run build
 # Server release. config/prod.exs is evaluated at build time and bakes in
 # DOMAIN (URL host, check_origin, device_id), PORT and SECRET_KEY_BASE.
 cd /opt/buckitup/src/chat
-export MIX_ENV=prod DOMAIN=chat.example.org PORT=4000 \
-  SECRET_KEY_BASE="$(sudo cat /etc/buckitup/secret_key_base)" \
-  DATABASE_URL="ecto://buckitup:<password>@127.0.0.1:5432/buckitup"
+export MIX_ENV=prod DOMAIN=chat.example.org PORT=4000
+# From root's environment (above). An empty value would be baked in silently.
+: "${SECRET_KEY_BASE:?}" "${DATABASE_URL:?}"
 mix local.hex --force --if-missing
 mix local.rebar --force --if-missing
 mix deps.get --only prod
@@ -227,6 +229,10 @@ SECRET_KEY_BASE=<the same value as in the build>
 TURN_PUBLIC_IP=192.168.50.1
 # The release writes its boot-time config here; its own folder is read-only.
 RELEASE_TMP=/var/lib/buckitup/tmp
+# Behind nginx every client comes from 127.0.0.1, so the per-IP limit on TURN
+# credentials (60 an hour by default) is shared by all of them. Raise it to
+# cover every client together, e.g. 60 × the clients you expect.
+TURN_RATE_PER_IP_HOUR=3000
 ```
 
 ```ini
@@ -253,9 +259,17 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 ```
 
-The server listens on all interfaces. Close port 4000 to the network in the
-firewall, so that only nginx faces clients. Open 443, plus TURN: UDP 3478 and
-UDP 49152–50175.
+The server listens on all interfaces, and so do Erlang's epmd (TCP 4369) and
+the node's distribution port. Close everything inbound from the clients'
+network except:
+
+- TCP 443 (nginx);
+- TCP and UDP 3478, and UDP 49152–50175 (TURN: the server advertises both
+  transports);
+- DHCP and DNS, if the device runs the network.
+
+Port 4000 and 4369 in particular must not be reachable. Allow SSH only from
+the administrator's side.
 
 ## 7. nginx
 
@@ -410,6 +424,7 @@ sudo tar -czf buckitup-files-$(date +%F).tgz -C /var/lib/buckitup data/priv
 | `During secondary validation: DNS problem: NXDOMAIN looking up TXT` | Let's Encrypt checked from a perspective that did not have the record yet | `--dnssleep 120` |
 | acme.sh: `invalid domain` | the challenge zone is not in the API token's account | create the zone with that account |
 | `rateLimited: too many certificates (50)` | the registered domain's weekly limit | [Rate limits](#rate-limits) |
+| Calls stop connecting for everyone; `/electric/v1/turn_credentials` answers 429 | behind nginx all clients share one per-IP TURN limit | raise `TURN_RATE_PER_IP_HOUR` ([Service](#6-service)) |
 | The app does not open on one phone | a VPN on the phone | turn the VPN off |
 | `perl: warning: Setting locale failed` over SSH | the SSH client sends a locale the device does not have (macOS sends `LC_CTYPE=UTF-8`) | harmless |
 

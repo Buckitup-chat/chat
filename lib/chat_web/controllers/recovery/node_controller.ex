@@ -56,6 +56,7 @@ defmodule ChatWeb.Recovery.NodeController do
       :too_large -> 413
       _ when reason in @unauthenticated -> 401
       :not_held -> 404
+      :too_many_claims -> 429
       :chain_bad_answer -> 502
     end
   end

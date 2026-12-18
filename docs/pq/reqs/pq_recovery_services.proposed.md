@@ -247,9 +247,12 @@ client — produces and checks exactly these:
 - **A deposit** is `{"id", "version", "share_ecies", "ts", "nonce", "sig"}`.
   `share_ecies` is the SDK's ECIES of the share's UTF-8 to `node_pubkey`, in
   the same form as a release's below. The signed message still carries
-  `sha256` of the **plaintext** share, as in v2. The node decrypts,
-  checks the digest, and stores `share_ecies` unchanged. A deposit it cannot
-  decrypt, or whose digest does not match, is `400`.
+  `sha256` of the **plaintext** share, as in v2. The node decrypts, recovers
+  the signer from the text with the digest of the share it opened, and stores
+  `share_ecies` unchanged. A deposit it cannot decrypt is `400`. A share other
+  than the one signed recovers another address: on chain that is
+  `401 owner_mismatch`, and before the chain it is filed under an address that
+  is never promoted.
 - **A release** answers `{"nodeId", "version", "share_ecies"}`. `share_ecies`
   is the SDK's ECIES (eccrypto) of the share's UTF-8 to the public key
   recovered from the request's signature, as lowercase hex of
@@ -268,7 +271,11 @@ client — produces and checks exactly these:
   refused;
 - a nonce is used once;
 - a deposit is accepted only while the secret's round state is `None` or
-  `Expired`;
+  `Expired`. The round state is read at one block before the write, so an
+  `initiateRecovery` mined between that read and the write does not stop the
+  deposit, as in the TypeScript node; using that window needs the owner's key.
+  A deposit reads the chain at the head block; a load-balanced RPC whose
+  backend lacks that block answers `503`, and the client retries;
 - a deposit at a version below the stored one is `409`;
 - a release only while `canDecrypt` holds for the requester, read from the
   chain at that moment;
@@ -762,8 +769,9 @@ avoids.
   - a release request relayed by a third party yields it only ciphertext,
     which the candidate's key opens;
   - a deposit carries no plaintext share: what chat proxies and what the
-    share table holds open only under the node key; a deposit whose digest
-    does not match its decrypted share is refused;
+    share table holds open only under the node key; a share other than the
+    one signed is refused as `401 owner_mismatch` on chain, and before the
+    chain is filed under an address that is never promoted;
   - an endorsement is refused, and the stored one kept, when it is signed by
     an account other than the device owner, signs another node's id, chain
     or contract, lists a gateway URL for another id, or is not newer than the stored one; an owner's valid

@@ -32,6 +32,40 @@ defmodule ChatSupport.Mocks.Custodian.WriteDownStoreMock do
 
   defdelegate check_window(ts), to: Custodian.Store
 
-  def stage(_secret_id, _version, _share_ecies, _depositor), do: raise("disk full")
-  def put(_secret_id, _version, _share_ecies, _owner), do: raise("disk full")
+  defdelegate holding(secret_id), to: Custodian.Store
+
+  def stage(_secret_id, _version, _share_ecies, _depositor, _nonce), do: raise("disk full")
+  def put(_secret_id, _version, _share_ecies, _owner, _nonce), do: raise("disk full")
+end
+
+defmodule ChatSupport.Mocks.Custodian.ShareInsertFailsUnitMock do
+  @moduledoc """
+  Stand-in for `Chat.Storage.Unit` in `Custodian.Store`: the internal unit's
+  repo loses its connection on the share insert, after the nonce is spent
+  """
+
+  alias ChatSupport.Mocks.Custodian.ShareInsertFailsRepo
+
+  defdelegate internal(), to: Chat.Storage.Unit
+
+  def repo(_unit), do: ShareInsertFailsRepo
+end
+
+defmodule ChatSupport.Mocks.Custodian.ShareInsertFailsRepo do
+  @moduledoc "The internal unit's repo, except that inserting a share raises a connection error"
+
+  alias Custodian.Store.Share
+
+  def insert!(%Share{}, _opts \\ []),
+    do: raise(DBConnection.ConnectionError, "connection lost on the share insert")
+
+  def transaction(fun), do: real().transaction(fun)
+  def query!(sql, params), do: real().query!(sql, params)
+  def insert_all(schema, rows, opts), do: real().insert_all(schema, rows, opts)
+  def exists?(query), do: real().exists?(query)
+  def aggregate(query, aggregate), do: real().aggregate(query, aggregate)
+  def delete_all(query), do: real().delete_all(query)
+  def one(query), do: real().one(query)
+
+  defp real, do: Chat.Storage.Unit.internal() |> Chat.Storage.Unit.repo()
 end

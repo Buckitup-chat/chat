@@ -1,6 +1,6 @@
 defmodule Custodian.DepositStoreDownTest do
   @moduledoc """
-  A deposit the store cannot write answers 503 and gives its nonce back.
+  A deposit the store cannot write answers 503 and does not spend its nonce.
   Not async: the node key is one per VM.
   """
 
@@ -12,12 +12,15 @@ defmodule Custodian.DepositStoreDownTest do
   import Support.Rewire
 
   alias Chat.Test.RecoveryChain
+  alias ChatSupport.Mocks.Custodian.ShareInsertFailsUnitMock
   alias ChatSupport.Mocks.Custodian.WriteDownStoreMock
   alias Custodian.Deposit
   alias Custodian.KeyStore
   alias Custodian.Store
 
   rewire(Deposit, [{Custodian.Store, WriteDownStoreMock}, as: WriteDownDeposit])
+  rewire(Store, [{Chat.Storage.Unit, ShareInsertFailsUnitMock}, as: InsertFailsStore])
+  rewire(Deposit, [{Custodian.Store, InsertFailsStore}, as: InsertFailsDeposit])
 
   setup :allow_node
 
@@ -39,6 +42,27 @@ defmodule Custodian.DepositStoreDownTest do
                Deposit.deposit(request, KeyStore.AdminDb.id(), RecoveryChain.rpc_opts())
 
       assert if(@owner?, do: Store.holding(ctx.id), else: Store.claims?(ctx.id))
+    end
+  end
+
+  for {name, owner?} <- [{"an owned share", true}, {"a staged claim", false}] do
+    @owner? owner?
+    test "#{name} whose insert loses the connection keeps the nonce unspent", ctx do
+      stub_secret(owner: if(@owner?, do: ctx.owner))
+      request = deposit_request(ctx.owner, ctx.id)
+
+      assert {:error, :not_running, :store_unavailable} =
+               InsertFailsDeposit.deposit(
+                 request,
+                 KeyStore.AdminDb.id(),
+                 RecoveryChain.rpc_opts()
+               )
+
+      refute Store.holding(ctx.id)
+      refute Store.claims?(ctx.id)
+
+      assert {:ok, %{ok: true}} =
+               Deposit.deposit(request, KeyStore.AdminDb.id(), RecoveryChain.rpc_opts())
     end
   end
 end

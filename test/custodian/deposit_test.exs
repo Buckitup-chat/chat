@@ -8,7 +8,9 @@ defmodule Custodian.DepositTest do
 
   import Chat.Test.RecoveryDepositFixtures
   import Chat.Test.RecoveryNodeFixtures, only: [allow_node: 1]
-  import Chat.Test.RecoveryReleaseFixtures, only: [rpc_down: 0, secret_id: 0, wallet: 0]
+
+  import Chat.Test.RecoveryReleaseFixtures,
+    only: [hold_share: 3, rpc_down: 0, secret_id: 0, wallet: 0]
 
   alias Chat.Recovery.Ecies
   alias Chat.Test.RecoveryChain
@@ -71,6 +73,25 @@ defmodule Custodian.DepositTest do
                wallet() |> deposit_request(ctx.id) |> deposit()
 
       assert nil == Store.holding(ctx.id)
+    end
+
+    test "refuses a share other than the one signed as not the owner's", ctx do
+      stub_secret(owner: ctx.owner)
+      request = deposit_request(ctx.owner, ctx.id, "sent", %{signed_share: "signed"})
+
+      assert {:error, :refused, :owner_mismatch} = deposit(request)
+      assert nil == Store.holding(ctx.id)
+    end
+
+    test "a round state that says the secret is absent is a bad answer", ctx do
+      stub_secret(owner: ctx.owner, round_state: secret_does_not_exist())
+      request = deposit_request(ctx.owner, ctx.id)
+
+      assert {:error, :refused, :chain_bad_answer} = deposit(request)
+      assert nil == Store.holding(ctx.id)
+
+      stub_secret(owner: ctx.owner)
+      assert {:ok, %{staged: false}} = deposit(request)
     end
 
     test "keeps the share a live round started with", ctx do
@@ -136,6 +157,19 @@ defmodule Custodian.DepositTest do
       stub_secret(owner: ctx.owner)
       assert {:error, :refused, :not_held} = Release.holding(%{"id" => ctx.id}, rpc_opts())
     end
+
+    test "a chain that says absent while a promoted share is held is a chain failure", ctx do
+      hold_share(ctx.id, ctx.owner, "v1")
+      stub_secret(owner: nil)
+      request = deposit_request(ctx.owner, ctx.id, "v2", %{version: 2})
+
+      assert {:error, :not_running, :chain_unreachable} = deposit(request)
+      refute Store.claims?(ctx.id)
+      assert held(ctx.id) == "v1"
+
+      stub_secret(owner: ctx.owner)
+      assert {:ok, %{staged: false}} = deposit(request)
+    end
   end
 
   describe "refuses before it asks the chain" do
@@ -199,6 +233,14 @@ defmodule Custodian.DepositTest do
       request = deposit_request(ctx.owner, ctx.id)
 
       assert {:ok, _} = deposit(request)
+      assert {:error, :refused, :nonce_used} = deposit(request)
+    end
+
+    test "is spent by a refusal", ctx do
+      stub_secret(owner: ctx.owner)
+      request = deposit_request(wallet(), ctx.id)
+
+      assert {:error, :refused, :owner_mismatch} = deposit(request)
       assert {:error, :refused, :nonce_used} = deposit(request)
     end
 

@@ -11,27 +11,25 @@ defmodule Custodian.Store do
   links copy only the schemas of `Chat.Data.Shapes`.
 
   Secret ids and addresses are `0x` hex in either case, stored in lowercase.
+
+  Staged claims expire by `TimeKeeper`, which a client can push ahead until
+  #1039 is fixed: a clock pushed ahead can expire claims early.
   """
 
   import Ecto.Query
 
   alias Chat.Storage.Unit
   alias Chat.TimeKeeper
-  alias Custodian.Store.Nonce
+  alias Custodian.Store.Claims
+  alias Custodian.Store.Nonces
   alias Custodian.Store.Share
 
   # Raised together with the migration that changes the tables
   @format 1
 
-  # How long a signed request stays valid, as in the TypeScript node
-  @window 300
-
-  # How far ahead of this node's clock a request's `ts` may be
-  @skew 30
-
-  # How long a staged claim waits for its secret to reach the chain, as the
-  # TypeScript node's `CLAIM_TTL_MS`
-  @claim_ttl 24 * 60 * 60
+  @typedoc "A request's nonce and the `ts` it was signed at"
+  @type nonce :: {String.t(), integer()}
+  @type nonce_refusal :: :stale | :future | :used
 
   @doc """
   Whether this code can use the store. Call it before the node starts.
@@ -75,36 +73,61 @@ defmodule Custodian.Store do
   Stores the share deposited by the on-chain `owner` of the secret, in place of
   the one held and of every claim staged for it.
 
-  Refused if the node holds a newer version, promoted or staged by this owner.
+  Spends the request's nonce in the same transaction, so a write that fails
+  gives it back; `:used`, `:stale` and `:future` as `claim_nonce/2`. Refused if
+  the node holds a newer version, promoted or staged by this owner: the nonce
+  stays spent.
   """
-  @spec put(String.t(), integer(), String.t(), String.t()) :: :ok | {:error, :stale_version}
-  def put(secret_id, version, share_ecies, owner) do
+  @spec put(String.t(), integer(), String.t(), String.t(), nonce()) ::
+          :ok | {:error, :stale_version | nonce_refusal()}
+  def put(secret_id, version, share_ecies, owner, {nonce, ts}) do
     share = build(secret_id, :promoted, version, share_ecies, owner)
 
-    locked(share.secret_id, fn repo ->
+    held =
       share.secret_id
       |> promoted()
       |> or_where([s], s.secret_id == ^share.secret_id and s.depositor == ^share.depositor)
-      |> newer?(version, repo)
-      |> if(do: {:error, :stale_version}, else: replace_all(share, repo))
+
+    share.secret_id
+    |> locked(fn repo ->
+      with :ok <- Nonces.spend(nonce, ts, repo),
+           {:newer, false} <- {:newer, newer?(held, version, repo)} do
+        replace_all(share, repo)
+      else
+        {:newer, true} -> {:error, :stale_version}
+        refused -> refused
+      end
     end)
+    |> tap(fn _ -> sweep() end)
   end
 
   @doc """
   Files a share for a secret that is not on chain yet under its `depositor`,
   in place of that depositor's earlier claim unless that is a newer version.
-  """
-  @spec stage(String.t(), integer(), String.t(), String.t()) :: :ok | {:error, :stale_version}
-  def stage(secret_id, version, share_ecies, depositor) do
-    share = build(secret_id, :staged, version, share_ecies, depositor)
 
-    locked(share.secret_id, fn repo ->
-      share.secret_id
-      |> staged()
-      |> where([s], s.depositor == ^share.depositor)
-      |> newer?(version, repo)
-      |> if(do: {:error, :stale_version}, else: upsert_claim(share, repo))
+  Spends the nonce as `put/5` does, then drops the expired claims and refuses
+  a new claim over the caps (`Custodian.Store.Claims`) as `:too_many_claims`.
+  A repost keeps the claim's `inserted_at`, so it does not restart its day.
+  """
+  @spec stage(String.t(), integer(), String.t(), String.t(), nonce()) ::
+          :ok | {:error, :stale_version | :too_many_claims | nonce_refusal()}
+  def stage(secret_id, version, share_ecies, depositor, {nonce, ts}) do
+    share = build(secret_id, :staged, version, share_ecies, depositor)
+    own_claim = share.secret_id |> staged() |> where([s], s.depositor == ^share.depositor)
+
+    share.secret_id
+    |> locked(fn repo ->
+      with :ok <- Nonces.spend(nonce, ts, repo),
+           :ok <- Claims.sweep(repo),
+           :ok <- Claims.room(share, repo),
+           {:newer, false} <- {:newer, newer?(own_claim, version, repo)} do
+        upsert_claim(share, repo)
+      else
+        {:newer, true} -> {:error, :stale_version}
+        refused -> refused
+      end
     end)
+    |> tap(fn _ -> sweep() end)
   end
 
   defp upsert_claim(share, repo) do
@@ -147,40 +170,23 @@ defmodule Custodian.Store do
   Spends the nonce of a request signed at `ts` (unix seconds).
 
   `:stale` and `:future` refuse a `ts` outside the window, `:used` a nonce
-  spent before, also before a restart. A `ts` up to #{@skew} s ahead of this
-  node's clock is in the window. Nonces whose `ts` left the window are swept,
-  and the store keeps the highest cutoff it swept below: a `ts` under it is
-  `:stale`, also after a restart with an earlier clock.
+  spent before, also before a restart. A `ts` up to #{Nonces.skew()} s ahead of
+  this node's clock is in the window. Nonces whose `ts` left the window are
+  swept, and the store keeps the highest cutoff it swept below: a `ts` under it
+  is `:stale`, also after a restart with an earlier clock.
   """
-  @spec claim_nonce(String.t(), integer()) :: :ok | {:error, :stale | :future | :used}
+  @spec claim_nonce(String.t(), integer()) :: :ok | {:error, nonce_refusal()}
   def claim_nonce(nonce, ts) do
-    # Checked again after the insert: if `ts` left the window in between, the
-    # nonce may have been swept, and this would be its replay.
-    with :ok <- check_window(ts),
-         :ok <- insert_nonce(nonce, ts),
-         :ok <- check_window(ts),
-         :ok <- sweep_nonces() do
-      sweep_claims()
-    end
+    with :ok <- Nonces.spend(nonce, ts, repo()), do: sweep()
   end
 
   @doc """
   Drops the claims staged more than a day ago whose secret has not reached the
   chain, as the TypeScript node's `dropExpired`. A promoted share stays. Runs
   with every spent nonce, so every accepted deposit and release sweeps.
-
-  Goes by `TimeKeeper`, which a client can push ahead until #1039 is fixed: a
-  claim can then be swept early.
   """
   @spec sweep_claims() :: :ok
-  def sweep_claims do
-    oldest = TimeKeeper.now() |> DateTime.add(-@claim_ttl)
-
-    from(s in Share, where: s.state == :staged and s.inserted_at < ^oldest)
-    |> repo().delete_all()
-
-    :ok
-  end
+  def sweep_claims, do: Claims.sweep(repo())
 
   @doc """
   Gives back the nonce of a request signed at `ts` that the node could not
@@ -188,11 +194,7 @@ defmodule Custodian.Store do
   gone: its `ts` is out of the window anyway.
   """
   @spec release_nonce(String.t(), integer()) :: :ok
-  def release_nonce(nonce, ts) do
-    from(n in Nonce, where: n.nonce == ^nonce and n.ts == ^ts) |> repo().delete_all()
-
-    :ok
-  end
+  def release_nonce(nonce, ts), do: Nonces.release(nonce, ts, repo())
 
   @doc """
   Whether a request signed at `ts` is in the window `claim_nonce/2` accepts.
@@ -200,45 +202,12 @@ defmodule Custodian.Store do
   checks again.
   """
   @spec check_window(integer()) :: :ok | {:error, :stale | :future}
-  def check_window(ts) do
-    age = TimeKeeper.now_unix() - ts
+  def check_window(ts), do: Nonces.check_window(ts, repo())
 
-    cond do
-      age < -@skew -> {:error, :future}
-      age > @window -> {:error, :stale}
-      ts < swept_before() -> {:error, :stale}
-      true -> :ok
-    end
-  end
-
-  defp swept_before,
-    do: from(m in "recovery_node_meta", select: m.swept_before) |> repo().one()
-
-  defp insert_nonce(nonce, ts) do
-    case repo().insert_all(Nonce, [%{nonce: nonce, ts: ts}], on_conflict: :nothing) do
-      {1, _} -> :ok
-      {0, _} -> {:error, :used}
-    end
-  end
-
-  # The cutoff rises with the sweep, so a swept nonce never looks unspent
-  defp sweep_nonces do
-    oldest = TimeKeeper.now_unix() - @window
+  defp sweep do
     repo = repo()
 
-    {:ok, :ok} =
-      repo.transaction(fn ->
-        from(n in Nonce, where: n.ts < ^oldest) |> repo.delete_all()
-
-        repo.query!(
-          "UPDATE recovery_node_meta SET swept_before = GREATEST(swept_before, $1)",
-          [oldest]
-        )
-
-        :ok
-      end)
-
-    :ok
+    with :ok <- Nonces.sweep(repo), do: Claims.sweep(repo)
   end
 
   # Shared

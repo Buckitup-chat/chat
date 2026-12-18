@@ -24,8 +24,8 @@ defmodule Custodian.SupervisorTest do
   end
 
   test "counts promoted shares only" do
-    :ok = Store.put(secret_id("1"), 1, "aa", @depositor)
-    :ok = Store.stage(secret_id("2"), 1, "bb", @depositor)
+    :ok = Store.put(secret_id("1"), 1, "aa", @depositor, fresh_nonce())
+    :ok = Store.stage(secret_id("2"), 1, "bb", @depositor, fresh_nonce())
     start_node()
 
     assert {:ok, %{secrets: 1}} = Custodian.call(:health)

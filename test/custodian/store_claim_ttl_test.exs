@@ -7,7 +7,7 @@ defmodule Custodian.StoreClaimTtlTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.RecoveryDepositFixtures, only: [deposit_request: 2, stub_secret: 1]
-  import Chat.Test.RecoveryNodeFixtures, only: [allow_node: 1]
+  import Chat.Test.RecoveryNodeFixtures, only: [allow_node: 1, fresh_nonce: 0]
 
   import Chat.Test.RecoveryReleaseFixtures,
     only: [hold_share: 2, rpc_down: 0, secret_id: 0, wallet: 0]
@@ -101,6 +101,6 @@ defmodule Custodian.StoreClaimTtlTest do
 
   defp stage(secret_id, depositor, version \\ 1) do
     share_ecies = Ecies.encrypt("the-share", KeyStore.AdminDb.public_key())
-    :ok = Store.stage(secret_id, version, share_ecies, depositor.address)
+    :ok = Store.stage(secret_id, version, share_ecies, depositor.address, fresh_nonce())
   end
 end

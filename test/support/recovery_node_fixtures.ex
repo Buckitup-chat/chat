@@ -12,6 +12,7 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   alias Chat.Recovery.Config
   alias Chat.Recovery.Connectivity
   alias Chat.Repo
+  alias Chat.TimeKeeper
   alias Custodian.Api
   alias Custodian.Descriptor
   alias Custodian.Runner
@@ -102,4 +103,8 @@ defmodule Chat.Test.RecoveryNodeFixtures do
       "operator_sig" => Base.encode64(signature)
     }
   end
+
+  @doc "A fresh nonce signed now, for `Custodian.Store.put/5` and `stage/5`"
+  def fresh_nonce,
+    do: {"t" <> Integer.to_string(System.unique_integer([:positive])), TimeKeeper.now_unix()}
 end

@@ -125,6 +125,14 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
                conn |> post("/recovery/node/shares", request) |> json_response(401)
     end
 
+    test "a claim over the caps on staged claims answers 429", %{conn: conn} do
+      id = secret_id()
+      stub_secret(owner: nil)
+      for _ <- 1..8, do: stage_share(id, wallet())
+
+      assert %{"error" => "too_many_claims"} == post_deposit(conn, wallet(), id, 429)
+    end
+
     test "a holding check answers the version, 404 for none and 400 for a bad id", %{conn: conn} do
       id = secret_id()
       hold_share(id, wallet())

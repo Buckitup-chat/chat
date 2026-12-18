@@ -22,13 +22,15 @@ defmodule Custodian.Deposit do
   The gates, in the TypeScript node's order: the request's form (`400`, `413`
   for a share too large), its time window (`401`), whether the share opens
   (`400`), the signature (`401`), the chain (`503` when it does not answer,
-  never "not on chain"), the nonce, spent only now so that a refused retry does
-  not burn a good one (`401`), and given back if the store then cannot write
-  (`503`), so the same signed request may be sent again. For a secret on chain: the owner signed it
-  (`401`), no recovery round is live and the secret is not revoked (`409`),
-  then the version (`409` below the one held). A secret not on chain yet is
-  filed under its signer and promoted once the chain names the owner
-  (`Custodian.Holdings`).
+  never "not on chain"). For a secret on chain: the owner signed it (`401`), no
+  recovery round is live and the secret is not revoked (`409`), then the
+  version (`409` below the one held). A secret not on chain yet is filed under
+  its signer, within the caps on staged claims (`429`), and promoted once the
+  chain names the owner (`Custodian.Holdings`).
+
+  The nonce is spent with the write, in one transaction: `401` if it was used,
+  and a `503` never spends it, so the same signed request may be sent again. A
+  refusal (`4xx`) after the chain read spends it, as in the TypeScript node.
   """
 
   use Toolbox.OriginLog
@@ -39,6 +41,7 @@ defmodule Custodian.Deposit do
   alias Custodian.KeyStore
   alias Custodian.Request
   alias Custodian.Store
+  alias Custodian.Store.Share
 
   # The plaintext share, as the TypeScript node caps it
   @max_share 8192
@@ -47,6 +50,8 @@ defmodule Custodian.Deposit do
   @max_share_ecies 2 + 2 * (16 + 33 + 32 + @max_share + 16)
   # The `version` column is a BIGINT
   @max_version 9_223_372_036_854_775_807
+  # What the store refuses a write for, besides a used nonce
+  @write_refusals [:stale, :future, :stale_version, :too_many_claims]
 
   @type refusal ::
           :malformed
@@ -61,6 +66,7 @@ defmodule Custodian.Deposit do
           | :unknown_round_state
           | :revoked
           | :stale_version
+          | :too_many_claims
           | :chain_bad_answer
   @type result ::
           {:ok, map()}
@@ -75,8 +81,7 @@ defmodule Custodian.Deposit do
          {:ok, share} <- open(request.share_ecies),
          {:ok, signer} <- signer(request, share, node_id),
          {:ok, secret} <- read_secret(request.id, rpc_opts),
-         :ok <- Request.spend(request.nonce, request.ts),
-         :ok <- file_or_give_back(request, signer, secret) do
+         :ok <- file(request, signer, secret) do
       staged? = is_nil(secret)
       ["deposit ", request.id, " v", Integer.to_string(request.version)] |> log(:info)
 
@@ -155,18 +160,10 @@ defmodule Custodian.Deposit do
     end
   end
 
-  defp file_or_give_back(request, signer, secret) do
-    Request.give_back_unless_answered(request.nonce, request.ts, fn ->
-      file(request, signer, secret)
-    end)
-  end
-
   defp file(request, signer, secret) do
     case secret do
       nil ->
-        write_share(fn ->
-          Store.stage(request.id, request.version, request.share_ecies, signer)
-        end)
+        stage_claim(request, signer)
 
       %{owner: ^signer} = secret ->
         put_owned(request, secret)
@@ -175,15 +172,51 @@ defmodule Custodian.Deposit do
         ["deposit ", request.id, " refused: signer ", signer, " is not owner ", owner]
         |> log(:info)
 
-        {:error, :refused, :owner_mismatch}
+        refuse(request, :owner_mismatch)
+    end
+  end
+
+  defp stage_claim(request, signer) do
+    with :ok <- not_held(request.id) do
+      write_share(fn ->
+        Store.stage(request.id, request.version, request.share_ecies, signer, nonce(request))
+      end)
+    end
+  end
+
+  # The contract never deletes a secret: a promoted share means it is on chain,
+  # and a read that says otherwise is the RPC's failure
+  defp not_held(secret_id) do
+    case Request.with_store(fn -> Store.holding(secret_id) end) do
+      nil ->
+        :ok
+
+      %Share{} ->
+        ["deposit ", secret_id, ": chain says absent, node holds a promoted share"]
+        |> log(:error)
+
+        {:error, :not_running, :chain_unreachable}
+
+      unavailable ->
+        unavailable
     end
   end
 
   defp put_owned(request, secret) do
-    with :ok <- open_for_deposits(request.id, secret) do
-      write_share(fn ->
-        Store.put(request.id, request.version, request.share_ecies, secret.owner)
-      end)
+    case open_for_deposits(request.id, secret) do
+      :ok ->
+        write_share(fn ->
+          Store.put(
+            request.id,
+            request.version,
+            request.share_ecies,
+            secret.owner,
+            nonce(request)
+          )
+        end)
+
+      {:refused, reason} ->
+        refuse(request, reason)
     end
   end
 
@@ -192,23 +225,31 @@ defmodule Custodian.Deposit do
     case {Abi.round_state(round_state), revoked?} do
       {{:error, :unknown_round_state}, _} ->
         ["deposit ", secret_id, " refused: round state ", inspect(round_state)] |> log(:error)
-        {:error, :refused, :unknown_round_state}
+        {:refused, :unknown_round_state}
 
       {{:ok, state}, _} when state not in [:none, :expired] ->
-        {:error, :refused, :recovery_in_progress}
+        {:refused, :recovery_in_progress}
 
       {{:ok, _open}, true} ->
-        {:error, :refused, :revoked}
+        {:refused, :revoked}
 
       {{:ok, _open}, false} ->
         :ok
     end
   end
 
+  # A refusal before the write spends the nonce, so a resend is `nonce_used`
+  defp refuse(request, reason) do
+    with :ok <- Request.spend(request.nonce, request.ts), do: {:error, :refused, reason}
+  end
+
+  defp nonce(request), do: {request.nonce, request.ts}
+
   defp write_share(fun) do
     case Request.with_store(fun) do
       :ok -> :ok
-      {:error, :stale_version} -> {:error, :refused, :stale_version}
+      {:error, :used} -> {:error, :refused, :nonce_used}
+      {:error, reason} when reason in @write_refusals -> {:error, :refused, reason}
       unavailable -> unavailable
     end
   end

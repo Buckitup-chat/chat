@@ -99,7 +99,7 @@ defmodule Chat.Test.RecoveryDepositFixtures do
   defp get_secret(nil, answers) do
     case Keyword.get(answers, :owner) do
       nil ->
-        unknown_secret()
+        secret_does_not_exist()
 
       %{address: owner} ->
         %{"result" => secret_result(owner, Keyword.get(answers, :revoked, false))}
@@ -109,8 +109,8 @@ defmodule Chat.Test.RecoveryDepositFixtures do
   defp encoded(%{"error" => _} = error, _type), do: error
   defp encoded(value, type), do: %{"result" => Codec.encode([type], [value]) |> Codec.hex()}
 
-  # What the contract answers for an id it does not have
-  defp unknown_secret,
+  @doc "What the contract reverts with for an id it does not have: `SecretDoesNotExist()`"
+  def secret_does_not_exist,
     do: %{"error" => %{"code" => 3, "message" => "execution reverted", "data" => "0x9a117e98"}}
 
   defp secret_result(owner, revoked) do

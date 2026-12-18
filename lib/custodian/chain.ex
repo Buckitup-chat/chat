@@ -63,11 +63,16 @@ defmodule Custodian.Chain do
          {:ok, %{owner: "0x" <> _ = owner, revoked: revoked}} when is_boolean(revoked) <-
            read("getSecret", [secret_id], rpc_opts, block),
          {:on_chain, true} <- {:on_chain, String.downcase(owner) != @no_owner},
-         {:ok, round_state} when is_integer(round_state) <-
-           read("roundState", [secret_id], rpc_opts, block) do
+         {:round, {:ok, round_state}} when is_integer(round_state) <-
+           {:round, read("roundState", [secret_id], rpc_opts, block)} do
       {:ok, %{owner: String.downcase(owner), revoked: revoked, round_state: round_state}}
     else
       {:on_chain, false} -> {:ok, nil}
+      # Once `getSecret` named an owner at that block, an absent secret is a
+      # contract this node does not know, as the TypeScript node treats it
+      {:round, {:error, :not_found}} -> {:error, :bad_answer}
+      {:round, {:error, _} = error} -> error
+      {:round, {:ok, _}} -> {:error, :bad_answer}
       {:error, :not_found} -> {:ok, nil}
       {:error, _} = error -> error
       {:ok, _} -> {:error, :bad_answer}

@@ -65,7 +65,7 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   def create_account(name \\ "Owner") do
     identity = User.generate_pq_identity(name)
 
-    Map.put(identity, :user_hash, User.extract_pq_card(identity).user_hash)
+    Map.merge(identity, %{user_hash: User.extract_pq_card(identity).user_hash})
   end
 
   @doc "An account that owns this device"

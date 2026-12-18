@@ -40,6 +40,7 @@ defmodule Custodian.StoreUnitTest do
     :ok = Store.claim_nonce("n1", TimeKeeper.now_unix())
 
     assert [%Share{version: 1}] = Repo.all(Share)
+    # credo:disable-for-next-line OeditusCredo.Check.Warning.MissingPreload
     assert ["n0", "n1"] == from(n in Nonce, select: n.nonce, order_by: n.nonce) |> Repo.all()
     assert [] == UnitARepo.all(Share)
     assert [] == UnitARepo.all(Nonce)

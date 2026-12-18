@@ -54,6 +54,7 @@ end
 defmodule ChatSupport.Mocks.Custodian.ShareInsertFailsRepo do
   @moduledoc "The internal unit's repo, except that inserting a share raises a connection error"
 
+  alias Chat.Storage.Unit
   alias Custodian.Store.Share
 
   def insert!(%Share{}, _opts \\ []),
@@ -67,5 +68,5 @@ defmodule ChatSupport.Mocks.Custodian.ShareInsertFailsRepo do
   def delete_all(query), do: real().delete_all(query)
   def one(query), do: real().one(query)
 
-  defp real, do: Chat.Storage.Unit.internal() |> Chat.Storage.Unit.repo()
+  defp real, do: Unit.internal() |> Unit.repo()
 end

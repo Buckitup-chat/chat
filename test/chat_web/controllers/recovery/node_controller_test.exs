@@ -4,13 +4,28 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase, async: false
   import Chat.Test.RecoveryNodeFixtures
+  import Chat.Test.RecoveryReleaseFixtures
   import Support.Rewire
+
+  alias Chat.Test.RecoveryChain
+  alias ChatSupport.Mocks.Custodian.RaisingHoldingsMock
+  alias ChatSupport.Mocks.Custodian.RaisingStoreMock
+  alias Custodian.KeyStore
 
   defmodule OfflineMock do
     def call(_op, _args), do: {:error, :not_running, :offline}
   end
 
+  rewire(Custodian.Release, [{Custodian.Store, RaisingStoreMock}, as: StoreDownRelease])
+  rewire(Custodian.Release, [{Custodian.Holdings, RaisingHoldingsMock}, as: HoldingsDownRelease])
+
+  defmodule StoreDownMock do
+    def call(:release, args), do: StoreDownRelease.release(args, KeyStore.AdminDb.id(), [])
+    def call(:holding, args), do: HoldingsDownRelease.holding(args, [])
+  end
+
   rewire(ChatWeb.Recovery.NodeController, [{Custodian, OfflineMock}, as: OfflineNodeController])
+  rewire(ChatWeb.Recovery.NodeController, [{Custodian, StoreDownMock}, as: StoreDownController])
 
   @node_routes [
     {:get, "/recovery/node/health"},
@@ -38,8 +53,23 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
     assert %{"error" => "not_running", "reason" => "offline"} == json_response(response, 503)
   end
 
+  test "a store that raises answers 503 store_unavailable, not 500", %{conn: conn} do
+    KeyStore.AdminDb.load_or_create()
+    id = secret_id()
+    unavailable = %{"error" => "not_running", "reason" => "store_unavailable"}
+
+    assert unavailable ==
+             conn
+             |> StoreDownController.release(release_request(wallet(), id))
+             |> json_response(503)
+
+    assert unavailable == conn |> StoreDownController.holding(%{"id" => id}) |> json_response(503)
+  end
+
   describe "with the node running" do
     setup do
+      Application.put_env(:chat, Custodian.Chain, rpc_opts: RecoveryChain.rpc_opts())
+      on_exit(fn -> Application.delete_env(:chat, Custodian.Chain) end)
       start_supervised!(Custodian.Supervisor)
       await_node()
       :ok
@@ -50,15 +80,64 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
                conn |> get("/recovery/node/health") |> json_response(200)
     end
 
-    test "what the node cannot do yet answers 501", %{conn: conn} do
-      for {method, path} <- @node_routes, path != "/recovery/node/health" do
-        assert %{"error" => "not_implemented"} ==
-                 conn |> request(method, path) |> json_response(501)
-      end
+    test "a deposit answers 501 until it is built", %{conn: conn} do
+      assert %{"error" => "not_implemented"} ==
+               conn |> post("/recovery/node/shares") |> json_response(501)
+    end
+
+    test "a holding check answers the version, 404 for none and 400 for a bad id", %{conn: conn} do
+      id = secret_id()
+      hold_share(id, wallet())
+
+      assert %{"version" => 1} == conn |> get("/recovery/node/shares/#{id}") |> json_response(200)
+
+      assert %{"error" => "not_held"} ==
+               conn |> get("/recovery/node/shares/#{secret_id()}") |> json_response(404)
+
+      assert %{"error" => "malformed"} ==
+               conn |> get("/recovery/node/shares/0x01") |> json_response(400)
+    end
+
+    test "a release answers the encrypted share, 403 before canDecrypt, 503 without a chain",
+         %{conn: conn} do
+      candidate = wallet()
+      id = secret_id()
+      hold_share(id, candidate)
+
+      stub_contract(can_decrypt: true)
+      assert %{"share_ecies" => share_ecies} = post_release(conn, candidate, id, 200)
+      assert {:ok, "the-share"} = open_release(share_ecies, candidate)
+
+      stub_contract(can_decrypt: false)
+      assert %{"error" => "not_allowed"} == post_release(conn, candidate, id, 403)
+
+      stub_contract(can_decrypt: rpc_down())
+
+      assert %{"error" => "not_running", "reason" => "chain_unreachable"} ==
+               post_release(conn, candidate, id, 503)
+    end
+
+    test "a replayed release request answers 401", %{conn: conn} do
+      candidate = wallet()
+      id = secret_id()
+      hold_share(id, candidate)
+      stub_contract(can_decrypt: true)
+      request = release_request(candidate, id)
+
+      conn |> post("/recovery/node/shares/#{id}/release", request) |> json_response(200)
+
+      assert %{"error" => "nonce_used"} ==
+               conn |> post("/recovery/node/shares/#{id}/release", request) |> json_response(401)
     end
   end
 
   # Helpers
+
+  defp post_release(conn, candidate, id, status) do
+    conn
+    |> post("/recovery/node/shares/#{id}/release", release_request(candidate, id))
+    |> json_response(status)
+  end
 
   defp request(conn, method, path) do
     conn = put_req_header(conn, "origin", "https://elsewhere.example")

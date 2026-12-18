@@ -26,6 +26,7 @@ defmodule Custodian.Api do
   alias Chat.Recovery.Config
   alias Custodian.Endorsement
   alias Custodian.KeyStore
+  alias Custodian.Release
   alias Custodian.Store
 
   @defaults [
@@ -58,7 +59,7 @@ defmodule Custodian.Api do
   end
 
   @doc "Runs one operation of the node"
-  def handle(op, _args, identity) do
+  def handle(op, args, identity) do
     case op do
       :health ->
         {:ok,
@@ -71,7 +72,13 @@ defmodule Custodian.Api do
       :info ->
         Endorsement.descriptor()
 
-      _ when op in [:deposit, :release, :holding] ->
+      :release ->
+        Release.release(args, identity.id, [])
+
+      :holding ->
+        Release.holding(args, [])
+
+      :deposit ->
         {:error, :not_implemented}
     end
   end

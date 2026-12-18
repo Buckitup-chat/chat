@@ -58,6 +58,10 @@ defmodule Custodian.Store do
     |> repo().one()
   end
 
+  @doc "Whether claims are staged for `secret_id`, waiting for the chain to name its owner."
+  @spec claims?(String.t()) :: boolean()
+  def claims?(secret_id), do: secret_id |> String.downcase() |> staged() |> repo().exists?()
+
   @doc "How many secrets the node holds a promoted share of."
   @spec holdings_count() :: non_neg_integer()
   def holdings_count,
@@ -153,6 +157,18 @@ defmodule Custodian.Store do
          :ok <- check_window(ts) do
       sweep_nonces()
     end
+  end
+
+  @doc """
+  Gives back the nonce of a request signed at `ts` that the node could not
+  answer (`503`), so the client may send it again. A nonce already swept stays
+  gone: its `ts` is out of the window anyway.
+  """
+  @spec release_nonce(String.t(), integer()) :: :ok
+  def release_nonce(nonce, ts) do
+    from(n in Nonce, where: n.nonce == ^nonce and n.ts == ^ts) |> repo().delete_all()
+
+    :ok
   end
 
   defp check_window(ts) do

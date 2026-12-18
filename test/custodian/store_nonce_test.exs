@@ -60,6 +60,27 @@ defmodule Custodian.StoreNonceTest do
     assert {:error, :stale} = Store.claim_nonce("first", now)
   end
 
+  test "a given back nonce can be spent again" do
+    ts = TimeKeeper.now_unix()
+    :ok = Store.claim_nonce("n1", ts)
+
+    assert :ok = Store.release_nonce("n1", ts)
+    assert [] == Repo.all(Nonce)
+    assert :ok = Store.claim_nonce("n1", ts)
+  end
+
+  test "giving back a swept or an unknown nonce changes nothing" do
+    now = TimeKeeper.now_unix()
+    :ok = Store.claim_nonce("first", now)
+    set_time(now + @window + 5)
+    :ok = Store.claim_nonce("second", now + @window)
+
+    assert :ok = Store.release_nonce("first", now)
+    assert :ok = Store.release_nonce("never", now)
+    assert [%Nonce{nonce: "second"}] = Repo.all(Nonce)
+    assert {:error, :stale} = Store.claim_nonce("first", now)
+  end
+
   for {name, drift} <- [{"behind", -86_400}, {"ahead of", 86_400}] do
     @drift drift
     test "with TimeKeeper #{name} the system clock a nonce in the window is not swept" do

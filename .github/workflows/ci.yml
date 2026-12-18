@@ -150,10 +150,10 @@ jobs:
             postgres:18 \
             -c wal_level=logical -c max_replication_slots=10 -c max_wal_senders=10
           for _ in $(seq 1 30); do
-            docker exec pg pg_isready -U postgres -q && break
+            docker exec pg pg_isready -h 127.0.0.1 -U postgres -q && break
             sleep 1
           done
-          test "$(docker exec pg psql -U postgres -tAc 'SHOW wal_level')" = logical
+          test "$(docker exec pg psql -h 127.0.0.1 -U postgres -tAc 'SHOW wal_level')" = logical
 
       - name: Cache deps and _build
         uses: actions/cache@v6

@@ -229,10 +229,6 @@ SECRET_KEY_BASE=<the same value as in the build>
 TURN_PUBLIC_IP=192.168.50.1
 # The release writes its boot-time config here; its own folder is read-only.
 RELEASE_TMP=/var/lib/buckitup/tmp
-# Behind nginx every client comes from 127.0.0.1, so the per-IP limit on TURN
-# credentials (60 an hour by default) is shared by all of them. Raise it to
-# cover every client together, e.g. 60 × the clients you expect.
-TURN_RATE_PER_IP_HOUR=3000
 ```
 
 ```ini
@@ -424,7 +420,6 @@ sudo tar -czf buckitup-files-$(date +%F).tgz -C /var/lib/buckitup data/priv
 | `During secondary validation: DNS problem: NXDOMAIN looking up TXT` | Let's Encrypt checked from a perspective that did not have the record yet | `--dnssleep 120` |
 | acme.sh: `invalid domain` | the challenge zone is not in the API token's account | create the zone with that account |
 | `rateLimited: too many certificates (50)` | the registered domain's weekly limit | [Rate limits](#rate-limits) |
-| Calls stop connecting for everyone; `/electric/v1/turn_credentials` answers 429 | behind nginx all clients share one per-IP TURN limit | raise `TURN_RATE_PER_IP_HOUR` ([Service](#6-service)) |
 | The app does not open on one phone | a VPN on the phone | turn the VPN off |
 | `perl: warning: Setting locale failed` over SSH | the SSH client sends a locale the device does not have (macOS sends `LC_CTYPE=UTF-8`) | harmless |
 

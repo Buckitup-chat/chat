@@ -1,0 +1,63 @@
+defmodule Chat.Test.RecoveryGatewayFixtures do
+  @moduledoc "Nodes of their own keys, as a gateway sees them register"
+
+  alias Chat.Recovery.Gateway
+  alias Chat.Recovery.Gateway.Registration
+  alias Custodian.Descriptor
+  alias Custodian.Id
+  alias Enigma.Secp256k1
+
+  @host "gw.example"
+
+  def gateway_host, do: @host
+
+  def gateway(policy \\ :open), do: %{host: @host, policy: policy}
+
+  @doc "A node key: its private key, public key and id"
+  def node_key do
+    {private, public} = Secp256k1.generate_keys()
+
+    %{private: private, public: public, id: Id.from_pubkey(public)}
+  end
+
+  @doc """
+  A descriptor of `key`, endorsed by `operator` (an account), listing this
+  gateway unless `urls` is given. `overrides` replace fields after signing.
+  """
+  def gateway_descriptor(key, operator, urls \\ nil, overrides \\ %{}) do
+    fields = %{
+      id: key.id,
+      urls: urls || [Gateway.via_url(@host, key.id)],
+      chain: "eip155:11155111",
+      contract: "0x" <> String.duplicate("ab", 20),
+      operator: operator.user_hash,
+      issued_at: 1_791_200_000
+    }
+
+    bytes = Descriptor.signed_bytes(fields)
+
+    fields
+    |> Map.new(fn {field, value} -> {Atom.to_string(field), value} end)
+    |> Map.merge(%{
+      "node_pubkey" => hex(key.public),
+      "node_sig" => key |> sign(bytes) |> hex(),
+      "operator_sig" => bytes |> EnigmaPq.sign(operator.sign_skey) |> Base.encode64()
+    })
+    |> Map.merge(overrides)
+  end
+
+  @doc "The proof `key` sends to register at `host` with `challenge`"
+  def tunnel_proof(key, challenge, host \\ @host),
+    do: key |> sign(Registration.proof_bytes(host, challenge)) |> hex()
+
+  defp sign(key, message) do
+    <<_recovery, signature::binary-size(64)>> =
+      message
+      |> Enigma.Hash.hash()
+      |> Curvy.sign(key.private, hash: :none, normalize: true, compact: true)
+
+    signature
+  end
+
+  defp hex(bytes), do: "0x" <> Base.encode16(bytes, case: :lower)
+end

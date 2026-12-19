@@ -687,14 +687,43 @@ where the owner made it, and **only that server sends it**.
 ### A BuckitUp channel
 
 A third kind, `buckitup`, delivers the alert as an end-to-end dialog message
-from the server's identity (the `SyncBot_<device_id>` card) to the owner's
-`user_hash`.
+from the server's KeyWitnessBot to the owner's `user_hash`.
 
 - **Enrolment** binds the two halves of the owner. The wallet signs the
   subscription, as for any subscription. The chat identity makes the request,
   by the ingest PoP. The pair is stored with the subscription.
 - **One sender, as for any subscription.** The message is an ordinary signed
   dialog row, and dialog sync carries it everywhere as one message.
+- **One message for owner and thief.** The server cannot tell who started a
+  round, so the text is the same either way: the secret, `round`, `type`,
+  `executeAfter`, `expiresAt` and `event_id`, and "if this is not you, veto
+  before `executeAfter`". It confirms the owner's own recovery and warns of
+  anyone else's.
+
+#### KeyWitnessBot
+
+Every server has a second identity, `KeyWitnessBot_<device_id>`, that does
+nothing but send these alerts. It is not the SyncBot
+([pq_access_gating § Server User Card](pq_access_gating.done.md#server-user-card)):
+the SyncBot syncs data between devices and holds vouch tokens on its peers,
+and a key that writes to users must not be the key with sync access. An owner
+reading "SyncBot" in a dialog about their keys would not know what it is
+either.
+
+- **Own keypair** in AdminDB, created on first start beside `ServerIdentity`'s
+  and independent of it.
+- **Own `user_card`** named `KeyWitnessBot_<device_id>`, stored into
+  PostgreSQL after migrations as the SyncBot card is: a direct write that keeps
+  the newer `owner_timestamp` and never triggers `OwnerBootstrap`. Cards are
+  read-exempt, so it reaches the owner's devices through sync.
+- **No access.** No vouch tokens are issued to it, `SyncBotCardPusher` never
+  pushes it, and it opens no read session anywhere.
+- **Discovery.** `GET /electric/v1/device_identity` adds `key_witness_bot`
+  with its `user_hash` and `sign_pkey`. The client takes a message as this
+  server's alert by that `user_hash`, never by the card's name: anyone can
+  publish a card named `KeyWitnessBot_<anything>`.
+- **Send only.** Messages to it are stored like any dialog row and never read
+  or answered.
 
 ### Later: failover without the owner
 

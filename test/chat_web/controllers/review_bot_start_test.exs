@@ -35,7 +35,7 @@ defmodule ChatWeb.ReviewBotStartTest do
   end
 
   test "already running is ok", ctx do
-    start_bot!(ctx)
+    ctx |> start_bot(body(ctx)) |> json_response(200)
 
     assert %{"status" => "already_running"} =
              ctx |> start_bot(body(ctx)) |> json_response(200)

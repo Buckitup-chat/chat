@@ -38,7 +38,7 @@ defmodule Chat.ReviewBot.RowBuilder do
   end
 
   # Passed on to a guest at bind (`TokenBinder`): review shapes, plus what a guest
-  # needs to message the venue and keep a vault
+  # needs to message the venue (with photos) and keep a vault
   @guest_shapes [
     :review,
     :review_password_candidate,
@@ -47,6 +47,10 @@ defmodule Chat.ReviewBot.RowBuilder do
     :review_list,
     :dialog_keys,
     :dialog_messages,
+    :dialog_message_receipts,
+    :dialog_message_reactions,
+    :file,
+    :file_chunk,
     :user_storage
   ]
 

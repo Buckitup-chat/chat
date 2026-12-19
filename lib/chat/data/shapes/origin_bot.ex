@@ -5,7 +5,6 @@ defmodule Chat.Data.Shapes.OriginBot do
   alias Chat.Data.OriginBot.Validation
   alias Chat.Data.Schemas.OriginBot
   alias Chat.Pq.WriteGate
-  alias Chat.ReviewBot.Runner
   alias Phoenix.Sync.Writer
 
   use Chat.Data.Shapes.Shape,
@@ -40,18 +39,7 @@ defmodule Chat.Data.Shapes.OriginBot do
           :origin_bot,
           owner: "origin_hash"
         ),
-      validate: &Validation.origin_bot_validate/3,
-      insert: [post_apply: &Validation.origin_bot_post_apply_forget/3],
-      update: [post_apply: &Validation.origin_bot_post_apply_forget/3]
+      validate: &Validation.origin_bot_validate/3
     )
   end
-
-  # A soft-deleted bot does not start again after a server restart
-  @impl true
-  def sync_after_persist(_operation, %OriginBot{deleted_flag: true, bot_hash: bot_hash}, _opts) do
-    Runner.forget(bot_hash)
-    :ok
-  end
-
-  def sync_after_persist(_operation, _struct, _opts), do: :ok
 end

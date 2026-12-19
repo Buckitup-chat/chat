@@ -40,11 +40,28 @@ defmodule Chat.ReviewBot.Runner do
          :ok <- verify_identity(bot.bot_hash, identity) do
       case start(bot, identity, auth_token) do
         {:ok, _pid} -> {:ok, :started}
-        {:error, {:already_started, _pid}} -> {:ok, :already_running}
+        {:error, {:already_started, _pid}} -> restart_on_new_token(bot, identity, auth_token)
         error -> error
       end
     end
   end
+
+  # Running with another auth token: the origin rotated it
+  defp restart_on_new_token(bot, identity, auth_token) do
+    if same_token?(bot.bot_hash, auth_token) do
+      {:ok, :already_running}
+    else
+      stop(bot.bot_hash)
+
+      with {:ok, _pid} <- start(bot, identity, auth_token), do: {:ok, :restarted}
+    end
+  end
+
+  # A Worker without a token answers any bearer with `:no_auth_token_configured`
+  defp same_token?(bot_hash, nil),
+    do: Worker.verify_auth(bot_hash, "") == {:error, :no_auth_token_configured}
+
+  defp same_token?(bot_hash, auth_token), do: Worker.verify_auth(bot_hash, auth_token) == :ok
 
   @doc "Decrypts the bot's identity and auth token with the origin's `crypt_skey`, then starts it."
   def decrypt_and_start(bot, origin_crypt_skey) do
@@ -66,12 +83,27 @@ defmodule Chat.ReviewBot.Runner do
     end
   end
 
-  @doc "Drops the bot's kept keys, e.g. once its `origin_bots` row is soft-deleted."
+  @doc """
+  `:ok` unless the bot's `origin_bots` row is soft-deleted: then the bot is stopped,
+  its kept keys dropped, `{:error, :bot_deleted}`. Checked before the bot acts.
+  """
+  def ensure_live(bot_hash) do
+    case fetch_live_bot(bot_hash) do
+      {:error, :bot_deleted} = deleted ->
+        stop(bot_hash)
+        deleted
+
+      _ ->
+        :ok
+    end
+  end
+
+  @doc "Drops the bot's kept keys: it does not start again after a restart."
   def forget(bot_hash), do: AdminDb.delete(kept_key(bot_hash))
 
   @doc """
   At boot: starts every kept bot whose `origin_bots` row is live, drops the keys of
-  the rest. Logs counts only.
+  soft-deleted ones; a row not here yet keeps its keys. Logs counts only.
   """
   def restore do
     @kept_from
@@ -86,9 +118,12 @@ defmodule Chat.ReviewBot.Runner do
          {:ok, _pid} <- start_worker(%{kept | origin_hash: bot.origin_hash}) do
       :started
     else
-      {:error, reason} when reason in [:bot_not_found, :bot_deleted] ->
+      {:error, :bot_deleted} ->
         forget(bot_hash)
         :dropped
+
+      {:error, :bot_not_found} ->
+        :missing
 
       _ ->
         :failed
@@ -114,7 +149,8 @@ defmodule Chat.ReviewBot.Runner do
   defp kept_key(bot_hash), do: {:review_bot, bot_hash}
 
   defp verify_origin_pop(origin_hash, %{challenge: challenge, signature: signature}) do
-    with %{sign_pkey: sign_pkey} <- BinderQueries.get_card(origin_hash),
+    with %{sign_pkey: sign_pkey} = card <- BinderQueries.get_card(origin_hash),
+         true <- BinderQueries.valid_card?(card),
          true <- EnigmaPq.verify(challenge, signature, sign_pkey) do
       :ok
     else

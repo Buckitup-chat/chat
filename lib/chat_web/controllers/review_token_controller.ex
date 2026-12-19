@@ -6,6 +6,7 @@ defmodule ChatWeb.ReviewTokenController do
   alias Chat.Data.ReviewWriteToken
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.ReviewBot.TokenBinder
+  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias ChatWeb.Utils.IngestPop
@@ -19,6 +20,7 @@ defmodule ChatWeb.ReviewTokenController do
          {:ok, origin_hash} <- fetch_bot_origin(bot_hash),
          :ok <- check_rate_limit(origin_hash),
          :ok <- Worker.verify_auth(bot_hash, bearer),
+         :ok <- Runner.ensure_live(bot_hash),
          {:ok, nonce} <- TokenCreator.create(bot_hash, origin_order_hash) do
       url = "#{ChatWeb.Endpoint.url()}/r/#{nonce}"
       json(conn, %{nonce: nonce, url: url})
@@ -36,6 +38,9 @@ defmodule ChatWeb.ReviewTokenController do
 
       {:error, :bot_not_running} ->
         conn |> put_status(:not_found) |> json(%{error: "Bot not running"})
+
+      {:error, :bot_deleted} ->
+        conn |> put_status(:gone) |> json(%{error: "Bot has been deleted"})
 
       {:error, :no_live_vouch} ->
         conn |> put_status(:forbidden) |> json(%{error: "No live vouch for this bot"})
@@ -74,6 +79,7 @@ defmodule ChatWeb.ReviewTokenController do
     reviewer_not_found: {:not_found, "Reviewer identity not found"},
     invalid_pop: {:unauthorized, "Invalid proof of possession"},
     bot_not_running: {:service_unavailable, "Review bot not running"},
+    bot_deleted: {:gone, "Review bot has been deleted"},
     no_bot_origin_vouch: {:forbidden, "Bot lacks origin vouch"},
     no_bot_device_vouch: {:forbidden, "Bot lacks device vouch"}
   }

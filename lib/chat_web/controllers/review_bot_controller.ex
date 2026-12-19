@@ -22,9 +22,9 @@ defmodule ChatWeb.ReviewBotController do
 
   def start(conn, %{"bot_hash" => bot_hash, "identity_b64" => identity_b64} = params)
       when is_binary(bot_hash) and is_binary(identity_b64) do
-    with {:ok, auth_token} <- fetch_auth_token(params),
+    with :ok <- RateLimited.check({:bot_start_ip, conn.remote_ip}),
+         {:ok, auth_token} <- fetch_auth_token(params),
          {:ok, bot} <- Runner.fetch_live_bot(bot_hash),
-         :ok <- RateLimited.check({:bot_start, bot.origin_hash}),
          {:ok, pop_context} <- IngestPop.context(params),
          {:ok, identity} <- decode_identity(identity_b64),
          {:ok, status} <- Runner.start_by_origin(bot, identity, auth_token, pop_context) do

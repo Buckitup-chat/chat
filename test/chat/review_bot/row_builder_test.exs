@@ -121,7 +121,7 @@ defmodule Chat.ReviewBot.RowBuilderTest do
           "test-device"
         )
 
-      assert length(vouches) == 10
+      assert length(vouches) == 14
 
       kinds = Enum.map(vouches, & &1.kind)
       assert "device.test-device.storage.write.review_write_token" in kinds

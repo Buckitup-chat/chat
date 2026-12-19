@@ -5,7 +5,7 @@ defmodule Chat.ReviewBot.TokenBinderTest do
   """
   use ChatWeb.DataCase, async: false
 
-  import Chat.Test.ReadGateHelpers, only: [identity_with_card: 1]
+  import Chat.Test.ReadGateHelpers, only: [identity_with_card: 1, put_gate: 2]
 
   import Chat.Test.ReviewBotFixtures,
     only: [
@@ -48,13 +48,14 @@ defmodule Chat.ReviewBot.TokenBinderTest do
       assert %{user_hash: user_hash} = token(nonce)
       assert user_hash == ctx.reviewer_card.user_hash
       assert bind_vouch?(ctx, nonce, ctx.reviewer_card.user_hash)
-      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 8
+      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 12
     end
 
     test "vouches a guest's shapes: messages, vault, review list", ctx do
       {:ok, _nonce} = bind(ctx, create!(ctx, order_hash()), ctx.reviewer)
 
-      for shape <- ~w(dialog_keys dialog_messages user_storage review_list) do
+      for shape <-
+            ~w(dialog_keys dialog_messages dialog_message_receipts dialog_message_reactions file file_chunk user_storage review_list) do
         kind = "device.#{DeviceId.id()}.storage.write.#{shape}"
 
         assert %{deleted_flag: false} =
@@ -162,7 +163,7 @@ defmodule Chat.ReviewBot.TokenBinderTest do
 
       assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
       assert {:ok, _copy} = bind(ctx, create!(ctx), ctx.reviewer)
-      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 8
+      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 12
     end
   end
 
@@ -220,16 +221,26 @@ defmodule Chat.ReviewBot.TokenBinderTest do
       assert {:error, :no_bot_device_vouch} = bind(ctx, nonce, ctx.reviewer)
     end
 
+    test "with the gate on, a shape the owner's chain does not give the bot", ctx do
+      nonce = create!(ctx, order_hash())
+      put_gate(:guarded, ctx.owner_card)
+
+      assert {:error, :no_bot_device_vouch} = bind(ctx, nonce, ctx.reviewer)
+    end
+
+    test "with the gate on, the owner's broad vouch gives the bot every shape", ctx do
+      nonce = create!(ctx, order_hash())
+      put_gate(:guarded, ctx.owner_card)
+      broad_vouch!(ctx)
+
+      assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
+    end
+
     test "a broad device vouch is enough", ctx do
       nonce = create!(ctx, order_hash())
       tombstone_vouches!(ctx.bot_hash, "device.%")
 
-      upsert_vouch!(
-        ctx.owner,
-        ctx.owner_card.user_hash,
-        ctx.bot_hash,
-        "device.#{DeviceId.id()}.storage.write"
-      )
+      broad_vouch!(ctx)
 
       assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
     end
@@ -260,6 +271,11 @@ defmodule Chat.ReviewBot.TokenBinderTest do
   defp update_token!(nonce, set) do
     from(t in ReviewWriteToken, where: t.nonce_hash == ^hash(nonce))
     |> Repo.update_all(set: set)
+  end
+
+  defp broad_vouch!(ctx) do
+    kind = "device.#{DeviceId.id()}.storage.write"
+    upsert_vouch!(ctx.owner, ctx.owner_card.user_hash, ctx.bot_hash, kind)
   end
 
   defp tombstone_vouches!(subject_hash, kind_like) do

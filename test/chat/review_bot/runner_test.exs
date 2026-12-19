@@ -16,6 +16,8 @@ defmodule Chat.ReviewBot.RunnerTest do
   alias Chat.Pq.Ingest
   alias Chat.Repo
   alias Chat.ReviewBot.Runner
+  alias Chat.ReviewBot.TokenBinder
+  alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
 
   setup do
@@ -66,35 +68,65 @@ defmodule Chat.ReviewBot.RunnerTest do
     assert kept(ctx) == nil
   end
 
-  test "an ingested tombstone of the bot's row forgets it", ctx do
+  test "a bot whose row is tombstoned by ingest is stopped before it acts", ctx do
     start!(ctx)
+    {:ok, nonce} = TokenCreator.create(ctx.bot_hash)
 
     assert {:ok, _txid, _changes} =
              Ingest.apply([tombstone(ctx)], Ingest.self_pop(ctx.origin_identity.sign_skey))
 
-    assert Repo.get(OriginBot, ctx.bot_hash).deleted_flag
+    assert {:error, :bot_deleted} =
+             TokenBinder.bind(nonce, ctx.reviewer_card.user_hash, pop(ctx.reviewer))
+
+    assert_stopped(ctx)
     assert kept(ctx) == nil
   end
 
-  test "a tombstone from a peer forgets it", ctx do
+  test "a bot whose row is tombstoned by a peer is stopped before it acts", ctx do
     start!(ctx)
 
     assert {:ok, _} = ShapeWriter.write(:origin_bot, :update, signed_tombstone(ctx))
 
-    assert Repo.get(OriginBot, ctx.bot_hash).deleted_flag
+    assert {:error, :bot_deleted} = Runner.ensure_live(ctx.bot_hash)
+    assert_stopped(ctx)
     assert kept(ctx) == nil
+  end
+
+  test "restore keeps the keys of a bot whose row is not here yet", ctx do
+    start!(ctx)
+    crash!(ctx)
+    Repo.delete_all(from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash))
+
+    Runner.restore()
+
+    refute Worker.running?(ctx.bot_hash)
+    assert %{bot_hash: _} = kept(ctx)
+  end
+
+  test "a new auth token restarts a running bot with it", ctx do
+    start!(ctx)
+    {:ok, bot} = Runner.fetch_live_bot(ctx.bot_hash)
+
+    assert {:ok, :restarted} =
+             Runner.start_by_origin(bot, ctx.bot_identity, "rotated", pop(ctx.origin_identity))
+
+    assert :ok = Worker.verify_auth(ctx.bot_hash, "rotated")
+    assert %{auth_token: "rotated"} = kept(ctx)
+
+    assert {:ok, :already_running} =
+             Runner.start_by_origin(bot, ctx.bot_identity, "rotated", pop(ctx.origin_identity))
   end
 
   defp start!(ctx) do
     {:ok, bot} = Runner.fetch_live_bot(ctx.bot_hash)
+
+    {:ok, :started} =
+      Runner.start_by_origin(bot, ctx.bot_identity, auth_token(), pop(ctx.origin_identity))
+  end
+
+  defp pop(identity) do
     challenge = :crypto.strong_rand_bytes(32)
-
-    pop = %{
-      challenge: challenge,
-      signature: EnigmaPq.sign(challenge, ctx.origin_identity.sign_skey)
-    }
-
-    {:ok, :started} = Runner.start_by_origin(bot, ctx.bot_identity, auth_token(), pop)
+    %{challenge: challenge, signature: EnigmaPq.sign(challenge, identity.sign_skey)}
   end
 
   # Like a server restart: the Worker is gone, its kept keys are not
@@ -102,6 +134,11 @@ defmodule Chat.ReviewBot.RunnerTest do
   defp crash!(ctx) do
     stop_bot!(ctx.bot_hash)
     :ok = wait_until(fn -> not Worker.running?(ctx.bot_hash) end, "bot stopped", interval: 10)
+  end
+
+  defp assert_stopped(ctx) do
+    :ok = wait_until(fn -> not Worker.running?(ctx.bot_hash) end, "bot stopped", interval: 10)
+    assert kept(ctx) == nil
   end
 
   defp kept(ctx), do: AdminDb.get({:review_bot, ctx.bot_hash})

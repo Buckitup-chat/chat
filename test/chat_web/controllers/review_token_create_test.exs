@@ -35,6 +35,10 @@ defmodule ChatWeb.ReviewTokenCreateTest do
     def verify_auth(a1, a2), do: Process.get({:mock, :Worker}).verify_auth(a1, a2)
   end
 
+  defmodule RunnerLive do
+    def ensure_live(_bot_hash), do: :ok
+  end
+
   defmodule TokenCreatorStub do
     def create(a1, a2), do: Process.get({:mock, :TokenCreator}).create(a1, a2)
   end
@@ -44,6 +48,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
   rewire(ChatWeb.ReviewTokenController,
     Worker: WorkerStub,
     TokenCreator: TokenCreatorStub,
+    Runner: RunnerLive,
     as: Controller
   )
 

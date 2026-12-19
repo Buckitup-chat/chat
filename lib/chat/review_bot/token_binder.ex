@@ -6,8 +6,10 @@ defmodule Chat.ReviewBot.TokenBinder do
   alias Chat.Data.Schemas.VouchToken
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.DeviceId
+  alias Chat.Pq.WriteGate
   alias Chat.ReviewBot.BinderQueries
   alias Chat.ReviewBot.RowBuilder
+  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias Chat.TimeKeeper
@@ -26,6 +28,7 @@ defmodule Chat.ReviewBot.TokenBinder do
     with {:ok, token} <- fetch_valid_token(nonce),
          {:invitation, true} <- {:invitation, is_nil(token.parent_nonce_hash)},
          {:ok, _card} <- verify_reviewer(reviewer_hash, pop_context),
+         :ok <- Runner.ensure_live(token.review_bot_hash),
          {:running, true} <- {:running, Worker.running?(token.review_bot_hash)} do
       Worker.bind(token.review_bot_hash, nonce, reviewer_hash)
     else
@@ -78,14 +81,16 @@ defmodule Chat.ReviewBot.TokenBinder do
     end
   end
 
-  # Per-shape vouches, or a broad one over every shape
+  # Per-shape vouches or a broad one; when the gate is on, the owner's chain must
+  # also reach the bot for every shape it passes on
   defp verify_bot_device_vouches(bot_hash) do
-    device_id = DeviceId.id()
-    prefix = "device.#{device_id}.storage.write"
+    prefix = "device.#{DeviceId.id()}.storage.write"
 
-    case BinderQueries.scoped_vouch_exists?(bot_hash, prefix) do
-      true -> :ok
-      false -> {:error, :no_bot_device_vouch}
+    if BinderQueries.scoped_vouch_exists?(bot_hash, prefix) and
+         Enum.all?(RowBuilder.guest_shapes(), &(WriteGate.check_access(bot_hash, &1) == :ok)) do
+      :ok
+    else
+      {:error, :no_bot_device_vouch}
     end
   end
 

@@ -79,8 +79,11 @@ Two scopes per epoch in the vouch forest:
   therefore cannot let the blocked person back in, however its vouches are
   dated (UC 13).
 - **Nobody is excluded by omission alone.** Leaving someone out of the next
-  epoch ends their membership only together with a tombstone: a block for a
-  member, a `moderate` tombstone for a moderator. Another admin's epoch,
+  epoch ends their membership only together with a tombstone, in every
+  active epoch:
+  - a member leaves the room: a `write` tombstone (a block);
+  - a moderator leaves the room: tombstones on both `moderate` and `write`;
+  - a moderator stays only as a member: a `moderate` tombstone (UC 11). Another admin's epoch,
   made in parallel, could otherwise carry them back in.
 
 ### No clocks between users
@@ -377,8 +380,10 @@ help: the block reaches forward until it is lifted where it was made.
 
 ### UC 21. Blocking a moderator during an epoch
 
-An admin tombstones, as the room, the moderator's `moderate` vouch, and their
-`write` vouch if they must also stop writing.
+An admin tombstones, as the room, the moderator's `moderate` vouch. If the
+moderator must leave the room, it tombstones their `write` vouch too; without
+that, an epoch another admin makes in parallel would carry them in as a
+member.
 - Those the moderator vouched for in this epoch only lose their chain at once:
   their vouch was from someone who is no longer a moderator here.
 - So that they keep writing, the admin's client first vouches `write` as the
@@ -453,8 +458,9 @@ keep reading what they hold the keys for.
 9. **A block is lifted only where it was made.** A vouch in a later epoch never
    lifts it, so a vouch carried over by an admin who did not know of the block
    cannot slip the person back in (UC 13).
-10. **Exclusion always leaves a tombstone**, for moderators as for members
-    (UC 11).
+10. **Exclusion always leaves a tombstone** on each right taken away: `write`
+    for a member who leaves, `moderate` and `write` for a moderator who
+    leaves, `moderate` alone for one who stays as a member (UC 11, UC 21).
 
 ## Open questions
 

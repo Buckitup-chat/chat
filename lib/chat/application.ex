@@ -15,6 +15,8 @@ defmodule Chat.Application do
   alias Chat.Recovery.Config, as: RecoveryConfig
   alias Chat.Recovery.Gateway, as: RecoveryGateway
   alias Chat.Recovery.Indexer, as: RecoveryIndexer
+  alias Chat.Recovery.Notifications.Sender, as: RecoverySender
+  alias Chat.Recovery.Notifications.TelegramBot, as: RecoveryTelegramBot
   alias Chat.Recovery.TunnelClients, as: RecoveryTunnels
   alias Chat.Turn.Config, as: TurnConfig
 
@@ -69,7 +71,9 @@ defmodule Chat.Application do
            RecoveryIndexer.service(),
            Custodian.Runner.service(),
            RecoveryGateway.service(),
-           RecoveryTunnels.service()
+           RecoveryTunnels.service(),
+           RecoverySender.service(),
+           RecoveryTelegramBot.service()
          ]},
         # Start the Endpoint (http/https)
         {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},

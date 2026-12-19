@@ -52,7 +52,7 @@ paths on its own host.
 | `GET /recovery/api/secrets`, `/recovery/api/secrets/:id`, `…/:id/guardians`, `…/:id/shares/:stealthAddress`, `…/:id/can-decrypt`, `…/:id/round-state` | Read API | The chat release, every server |
 | `GET /recovery/api/meta-address`, `/recovery/api/events` | Read API | The chat release |
 | `GET /recovery/api/alerts` | Notifications, in the app | The chat release |
-| `POST /recovery/api/notifications/subscriptions`, `GET …/subscriptions`, `DELETE …/subscriptions/:id` | Notifications, external channels | The chat release |
+| `POST /recovery/api/notifications/subscriptions`, `GET …/subscriptions`, `DELETE …/subscriptions/:id`, `POST …/telegram/link` | Notifications, external channels | The chat release |
 | `GET /recovery/api/health` | Health of the read API and notifications | The chat release |
 | `GET /recovery/node/health`, `/recovery/node/info`, `/recovery/node/shares/:id`; `POST /recovery/node/shares`, `/recovery/node/shares/:id/release` | Node | The node application, reached through the chat endpoint (below) |
 | `GET /recovery/tunnel` (WebSocket); `/recovery/via/:node_id/*` | Gateway to a node behind NAT | The chat release on a gateway server (`pq_recovery_node_gateway`) |
@@ -685,6 +685,40 @@ where the owner made it, and **only that server sends it**.
 - **Redundancy is the owner's choice.** An owner who wants an alert to survive
   one server going down subscribes on two servers and gets two messages — on
   purpose.
+
+#### Subscribing and sending
+
+The wire forms are the TypeScript backend's (`backitup-recovery-backend`
+`README.md`, "Subscribing" and "The webhook contract", with the Telegram link of
+`528a73e`), so the app and a webhook receiver work with either server.
+
+- **Proofs.** Every request carries `wallet`, `ts` and `sig`: an EIP-191
+  signature by the wallet over a text naming what it is for (`read`,
+  `subscribe` bound to the channel and target, `unsubscribe` naming the id,
+  `link`), at most 300 s old and 30 s ahead (§ In the app).
+- **Webhook** over HTTP: `POST …/subscriptions` `{wallet, kind: "webhook",
+  target, ts, sig}` → `201 {id, kind, secret}`, the HMAC secret shown once.
+  The target is an `https` URL naming a public host; a literal private or
+  local address is refused.
+- **Telegram** from the chat only. `POST …/telegram/link` `{wallet, ts, sig}` →
+  `201 {url, expiresAt}`, `url` being `https://t.me/<bot>?start=<code>`; the
+  private chat that presses Start is subscribed. A code is good for one chat,
+  once, for ten minutes; one signed text buys one code; a wallet holds at most
+  three unused. `503` without a bot (`TM_TOKEN`). `kind: telegram` is refused
+  on `…/subscriptions`, or any wallet could point the bot at any chat.
+- At most five subscriptions per wallet. `GET …/subscriptions` lists `{id,
+  kind, createdAt}`; no answer carries a target, a chat id or a secret.
+- **Sending.** Every 5 s the sender asks the live alerts of each subscribed
+  wallet (§ In the app) and sends each to each of its subscriptions not yet in
+  the sent-log. A failed delivery is retried after 30 s, doubling, five
+  attempts in all; a round that closed meanwhile is not retried. A row is
+  leased 60 s while delivered. Telegram subscriptions wait, attempts unspent,
+  while the server has no bot token.
+- **Webhook body**: `eventId`, `type`, `chainId`, `contract`, `secretId`,
+  `owner`, `round`, and on `QUORUM_REACHED` `executeAfter` and `expiresAt` as
+  decimal strings, plus `ts`; signed by `X-Backitup-Signature` (hex
+  HMAC-SHA256 of the raw body) with `X-Backitup-Timestamp`. A redirect is not
+  followed.
 
 ### A BuckitUp channel
 

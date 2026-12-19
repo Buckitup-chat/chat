@@ -647,8 +647,9 @@ server.
 ### Only live rounds alert
 
 An event alerts only while its round is still live at sending time: state
-`Voting`, `TimeLock` or `Window`. The window still counts: the owner's cancel
-closes the recipient's access until the round expires. An indexer catching up
+`Voting`, `TimeLock` or `Window`. The window still counts: while it is open,
+the owner's cancel still takes the recipient's decrypt right away (a share
+already decrypted stays decrypted). An indexer catching up
 from `START_BLOCK`, or a device back online after days, re-reads old events
 and sends nothing for rounds that are over. A false alarm on the veto path
 trains owners to ignore the real one.

@@ -30,15 +30,19 @@ defmodule Chat.Recovery.AlertsTest do
       assert Alerts.live?(secret([{1, :voting}]), @now)
     end
 
-    test "time lock, until the window opens" do
-      secret = secret([{1, {:quorum, @now + 10, @now + 20}}])
+    test "time lock" do
+      assert Alerts.live?(secret([{1, {:quorum, @now + 10, @now + 20}}]), @now)
+    end
 
+    test "in the window, until it ends" do
+      secret = secret([{1, {:quorum, @now - 10, @now + 10}}])
+
+      assert Alerts.live?(secret, @now)
       assert Alerts.live?(secret, @now + 9)
       refute Alerts.live?(secret, @now + 10)
     end
 
-    test "never in the window, after it, cancelled, revoked or with no round" do
-      refute Alerts.live?(secret([{1, {:quorum, @now - 10, @now + 10}}]), @now)
+    test "never after the window, cancelled, revoked or with no round" do
       refute Alerts.live?(secret([{1, {:quorum, @now - 20, @now - 10}}]), @now)
       refute Alerts.live?(secret([{1, :cancelled}]), @now)
       refute Alerts.live?(secret([{1, :voting}, :revoked]), @now)
@@ -66,6 +70,16 @@ defmodule Chat.Recovery.AlertsTest do
 
     assert [{"RECOVERY_STARTED", @now + 10, @now + 20}, {"QUORUM_REACHED", @now + 10, @now + 20}] ==
              Enum.map(alerts, &{&1.type, &1.executeAfter, &1.expiresAt})
+  end
+
+  test "a round in the window still alerts both, its executeAfter passed" do
+    alerts =
+      [{1, {:quorum, @now - 10, @now + 10}}]
+      |> secret()
+      |> Alerts.of_secret(10, @contract, @now)
+
+    assert [{"RECOVERY_STARTED", @now - 10}, {"QUORUM_REACHED", @now - 10}] ==
+             Enum.map(alerts, &{&1.type, &1.executeAfter})
   end
 
   test "a round that is over alerts nothing, however late its events are read" do

@@ -22,6 +22,7 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
       [
         [{1, :voting}],
         [{1, {:quorum, now + 3600, now + 7200}}],
+        [{1, {:quorum, now - 3600, now + 3600}}],
         [{1, {:quorum, now - 7200, now - 3600}}],
         [{1, :cancelled}]
       ]
@@ -41,11 +42,24 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
 
     alerts = conn |> alerts(owner) |> json_response(200)
 
-    assert ["QUORUM_REACHED", "RECOVERY_STARTED", "RECOVERY_STARTED"] ==
+    # Voting, time lock and window; the window still alerts, the owner can cancel
+    assert ~w(QUORUM_REACHED QUORUM_REACHED RECOVERY_STARTED RECOVERY_STARTED RECOVERY_STARTED) ==
              alerts |> Enum.map(& &1["type"]) |> Enum.sort()
 
     assert Enum.all?(alerts, &(&1["round"] == 1 and &1["chainId"] == 10))
-    assert alerts |> Enum.map(& &1["eventId"]) |> Enum.uniq() |> length() == 3
+    assert alerts |> Enum.map(& &1["eventId"]) |> Enum.uniq() |> length() == 5
+  end
+
+  test "an id added again under another owner alerts only that owner", %{conn: conn} do
+    [owner, other] = [wallet(), wallet()]
+    id = secret_id()
+
+    owners = secret_events(owner.address, id, [])
+    others = other.address |> secret_events(id, [{1, :voting}]) |> after_blocks(owners)
+    index(owners ++ others)
+
+    assert [] == conn |> alerts(owner) |> json_response(200)
+    assert [%{"type" => "RECOVERY_STARTED"}] = conn |> alerts(other) |> json_response(200)
   end
 
   test "two servers indexing the contract answer the same, with no subscription on either",
@@ -88,7 +102,11 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
                conn |> alerts(owner, ts: now - 301) |> json_response(401)
 
       assert %{"message" => "ts is in the future"} =
-               conn |> alerts(owner, ts: now + 5) |> json_response(401)
+               conn |> alerts(owner, ts: now + 31) |> json_response(401)
+    end
+
+    test "a ts a few seconds ahead passes: a device may have no RTC", %{conn: conn, owner: owner} do
+      assert [_ | _] = conn |> alerts(owner, ts: TimeKeeper.now_unix() + 5) |> json_response(200)
     end
 
     test "another wallet's signature, or none that parses", %{conn: conn, owner: owner} do
@@ -140,5 +158,20 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
       end)
 
     get(conn, "/recovery/api/alerts", %{wallet: String.upcase(owner.address), ts: ts, sig: sig})
+  end
+
+  # The same events, mined in the blocks after `earlier`'s
+  defp after_blocks(events, earlier) do
+    last = earlier |> Enum.map(& &1.block_number) |> Enum.max()
+
+    events
+    |> Enum.with_index(1)
+    |> Enum.map(fn {event, index} ->
+      %{
+        event
+        | block_number: last + index,
+          tx_hash: "0x" <> Base.encode16(:crypto.strong_rand_bytes(32), case: :lower)
+      }
+    end)
   end
 end

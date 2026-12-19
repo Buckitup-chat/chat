@@ -14,12 +14,6 @@
   {"lib/chat_web/live/electric_live/sandbox_gated_fetch.ex", :pattern_match},
   {"lib/chat_web/live/electric_live/sandbox_gated_fetch.ex", :unused_fun},
 
-  # OTP 28 crypto: `ecdsa_digest_type()` leaves out SHA-3, which `:crypto.verify/5` takes for
-  # ECDSA. The other two warnings cascade from that call.
-  {"lib/custodian/descriptor.ex", :call},
-  {"lib/custodian/descriptor.ex", :pattern_match},
-  {"lib/custodian/descriptor.ex", :unused_fun},
-
   # phoenix 1.8.3: `Phoenix.Socket.transport` is typed `atom`, but `Phoenix.ChannelTest.join/4`
   # matches it against `{Phoenix.ChannelTest, sup}`, so every `subscribe_and_join` call compiled
   # into test/support "has no local return".

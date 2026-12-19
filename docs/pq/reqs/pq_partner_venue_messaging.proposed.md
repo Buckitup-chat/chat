@@ -238,6 +238,36 @@ before this is relied on.
 
 ---
 
+## Feedback modes
+
+A guest writes to a venue in one of two modes. Proposed 2026-12-19; the
+points marked *open* wait for the product owner.
+
+| | Anonymous | Mystery shopper |
+|---|---|---|
+| Partner account | Not linked, also when G is signed in to the partner's site | Linked: the partner records `account ↔ user_hash` after a proof of G's key (Flow 2, step 2) |
+| What the owner learns | The name on G's card, and the notes | Also that G is a guest the partner knows, under the partner's per-venue pseudonym, never the account itself |
+| Attachments | Photos re-encoded inside the message, file name and metadata dropped (*open*: or text only) | Original files through the server's file storage, metadata kept |
+| Reward | None | The owner may reward a useful note in the partner's loyalty programme, designed by the partner separately |
+
+1. **A mode belongs to the conversation, not to a note** (*open*). The notes
+   of a dialog share one `dialog_hash` and one sender: linking G reveals
+   every note G wrote in it. Leaving anonymity is a new conversation under a
+   new identity; a linked conversation cannot become anonymous.
+2. **An anonymous identity is used at one venue only** (*open*). The venue
+   sees G's `user_hash`; one hash at several venues lets their owners match
+   the guest. The vault keeps several identities per session already.
+3. **Files are refused by the server, not only hidden.** In `guarded`, B
+   vouches for `device.<id>.storage.write.file` and `.file_chunk` only after
+   the link; `PUT /file_chunk` checks the uploader's chain
+   (`file_chunk_controller.ex`). In `open` anyone uploads (§ Access mode).
+4. **Files in the library.** `@buckitup/pq-client` uploads (`uploadFileChunks`,
+   `fileCrypto`); download, decryption and display are in BuckitUp's
+   frontend (`src/lib/data/fileTransfer.ts`, `src/sw.js`). The owner's UI
+   needs the download side, so it moves into the library.
+
+---
+
 ## Venue keys
 
 V's secret keys live in VO's User Storage, so every device VO signs in on
@@ -334,6 +364,7 @@ eight modules; where it departs from this document is listed in pq-library
 | **0. Ground** | Backend: an older `vouch_tokens` row from a peer never replaces a newer one; sandboxes are not exposed on production servers; the `router.ex` CORS comment. Frontend: `sender_msg_key` per `pq_dialogs` (no `evm_skey`) — done. | Deploy a server on its domain; first owner per § First owner; `guarded`. | Partner's test client ingests a signed `user_cards` row and reads it back from a shape |
 | **1. Library** | Publish `@buckitup/pq-client`; multi-identity vault | Build its UI on pre-releases | Library passes the conformance vectors; frontend tests green on it |
 | **2. Venue messaging** | Venue creation, venue keys slot in the library; support | B, guest admission, guest and owner UI, notifications by shape | On the partner's test server: VO creates V; G scans a code, is vouched, writes; VO reads and replies from a second device; the partner backend is notified without content; retracting B → G stops G |
+| **2b. Mystery shopper** | File download and decryption in the library | Mode choice; account link; file vouches for linked guests; files in the owner's UI; the loyalty reward | An anonymous guest's upload is refused; a linked guest sends an original photo, the owner opens it with its metadata |
 | **3. Sign-in by key (R-7)** | Support | Sign-in on its site with the same-domain identity | A guest signs in with the key alone |
 
 ---
@@ -341,3 +372,6 @@ eight modules; where it departs from this document is listed in pq-library
 ## Open questions
 
 1. Erasure: confirm cascade behaviour on a test server (Flow 7).
+2. Feedback modes: a mode per conversation or per note; one anonymous
+   identity per venue; photos or text only when anonymous; the loyalty
+   reward (§ Feedback modes).

@@ -15,7 +15,7 @@ defmodule ChatWeb.ReviewBotStartTest do
   alias Chat.ReviewBot.Worker
   alias Phoenix.Sync.Sandbox
 
-  @token "venue-bearer-token-5678"
+  @token "origin-bearer-token-5678"
 
   setup %{conn: conn} do
     :ets.delete_all_objects(:buckitup_deferred_records)

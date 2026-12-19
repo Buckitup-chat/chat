@@ -89,7 +89,7 @@ origin_bots
 
 The bot runs **on the origin identity's device** (or Nerves hardware), not on the server. Startup is explicit — the origin identity must decrypt and start each bot from the admin UI. Token creation and vouch issuance happen device-side, hitting `/ingest` the same way all other PQ rows do.
 
-**Starting from a client — `POST /r/api/bot/start`** (`ReviewBotController`, `Runner.start_by_origin/4`). For a hosted server with no admin page of the origin's own (YourTake): the origin's client decrypts the bot identity itself and sends it, over TLS:
+**Starting from a client — `POST /r/api/bot/start`** (`ReviewBotController`, `Runner.start_by_origin/4`). For an origin with no admin page on the server (an integration with its own app): the origin's client decrypts the bot identity itself and sends it, over TLS:
 
 ```
 {bot_hash, identity_b64, auth_token?, auth: {challenge_id, signature}}
@@ -152,7 +152,7 @@ Vouch 2 (device gate):
 
 Attenuation holds in both trees: `reviews.write.<nonce_hash>` is prefix-contained by `reviews.write`; `storage.write.<review_shapes>` is prefix-contained by the bot's own device write scope (see [Scope Attenuation](../pq_vouch_tokens.in_progress.md#scope-attenuation)). The bot cannot delegate wider than what it was granted.
 
-`<review_shapes>` at bind (`RowBuilder.guest_shapes/0`): `review`, `review_password_candidate`, `review_post_right_candidate`, `review_revoke_right_candidate`, `review_list`, and a guest's shapes `dialog_keys`, `dialog_messages`, `dialog_message_receipts`, `dialog_message_reactions`, `file`, `file_chunk`, `user_storage` (messaging the venue with photos, keeping a vault — YourTake admission). The bot holds all of them from the device owner (`RowBuilder.device_vouches/4`), or a broad `device.<sn>.storage.write`.
+`<review_shapes>` at bind (`RowBuilder.guest_shapes/0`): `review`, `review_password_candidate`, `review_post_right_candidate`, `review_revoke_right_candidate`, `review_list`, and a guest's shapes `dialog_keys`, `dialog_messages`, `dialog_message_receipts`, `dialog_message_reactions`, `file`, `file_chunk`, `user_storage` (messaging the origin with attachments, keeping a vault: what a guest needs on a server whose write gate is on, `gate_mode` not `:open`). The bot holds all of them from the device owner (`RowBuilder.device_vouches/4`), or a broad `device.<sn>.storage.write`.
 
 The full verifiable chain: origin vouched review bot → review bot delegated to reviewer → reviewer wrote the review (ML-DSA-87 signed). Any peer can walk this chain using only public keys from `user_cards` and the vouch token rows.
 

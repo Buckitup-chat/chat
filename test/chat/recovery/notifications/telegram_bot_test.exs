@@ -29,8 +29,10 @@ defmodule Chat.Recovery.Notifications.TelegramBotTest do
        %{conn: conn, owner: owner} do
     bot = start_bot([])
 
-    assert %{"url" => "https://t.me/bkt_alerts_bot?start=" <> code, "expiresAt" => _} =
+    assert %{"url" => "https://t.me/bkt_alerts_bot?start=" <> code, "expiresAt" => expires} =
              conn |> post(@link, proof(owner, :link)) |> json_response(201)
+
+    assert {:ok, %DateTime{}, 0} = DateTime.from_iso8601(expires)
 
     Agent.update(
       bot,

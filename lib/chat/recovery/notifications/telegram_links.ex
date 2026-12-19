@@ -21,10 +21,11 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
 
   @doc """
   Buys a code for `wallet` with the proof of `proof_ts`, for the bot named
-  `bot_username`: `{:ok, %{url: …, expiresAt: …}}`.
+  `bot_username`: `{:ok, %{url: …, expiresAt: …}}`, `expiresAt` in ISO 8601
+  as the TypeScript backend answers it.
   """
   @spec buy(String.t(), integer(), String.t(), integer()) ::
-          {:ok, %{url: String.t(), expiresAt: integer()}} | {:error, Notifications.refusal()}
+          {:ok, %{url: String.t(), expiresAt: String.t()}} | {:error, Notifications.refusal()}
   def buy(wallet, proof_ts, bot_username, now) do
     repo = Db.repo()
     wallet = String.downcase(wallet)
@@ -34,7 +35,11 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
          {:full, false} <- {:full, full?(wallet)},
          code = new_code(),
          {:ok, _} <- insert(repo, code, wallet, proof_ts, now + @ttl) do
-      {:ok, %{url: "https://t.me/#{bot_username}?start=#{code}", expiresAt: now + @ttl}}
+      {:ok,
+       %{
+         url: "https://t.me/#{bot_username}?start=#{code}",
+         expiresAt: (now + @ttl) |> DateTime.from_unix!() |> DateTime.to_iso8601()
+       }}
     else
       {:unused, _} -> {:error, {:conflict, "a wallet holds at most #{@max_unused} unused links"}}
       {:full, true} -> {:error, {:conflict, full_message()}}

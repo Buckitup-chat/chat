@@ -17,6 +17,7 @@ defmodule Chat.Recovery.ReadApi do
   """
 
   alias Chat.Db
+  alias Chat.Recovery.Alerts
   alias Chat.Recovery.Config
   alias Chat.Recovery.Eth.Abi
   alias Chat.Recovery.Eth.Revert
@@ -48,6 +49,25 @@ defmodule Chat.Recovery.ReadApi do
 
       ids
       |> Enum.map(&(events[&1] |> Secret.project() |> View.secret(contracts.chain_id, now)))
+      |> then(&{:ok, &1})
+    end
+  end
+
+  @doc "Alerts of the live rounds on the secrets `owner` added (`Chat.Recovery.Alerts`)"
+  @spec alerts(String.t()) :: {:ok, [map()]} | error()
+  def alerts(owner) do
+    with {:ok, repo, contracts} <- index() do
+      ids = repo |> Events.secret_ids(contracts, normalize(owner)) |> Enum.uniq()
+      events = Events.of_secrets(repo, contracts, ids)
+      now = TimeKeeper.now_unix()
+      %{chain_id: chain_id, secret_recovery_address: contract} = contracts
+
+      ids
+      |> Enum.flat_map(
+        &(events[&1]
+          |> Secret.project()
+          |> Alerts.of_secret(chain_id, contract, now))
+      )
       |> then(&{:ok, &1})
     end
   end

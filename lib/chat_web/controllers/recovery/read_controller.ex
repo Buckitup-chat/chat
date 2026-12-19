@@ -9,6 +9,7 @@ defmodule ChatWeb.Recovery.ReadController do
 
   use ChatWeb, :controller
 
+  alias Chat.Recovery.OwnerProof
   alias Chat.Recovery.ReadApi
   alias Plug.Conn.Status
 
@@ -63,6 +64,23 @@ defmodule ChatWeb.Recovery.ReadController do
     end
   end
 
+  @doc "Alerts for the app, to the wallet's owner only: `wallet`, `ts` and `sig` prove it"
+  def alerts(conn, params) do
+    with {:wallet, "" <> wallet} <- {:wallet, params["wallet"]},
+         [] <- invalid_address("wallet", wallet),
+         {:sig, "" <> sig} when sig != "" <- {:sig, params["sig"]},
+         {:ts, {ts, ""}} <- {:ts, unix_seconds(params["ts"])},
+         :ok <- OwnerProof.check_read(wallet, ts, sig) do
+      conn |> answer(ReadApi.alerts(wallet))
+    else
+      {:wallet, _} -> conn |> refuse(400, "wallet is required")
+      [_ | _] = messages -> conn |> refuse(400, messages)
+      {:sig, _} -> conn |> refuse(400, "sig is required")
+      {:ts, _} -> conn |> refuse(401, "ts must be unix seconds")
+      {:error, reason} -> conn |> refuse(401, reason)
+    end
+  end
+
   def events(conn, params) do
     with {:ok, limit} <- limit(params["limit"]),
          {:ok, id} <- filter(params["id"]),
@@ -72,6 +90,9 @@ defmodule ChatWeb.Recovery.ReadController do
       :error -> conn |> refuse(400, "id and name must be strings, limit a positive integer")
     end
   end
+
+  defp unix_seconds("" <> digits), do: Integer.parse(digits)
+  defp unix_seconds(_), do: :error
 
   defp filter(value) do
     case value do

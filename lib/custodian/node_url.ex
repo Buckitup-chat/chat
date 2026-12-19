@@ -26,6 +26,22 @@ defmodule Custodian.NodeUrl do
     end
   end
 
+  @doc """
+  Whether `url`, one `check/2` passed, reaches the node through a gateway
+
+      iex> Custodian.NodeUrl.gateway?("https://gw.example/recovery/via/n1")
+      true
+      iex> Custodian.NodeUrl.gateway?("https://node.example/recovery/node")
+      false
+  """
+  @spec gateway?(String.t()) :: boolean()
+  def gateway?(url) do
+    segments =
+      url |> URI.parse() |> Map.get(:path) |> to_string() |> String.split("/", trim: true)
+
+    match?(["recovery", "via", _id], Enum.take(segments, -3))
+  end
+
   # 443 is the default one: a canonical URL leaves it out
   defp canonical_port?(""), do: true
   defp canonical_port?(port), do: port != "443" and String.to_integer(port) <= 65_535

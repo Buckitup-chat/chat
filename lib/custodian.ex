@@ -10,6 +10,7 @@ defmodule Custodian do
   """
 
   alias Chat.Recovery.Connectivity
+  alias Chat.Recovery.TunnelClients
   alias Custodian.Api
   alias Custodian.Deposit
   alias Custodian.Endorsement
@@ -66,6 +67,7 @@ defmodule Custodian do
     case Endorsement.accept(args) do
       :ok ->
         Runner.reconcile()
+        TunnelClients.refresh()
         {:ok, %{status: "endorsed"}}
 
       {:error, :disabled} ->

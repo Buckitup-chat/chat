@@ -62,6 +62,9 @@ defmodule Chat.Test.RecoveryGatewayFixtures do
   def tunnel_proof(key, challenge, host \\ @host),
     do: key |> sign(Registration.proof_bytes(host, challenge)) |> hex()
 
+  @doc "Signs as the node `key`'s store would (`Custodian.KeyStore.sign/1`)"
+  def node_signer(key), do: &sign(key, &1)
+
   defp sign(key, message) do
     <<_recovery, signature::binary-size(64)>> =
       message

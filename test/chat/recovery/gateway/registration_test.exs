@@ -97,10 +97,10 @@ defmodule Chat.Recovery.Gateway.RegistrationTest do
       end
     end
 
-    test "takes nobody under `vouched` until its check is in", ctx do
+    test "under `vouched`, refuses an operator whose card is not here", ctx do
       proof = tunnel_proof(ctx.key, @challenge)
 
-      assert {:error, :not_vouched} =
+      assert {:error, :unknown_operator} =
                Registration.register(ctx.descriptor, proof, @challenge, gateway(:vouched))
     end
   end

@@ -14,10 +14,16 @@ defmodule Chat.Recovery.Gateway.Registration do
   (it has the operator's card and the card's key made `operator_sig`). Limits
   count only proven operators by name (`Chat.Recovery.Gateway.Tunnels`).
 
-  Refusal reasons: `malformed`, `bad_signature`, `not_in_urls`, `not_vouched`.
+  Under `vouched` the operator must be proven and vouched for by the gateway's
+  owner (`Chat.Recovery.Gateway.Gating`). Under `open` any valid descriptor
+  goes; `operator_sig` is still checked when the card is here.
+
+  Refusal reasons: `malformed`, `bad_signature`, `not_in_urls`,
+  `unknown_operator`, `not_vouched`.
   """
 
   alias Chat.Recovery.Gateway
+  alias Chat.Recovery.Gateway.Gating
   alias Custodian.Descriptor
 
   @proof_format "buckitup/recovery-tunnel/v1"
@@ -29,7 +35,7 @@ defmodule Chat.Recovery.Gateway.Registration do
           pubkey: binary(),
           proven: boolean()
         }
-  @type reason :: :malformed | :bad_signature | :not_in_urls | :not_vouched
+  @type reason :: :malformed | :bad_signature | :not_in_urls | :unknown_operator | :not_vouched
 
   @doc "The bytes a node signs to register at the gateway `host`"
   @spec proof_bytes(String.t(), binary()) :: binary()
@@ -63,7 +69,7 @@ defmodule Chat.Recovery.Gateway.Registration do
          node = node_info(descriptor, verification),
          {:listed, true} <-
            {:listed, Gateway.via_url(gateway.host, node.id) in descriptor["urls"]},
-         :ok <- policy(gateway.policy, verification) do
+         :ok <- policy(gateway.policy, verification, node.operator) do
       {:ok, node}
     else
       {:listed, false} -> {:error, :not_in_urls}
@@ -109,7 +115,9 @@ defmodule Chat.Recovery.Gateway.Registration do
 
   defp key_proven?(_node, _sig, _host, _challenge), do: false
 
-  # `vouched` needs the vouch chain check of the gating ticket: until then it takes nobody
-  defp policy(:open, _verification), do: :ok
-  defp policy(:vouched, _verification), do: {:error, :not_vouched}
+  defp policy(:open, _verification, _operator), do: :ok
+  defp policy(:vouched, :operator_unknown, _operator), do: {:error, :unknown_operator}
+
+  defp policy(:vouched, :operator_verified, operator),
+    do: if(Gating.vouched?(operator), do: :ok, else: {:error, :not_vouched})
 end

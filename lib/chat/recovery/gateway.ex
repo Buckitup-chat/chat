@@ -6,7 +6,8 @@ defmodule Chat.Recovery.Gateway do
   `/recovery/via/:node_id/*` (`Chat.Recovery.Gateway.Forwarding`).
 
   Runs while `RECOVERY_GATEWAY` is `vouched` or `open`, as a service of the
-  connectivity switch. Tunnels live in memory only: nothing about them is
+  connectivity switch. Under `vouched` it also runs `Chat.Recovery.Gateway.Gating`,
+  which closes tunnels whose vouch is revoked. Tunnels live in memory only: nothing about them is
   stored or synced, and a restart drops them.
 
   Configured under `config :chat, Chat.Recovery.Gateway`:
@@ -32,6 +33,7 @@ defmodule Chat.Recovery.Gateway do
   use Supervisor
 
   alias Chat.Recovery.Config
+  alias Chat.Recovery.Gateway.Gating
   alias Chat.Recovery.Gateway.RateLimiter
   alias Chat.Recovery.Gateway.Tunnels
 
@@ -59,7 +61,9 @@ defmodule Chat.Recovery.Gateway do
     limits = config |> Keyword.take(@limits) |> Keyword.merge(Keyword.take(opts, @limits))
     request_limits = config |> Keyword.merge(opts) |> Keyword.take(@request_limits)
 
-    Supervisor.init([{Tunnels, limits}, {RateLimiter, request_limits}], strategy: :one_for_one)
+    Supervisor.init([{Tunnels, limits}, {RateLimiter, request_limits} | gating(policy())],
+      strategy: :one_for_one
+    )
   end
 
   @doc "Whether tunnels are taken now"
@@ -128,6 +132,9 @@ defmodule Chat.Recovery.Gateway do
 
   @doc "Whom the gateway takes tunnels from: `:open` or `:vouched`"
   def policy, do: Config.gateway()
+
+  defp gating(:vouched), do: [Gating]
+  defp gating(_open), do: []
 
   defp config(key), do: :chat |> Application.get_env(__MODULE__, []) |> Keyword.get(key)
 end

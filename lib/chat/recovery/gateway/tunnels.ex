@@ -58,6 +58,18 @@ defmodule Chat.Recovery.Gateway.Tunnels do
     end
   end
 
+  @doc """
+  `{operator, socket}` of every tunnel whose operator the gateway proved;
+  none while the registry is down
+  """
+  @spec operator_tunnels() :: [{String.t(), pid()}]
+  def operator_tunnels do
+    case :ets.whereis(@table) do
+      :undefined -> []
+      table -> :ets.select(table, [{{:_, :"$1", {:operator, :"$2"}, :_}, [], [{{:"$2", :"$1"}}]}])
+    end
+  end
+
   @impl true
   def init(opts) do
     :ets.new(@table, [:named_table, :protected, read_concurrency: true])

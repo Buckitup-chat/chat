@@ -22,8 +22,9 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   A socket that has not registered within `registration_timeout` is closed
   with `1008 timeout`. A registered tunnel silent for `idle_timeout` (any
   frame counts, pings included) is closed, as is one replaced by a newer
-  registration of its node. Any socket closes when the gateway stops: it
-  watches `Tunnels` from the start.
+  registration of its node, or refused by `{:refuse, reason}` once the gateway
+  re-checks it (`Chat.Recovery.Gateway.Gating`). Any socket closes when the
+  gateway stops: it watches `Tunnels` from the start.
   """
 
   @behaviour WebSock
@@ -107,6 +108,9 @@ defmodule Chat.Recovery.Gateway.Tunnel do
 
       :tunnel_replaced ->
         {:stop, :normal, {1000, "replaced"}, state}
+
+      {:refuse, reason} when state.node_id != nil ->
+        refuse(reason, state)
 
       {:DOWN, ref, :process, _tunnels, _reason} when ref == state.tunnels_ref ->
         {:stop, :normal, {1001, "gateway stopped"}, state}

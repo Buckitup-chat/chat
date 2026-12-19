@@ -18,7 +18,10 @@ defmodule Chat.Data.VouchToken do
             "read" => :shape,
             "write" => :shape
           },
-          "admin" => %{}
+          "admin" => %{},
+          "recovery" => %{
+            "gateway" => %{}
+          }
         }
       },
       "origins" => %{

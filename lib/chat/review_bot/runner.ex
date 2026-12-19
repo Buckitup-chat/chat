@@ -2,14 +2,24 @@ defmodule Chat.ReviewBot.Runner do
   @moduledoc """
   Starts and stops bot `Worker`s: with the origin's key (sandbox pages) or with
   the bot's identity sent by its origin (`POST /r/api/bot/start`).
+
+  A started bot's identity and auth token are kept in `AdminDb` (node-local, never
+  synced), so `restore/0` starts it again after a server restart. Kept as is, like
+  `:pq_server_identity`: the server holds a running bot's keys either way.
   """
 
+  use Toolbox.OriginLog
+
+  alias Chat.AdminDb
   alias Chat.Data.OriginBot
   alias Chat.ReviewBot.BinderQueries
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Worker
 
   @supervisor Chat.ReviewBot.WorkerSupervisor
+  # {:review_bot, hash} keys sort after {:review_bot, 0} and before {:"review_bot\0", 0}
+  @kept_from {:review_bot, 0}
+  @kept_to {:"review_bot\0", 0}
 
   @doc "The bot's `origin_bots` row, unless missing or soft-deleted."
   def fetch_live_bot(bot_hash) do
@@ -46,25 +56,60 @@ defmodule Chat.ReviewBot.Runner do
     end
   end
 
+  @doc "Stops the bot; it does not start again after a restart."
   def stop(bot_hash) do
+    forget(bot_hash)
+
     case Worker.whereis(bot_hash) do
       nil -> {:error, :not_running}
       pid -> DynamicSupervisor.terminate_child(@supervisor, pid)
     end
   end
 
-  defp start(bot, identity, auth_token) do
-    DynamicSupervisor.start_child(
-      @supervisor,
-      {Worker,
-       %{
-         bot_hash: bot.bot_hash,
-         origin_hash: bot.origin_hash,
-         identity: identity,
-         auth_token: auth_token
-       }}
-    )
+  @doc "Drops the bot's kept keys, e.g. once its `origin_bots` row is soft-deleted."
+  def forget(bot_hash), do: AdminDb.delete(kept_key(bot_hash))
+
+  @doc """
+  At boot: starts every kept bot whose `origin_bots` row is live, drops the keys of
+  the rest. Logs counts only.
+  """
+  def restore do
+    @kept_from
+    |> AdminDb.values(@kept_to)
+    |> Enum.map(&restore_kept/1)
+    |> Enum.frequencies()
+    |> then(&log("Review bots restored: #{inspect(&1)}", :info))
   end
+
+  defp restore_kept(%{bot_hash: bot_hash} = kept) do
+    with {:ok, bot} <- fetch_live_bot(bot_hash),
+         {:ok, _pid} <- start(bot, kept.identity, kept.auth_token) do
+      :started
+    else
+      {:error, reason} when reason in [:bot_not_found, :bot_deleted] ->
+        forget(bot_hash)
+        :dropped
+
+      _ ->
+        :failed
+    end
+  end
+
+  defp start(bot, identity, auth_token) do
+    init_arg = %{
+      bot_hash: bot.bot_hash,
+      origin_hash: bot.origin_hash,
+      identity: identity,
+      auth_token: auth_token
+    }
+
+    with {:ok, _pid} = started <- DynamicSupervisor.start_child(@supervisor, {Worker, init_arg}) do
+      AdminDb.put(kept_key(bot.bot_hash), init_arg)
+      started
+    end
+  end
+
+  defp kept_key(bot_hash), do: {:review_bot, bot_hash}
 
   defp verify_origin_pop(origin_hash, %{challenge: challenge, signature: signature}) do
     with %{sign_pkey: sign_pkey} <- BinderQueries.get_card(origin_hash),

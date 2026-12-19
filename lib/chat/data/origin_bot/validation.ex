@@ -5,7 +5,9 @@ defmodule Chat.Data.OriginBot.Validation do
   alias Chat.Data.Schemas.OriginBot
   alias Chat.Data.User, as: UserData
   alias Chat.Data.User.Validation, as: UserValidation
+  alias Chat.ReviewBot.Runner
   alias EnigmaPq
+  alias Phoenix.Sync.Writer
   alias Phoenix.Sync.Writer.Operation
 
   def validate_origin_bot_insert(bot_struct) do
@@ -49,6 +51,21 @@ defmodule Chat.Data.OriginBot.Validation do
         |> OriginBot.update_changeset(changes)
         |> validate_update_signature()
         |> UserValidation.validate_timestamp_newer_than_existing()
+    end
+  end
+
+  # A soft-deleted bot does not start again after a server restart
+  def origin_bot_post_apply_forget(multi, changeset, context) do
+    case Ecto.Changeset.get_field(changeset, :deleted_flag) do
+      true ->
+        bot_hash = Ecto.Changeset.get_field(changeset, :bot_hash)
+
+        Ecto.Multi.run(multi, Writer.operation_name(context, :forget_bot), fn _repo, _changes ->
+          {:ok, Runner.forget(bot_hash)}
+        end)
+
+      _ ->
+        multi
     end
   end
 

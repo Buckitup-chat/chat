@@ -11,6 +11,7 @@ defmodule ChatWeb.ReviewBotStartTest do
   alias Chat.Data.User
   alias Chat.Repo
   alias Chat.ReviewBot.Identity
+  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.Worker
   alias Phoenix.Sync.Sandbox
 
@@ -20,8 +21,9 @@ defmodule ChatWeb.ReviewBotStartTest do
     :ets.delete_all_objects(:buckitup_deferred_records)
     start_bot_registry!()
 
-    setup_origin_with_bot()
-    |> Map.put(:conn, Sandbox.init_test_session(conn, Chat.Repo))
+    ctx = setup_origin_with_bot()
+    on_exit(fn -> Runner.forget(ctx.bot_hash) end)
+    Map.put(ctx, :conn, Sandbox.init_test_session(conn, Chat.Repo))
   end
 
   test "starts the bot with the given bearer token", ctx do

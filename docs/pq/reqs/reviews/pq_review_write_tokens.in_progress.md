@@ -103,6 +103,8 @@ The bot runs **on the origin identity's device** (or Nerves hardware), not on th
 
 Such a bot runs **inside the server's BEAM**: the server holds its secret keys in memory while it runs (as the sandbox start path always did).
 
+**After a server restart.** A bot started on the server (either path, `Runner`) has its identity and auth token kept in the node-local `AdminDb` under `{:review_bot, bot_hash}` — stored as is, like the server's own PQ identity, never synced. At boot, once the repo answers, `Runner.restore/0` starts every kept bot whose `origin_bots` row is live and drops the keys of the rest; it logs counts only. Stopping a bot (`Runner.stop/1`: the sandbox's Stop and Revoke) or soft-deleting its `origin_bots` row (ingest or peer sync) drops its kept keys; a soft-delete alone does not stop a bot already running.
+
 ### Vouch chain
 
 The origin identity vouches the review bot in both trees — origin scope for review authorization, device scope for write access to the shapes the reviewer will need:
@@ -557,7 +559,7 @@ The `review_token_ttl_days` setting (also in `origin_settings`) controls the sof
 
     Soft-delete span is configurable per origin via `origin_settings` key `review_token_ttl_days` (default: 7).
 
-12. ~~**Bot runtime location.**~~ — resolved. The bot runs on the device. The origin stores the bot's secret keys in `origin_bots` — `secret_b64` (KEM ciphertext) + `encrypted_identity_b64` (AES-GCM blob), decryptable only with the origin's `crypt_skey`. On device startup, the origin decapsulates, derives the wrap key, and decrypts the bot identity to start `ReviewBotWorker`. The bot keeps keys in memory while running. The server never sees secret keys in cleartext. *Amended:* on a hosted server the origin may start its bot there (`POST /r/api/bot/start`); that bot runs in the server's BEAM and the server holds its keys while it runs.
+12. ~~**Bot runtime location.**~~ — resolved. The bot runs on the device. The origin stores the bot's secret keys in `origin_bots` — `secret_b64` (KEM ciphertext) + `encrypted_identity_b64` (AES-GCM blob), decryptable only with the origin's `crypt_skey`. On device startup, the origin decapsulates, derives the wrap key, and decrypts the bot identity to start `ReviewBotWorker`. The bot keeps keys in memory while running. The server never sees secret keys in cleartext. *Amended:* on a hosted server the origin may start its bot there (`POST /r/api/bot/start`); that bot runs in the server's BEAM and the server holds its keys while it runs, and keeps them in `AdminDb` to start it again after a restart.
 
 13. ~~**Where the nonce lives.**~~ — resolved. Key rows by `nonce_hash = H(nonce)` and keep the nonce encrypted for the bot in `nonce_enc_b64` (see [Nonce secrecy](#nonce-secrecy)). Rejected alternatives:
     - **Plain hash only** — rejected: links are not recoverable after issue. If the create response never reaches a client (crash, restart), the token is lost; the admin UI cannot re-show a QR.

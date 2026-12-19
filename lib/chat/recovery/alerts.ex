@@ -11,6 +11,7 @@ defmodule Chat.Recovery.Alerts do
   alias Chat.Recovery.ReadApi.Secret
 
   @types ~w(RECOVERY_STARTED QUORUM_REACHED)
+  @live_states [:voting, :time_lock, :window]
 
   @type type :: String.t()
   @type event :: %{
@@ -33,24 +34,25 @@ defmodule Chat.Recovery.Alerts do
   end
 
   @doc """
-  Whether the secret's round may alert at `now` (unix seconds): state `Voting`
-  or `TimeLock`, and its `expiresAt`, once set, not passed. A round that is
-  over alerts nothing, also when its events are read days later.
+  Whether the secret's round may alert at `now` (unix seconds): state `Voting`,
+  `TimeLock` or `Window`, where the owner's cancel still closes the recipient's
+  access. A round that is over alerts nothing, also when its events are read
+  days later.
   """
   @spec live?(Secret.t(), integer()) :: boolean()
-  def live?(secret, now) do
-    Secret.round_state(secret, now) in [:voting, :time_lock] and
-      (secret.expires_at == 0 or now < secret.expires_at)
-  end
+  def live?(secret, now), do: Secret.round_state(secret, now) in @live_states
 
   @doc """
   The alerts of `secret` at `now`: one per event of its live round, none for a
-  round that is not live. Times not known yet (no quorum) are `nil`.
+  round that is not live. In the window `QUORUM_REACHED` carries an
+  `executeAfter` already passed. Times not known yet (no quorum) are `nil`.
   """
   @spec of_secret(Secret.t(), pos_integer(), String.t(), integer()) :: [map()]
   def of_secret(secret, chain_id, contract, now) do
-    if live?(secret, now) do
-      secret
+    state = Secret.round_state(secret, now)
+
+    if state in @live_states do
+      state
       |> types()
       |> Enum.map(&row(secret, chain_id, String.downcase(contract), &1))
     else
@@ -58,12 +60,9 @@ defmodule Chat.Recovery.Alerts do
     end
   end
 
-  # The quorum sets the round's times; before it only the start happened
-  defp types(secret) do
-    if secret.execute_after == 0,
-      do: ["RECOVERY_STARTED"],
-      else: @types
-  end
+  # The quorum ends voting; before it only the start happened
+  defp types(:voting), do: ["RECOVERY_STARTED"]
+  defp types(_after_quorum), do: @types
 
   defp row(secret, chain_id, contract, type) do
     event = %{

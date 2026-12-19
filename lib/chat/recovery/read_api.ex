@@ -42,13 +42,11 @@ defmodule Chat.Recovery.ReadApi do
   @spec secrets(String.t()) :: {:ok, [map()]} | error()
   def secrets(owner) do
     with {:ok, repo, contracts} <- index() do
-      # A transaction mined again after a reorg may have left its old event too
-      ids = repo |> Events.secret_ids(contracts, normalize(owner)) |> Enum.uniq()
-      events = Events.of_secrets(repo, contracts, ids)
       now = TimeKeeper.now_unix()
 
-      ids
-      |> Enum.map(&(events[&1] |> Secret.project() |> View.secret(contracts.chain_id, now)))
+      repo
+      |> owned_secrets(contracts, owner)
+      |> Enum.map(&View.secret(&1, contracts.chain_id, now))
       |> then(&{:ok, &1})
     end
   end
@@ -57,17 +55,12 @@ defmodule Chat.Recovery.ReadApi do
   @spec alerts(String.t()) :: {:ok, [map()]} | error()
   def alerts(owner) do
     with {:ok, repo, contracts} <- index() do
-      ids = repo |> Events.secret_ids(contracts, normalize(owner)) |> Enum.uniq()
-      events = Events.of_secrets(repo, contracts, ids)
       now = TimeKeeper.now_unix()
       %{chain_id: chain_id, secret_recovery_address: contract} = contracts
 
-      ids
-      |> Enum.flat_map(
-        &(events[&1]
-          |> Secret.project()
-          |> Alerts.of_secret(chain_id, contract, now))
-      )
+      repo
+      |> owned_secrets(contracts, owner)
+      |> Enum.flat_map(&Alerts.of_secret(&1, chain_id, contract, now))
       |> then(&{:ok, &1})
     end
   end
@@ -259,6 +252,20 @@ defmodule Chat.Recovery.ReadApi do
     else
       nil -> {:error, :not_configured}
     end
+  end
+
+  # The secrets `owner` added and still owns, projected from their events
+  defp owned_secrets(repo, contracts, owner) do
+    owner = normalize(owner)
+    # A transaction mined again after a reorg may have left its old event too
+    ids = repo |> Events.secret_ids(contracts, owner) |> Enum.uniq()
+    events = Events.of_secrets(repo, contracts, ids)
+
+    ids
+    |> Enum.map(&Secret.project(events[&1]))
+    # The contract hashes the owner into the id and refuses a duplicate id, so
+    # this drops nothing but a reorg leftover: a check, not a rule
+    |> Enum.filter(&(&1.owner == owner))
   end
 
   # Hex is indexed in lowercase

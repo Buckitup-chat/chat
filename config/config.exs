@@ -61,7 +61,7 @@ config :phoenix, :json_library, Jason
 # ingest mutations); without this, logging a single chunk serializes ~5.5 MB
 # of base64 through the Logger. Pairs with `log: false` on the chunk inserts
 # in Chat.Data.File.
-config :phoenix, :filter_parameters, ["password", "data_b64"]
+config :phoenix, :filter_parameters, ["password", "data_b64", "sig"]
 
 # Timezone config
 config :tzdata, :autoupdate, :disabled

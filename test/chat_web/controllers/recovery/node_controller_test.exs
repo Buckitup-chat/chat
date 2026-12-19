@@ -3,6 +3,10 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase, async: false
+
+  import Chat.Test.RecoveryDepositFixtures,
+    only: [deposit_request: 2, deposit_request: 4, stub_secret: 1]
+
   import Chat.Test.RecoveryNodeFixtures
   import Chat.Test.RecoveryReleaseFixtures
   import Support.Rewire
@@ -16,7 +20,8 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
     def call(_op, _args), do: {:error, :not_running, :offline}
   end
 
-  rewire(Custodian.Release, [{Custodian.Store, RaisingStoreMock}, as: StoreDownRelease])
+  rewire(Custodian.Request, [{Custodian.Store, RaisingStoreMock}, as: StoreDownRequest])
+  rewire(Custodian.Release, [{Custodian.Request, StoreDownRequest}, as: StoreDownRelease])
   rewire(Custodian.Release, [{Custodian.Holdings, RaisingHoldingsMock}, as: HoldingsDownRelease])
 
   defmodule StoreDownMock do
@@ -80,9 +85,52 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
                conn |> get("/recovery/node/health") |> json_response(200)
     end
 
-    test "a deposit answers 501 until it is built", %{conn: conn} do
-      assert %{"error" => "not_implemented"} ==
-               conn |> post("/recovery/node/shares") |> json_response(501)
+    test "a deposit is held, and its refusals answer 400, 401, 409 and 503", %{conn: conn} do
+      owner = wallet()
+      id = secret_id()
+
+      stub_secret(owner: owner)
+      assert %{"ok" => true, "staged" => false} = post_deposit(conn, owner, id, 200)
+      assert %{"version" => 1} == conn |> get("/recovery/node/shares/#{id}") |> json_response(200)
+
+      assert %{"error" => "owner_mismatch"} == post_deposit(conn, wallet(), id, 401)
+
+      stub_secret(owner: owner, round_state: 2)
+      assert %{"error" => "recovery_in_progress"} == post_deposit(conn, owner, id, 409)
+
+      foreign = deposit_request(owner, id, "s", %{share_ecies: "00"})
+
+      assert %{"error" => "undecryptable"} ==
+               conn |> post("/recovery/node/shares", foreign) |> json_response(400)
+
+      stub_secret(head: rpc_down())
+
+      assert %{"error" => "not_running", "reason" => "chain_unreachable"} ==
+               post_deposit(conn, owner, id, 503)
+    end
+
+    test "a deposit nonce spent before the node stops is refused after it", %{conn: conn} do
+      owner = wallet()
+      id = secret_id()
+      stub_secret(owner: owner)
+      request = deposit_request(owner, id)
+
+      conn |> post("/recovery/node/shares", request) |> json_response(200)
+
+      stop_supervised!(Custodian.Supervisor)
+      start_supervised!(Custodian.Supervisor)
+      await_node()
+
+      assert %{"error" => "nonce_used"} ==
+               conn |> post("/recovery/node/shares", request) |> json_response(401)
+    end
+
+    test "a claim over the caps on staged claims answers 429", %{conn: conn} do
+      id = secret_id()
+      stub_secret(owner: nil)
+      for _ <- 1..8, do: stage_share(id, wallet())
+
+      assert %{"error" => "too_many_claims"} == post_deposit(conn, wallet(), id, 429)
     end
 
     test "a holding check answers the version, 404 for none and 400 for a bad id", %{conn: conn} do
@@ -132,6 +180,12 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   end
 
   # Helpers
+
+  defp post_deposit(conn, depositor, id, status) do
+    conn
+    |> post("/recovery/node/shares", deposit_request(depositor, id))
+    |> json_response(status)
+  end
 
   defp post_release(conn, candidate, id, status) do
     conn

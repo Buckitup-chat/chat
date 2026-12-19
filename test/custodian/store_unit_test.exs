@@ -9,6 +9,7 @@ defmodule Custodian.StoreUnitTest do
   use Chat.Test.PgPairCase, mode: :sandbox, async: false
 
   import Chat.Test.RecoveryNodeFixtures
+  import Ecto.Query, only: [from: 2]
 
   alias Chat.Repo
   alias Chat.Storage.Unit
@@ -35,11 +36,12 @@ defmodule Custodian.StoreUnitTest do
   test "shares and nonces go to the internal unit and come from it", %{unit_a: unit} do
     switch_default(unit)
 
-    :ok = Store.put(@secret_id, 1, "aa", @owner)
+    :ok = Store.put(@secret_id, 1, "aa", @owner, {"n0", TimeKeeper.now_unix()})
     :ok = Store.claim_nonce("n1", TimeKeeper.now_unix())
 
     assert [%Share{version: 1}] = Repo.all(Share)
-    assert [%Nonce{nonce: "n1"}] = Repo.all(Nonce)
+    # credo:disable-for-next-line OeditusCredo.Check.Warning.MissingPreload
+    assert ["n0", "n1"] == from(n in Nonce, select: n.nonce, order_by: n.nonce) |> Repo.all()
     assert [] == UnitARepo.all(Share)
     assert [] == UnitARepo.all(Nonce)
     assert %Share{share_ecies: "aa"} = Store.holding(@secret_id)
@@ -54,11 +56,11 @@ defmodule Custodian.StoreUnitTest do
   end
 
   test "a share is held after a switch, and after switching back", %{unit_a: unit} do
-    :ok = Store.put(@secret_id, 1, "aa", @owner)
+    :ok = Store.put(@secret_id, 1, "aa", @owner, fresh_nonce())
 
     switch_default(unit)
     assert %Share{version: 1} = Store.holding(@secret_id)
-    :ok = Store.put(@secret_id, 2, "bb", @owner)
+    :ok = Store.put(@secret_id, 2, "bb", @owner, fresh_nonce())
 
     switch_default(Unit.internal())
     assert %Share{version: 2} = Store.holding(@secret_id)
@@ -80,7 +82,7 @@ defmodule Custodian.StoreUnitTest do
       Store.check_format()
     end
 
-    :ok = Store.put(@secret_id, 1, "aa", @owner)
+    :ok = Store.put(@secret_id, 1, "aa", @owner, fresh_nonce())
     start_supervised!({Custodian.Supervisor, check_format: check_format})
     await_node()
     assert {:ok, %{secrets: 1} = health} = Custodian.call(:health)

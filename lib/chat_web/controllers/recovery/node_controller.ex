@@ -12,8 +12,18 @@ defmodule ChatWeb.Recovery.NodeController do
 
   use ChatWeb, :controller
 
-  # A release request that does not prove its recipient, now and once
-  @unauthenticated [:stale, :future, :invalid_signature, :recipient_mismatch, :nonce_used]
+  # A signed request that does not prove its signer, now and once
+  @unauthenticated [
+    :stale,
+    :future,
+    :invalid_signature,
+    :recipient_mismatch,
+    :owner_mismatch,
+    :nonce_used
+  ]
+
+  # A deposit the secret's state or the node's holding does not take now
+  @conflict [:not_newer, :stale_version, :recovery_in_progress, :unknown_round_state, :revoked]
 
   def health(conn, _params), do: run(conn, :health)
   def info(conn, _params), do: run(conn, :info)
@@ -29,7 +39,6 @@ defmodule ChatWeb.Recovery.NodeController do
         {:ok, answer} -> {200, answer}
         {:error, :not_running, reason} -> {503, %{error: "not_running", reason: reason}}
         {:error, :refused, reason} -> {refusal_status(reason), %{error: reason}}
-        {:error, :not_implemented} -> {501, %{error: "not_implemented"}}
       end
 
     conn
@@ -40,12 +49,14 @@ defmodule ChatWeb.Recovery.NodeController do
   defp refusal_status(reason) do
     case reason do
       _ when reason in [:not_owner, :bad_signature, :not_allowed] -> 403
-      :not_newer -> 409
+      _ when reason in @conflict -> 409
       # Well formed and signed, but this host's clock says otherwise
       :issued_in_future -> 422
-      _ when reason in [:malformed, :invalid_url, :foreign_gateway] -> 400
+      _ when reason in [:malformed, :undecryptable, :invalid_url, :foreign_gateway] -> 400
+      :too_large -> 413
       _ when reason in @unauthenticated -> 401
       :not_held -> 404
+      :too_many_claims -> 429
       :chain_bad_answer -> 502
     end
   end

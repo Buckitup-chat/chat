@@ -11,6 +11,7 @@ defmodule Custodian do
 
   alias Chat.Recovery.Connectivity
   alias Custodian.Api
+  alias Custodian.Deposit
   alias Custodian.Endorsement
   alias Custodian.Release
   alias Custodian.Runner
@@ -36,9 +37,10 @@ defmodule Custodian do
   - `:starting`: it is endorsed and online, and not up yet, for example while
     the migrations of its store have not run.
 
-  A running node answers the same way when it cannot answer a release or a
-  holding check now: `:chain_unreachable` or `:store_unavailable` (a stopped
-  Postgres or a full disk). Its refusals are `Custodian.Release.refusal/0`.
+  A running node answers the same way when it cannot answer a deposit, a
+  release or a holding check now: `:chain_unreachable` or `:store_unavailable`
+  (a stopped Postgres or a full disk). Its refusals are
+  `Custodian.Deposit.refusal/0` and `Custodian.Release.refusal/0`.
 
   `:draft` and `:endorse` need no running node: they are how one comes to run.
   `:info` of a node that only lacks its endorsement answers the descriptor
@@ -47,8 +49,7 @@ defmodule Custodian do
   @spec call(op(), map()) ::
           {:ok, map()}
           | {:error, :not_running, reason()}
-          | {:error, :refused, Endorsement.refusal() | Release.refusal()}
-          | {:error, :not_implemented}
+          | {:error, :refused, Endorsement.refusal() | Deposit.refusal() | Release.refusal()}
   def call(op, args \\ %{}) do
     case op do
       :draft -> draft()

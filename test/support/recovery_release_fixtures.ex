@@ -12,6 +12,7 @@ defmodule Chat.Test.RecoveryReleaseFixtures do
   alias Chat.Recovery.Eth.Abi.Definitions
   alias Chat.Recovery.Eth.Personal
   alias Chat.Test.RecoveryChain
+  alias Chat.Test.RecoveryNodeFixtures
   alias Chat.TimeKeeper
   alias Custodian.KeyStore
   alias Custodian.Release
@@ -71,7 +72,8 @@ defmodule Chat.Test.RecoveryReleaseFixtures do
         secret_id,
         version,
         Ecies.encrypt(share, KeyStore.AdminDb.public_key()),
-        owner.address
+        owner.address,
+        RecoveryNodeFixtures.fresh_nonce()
       )
   end
 
@@ -82,7 +84,8 @@ defmodule Chat.Test.RecoveryReleaseFixtures do
         secret_id,
         version,
         Ecies.encrypt(share, KeyStore.AdminDb.public_key()),
-        depositor.address
+        depositor.address,
+        RecoveryNodeFixtures.fresh_nonce()
       )
   end
 

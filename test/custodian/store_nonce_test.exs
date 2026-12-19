@@ -2,16 +2,15 @@ defmodule Custodian.StoreNonceTest do
   # Moves the global TimeKeeper offset
   use ChatWeb.DataCase, async: false
 
+  import Chat.Test.TimeKeeperHelpers
+
   alias Chat.TimeKeeper
   alias Custodian.Store
   alias Custodian.Store.Nonce
 
   @window 300
 
-  setup do
-    saved = TimeKeeper.monotonic_offset()
-    on_exit(fn -> set_offset(saved) end)
-  end
+  setup :keep_time
 
   test "a nonce is spent once, and the row is what remembers it" do
     ts = TimeKeeper.now_unix()
@@ -92,7 +91,4 @@ defmodule Custodian.StoreNonceTest do
       assert {:error, :used} = Store.claim_nonce("first", now - @window + 10)
     end
   end
-
-  defp set_time(unix), do: unix |> TimeKeeper.monotonic_offset() |> set_offset()
-  defp set_offset(offset), do: :persistent_term.put({TimeKeeper, :offset}, offset)
 end

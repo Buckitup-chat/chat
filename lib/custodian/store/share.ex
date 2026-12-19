@@ -18,7 +18,8 @@ defmodule Custodian.Store.Share do
     field(:depositor, :string, primary_key: true)
     field(:version, :integer)
     field(:share_ecies, :string)
-    # Informational: no logic reads it
+    # A staged claim's age: `Custodian.Store.sweep_claims/0` drops it after a
+    # day. A repost keeps it, so reposting does not extend a claim's life.
     field(:inserted_at, :utc_datetime)
   end
 

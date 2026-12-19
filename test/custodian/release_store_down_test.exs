@@ -18,8 +18,10 @@ defmodule Custodian.ReleaseStoreDownTest do
   alias Custodian.KeyStore
   alias Custodian.Release
 
-  rewire(Release, [{Custodian.Store, RaisingStoreMock}, as: RaisingStoreRelease])
-  rewire(Release, [{Custodian.Store, ExitingStoreMock}, as: ExitingStoreRelease])
+  rewire(Custodian.Request, [{Custodian.Store, RaisingStoreMock}, as: RaisingStoreRequest])
+  rewire(Custodian.Request, [{Custodian.Store, ExitingStoreMock}, as: ExitingStoreRequest])
+  rewire(Release, [{Custodian.Request, RaisingStoreRequest}, as: RaisingStoreRelease])
+  rewire(Release, [{Custodian.Request, ExitingStoreRequest}, as: ExitingStoreRelease])
   rewire(Release, [{Custodian.Holdings, RaisingHoldingsMock}, as: RaisingHoldingsRelease])
   rewire(Release, [{Custodian.Holdings, ExitingHoldingsMock}, as: ExitingHoldingsRelease])
 

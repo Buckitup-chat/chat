@@ -647,7 +647,9 @@ server.
 ### Only live rounds alert
 
 An event alerts only while its round is still live at sending time: state
-`Voting` or `TimeLock`, and `expiresAt` not passed. An indexer catching up
+`Voting`, `TimeLock` or `Window`. The window still counts: while it is open,
+the owner's cancel still takes the recipient's decrypt right away (a share
+already decrypted stays decrypted). An indexer catching up
 from `START_BLOCK`, or a device back online after days, re-reads old events
 and sends nothing for rounds that are over. A false alarm on the veto path
 trains owners to ignore the real one.
@@ -657,7 +659,7 @@ trains owners to ignore the real one.
 Alerts for the app are derived from the index, not from subscriptions:
 - `GET /recovery/api/alerts?wallet=&ts=&sig=` (proof by the owner key, as the current
   notifications read) returns one row per live `event_id` on secrets owned by
-  `wallet`, with `chainId`, `contract`, `secretId`, `round`, `type`,
+  `wallet`, with `eventId`, `chainId`, `contract`, `secretId`, `round`, `type`,
   `executeAfter` and `expiresAt`;
 - every indexing server returns the same rows for the same blocks, whether or
   not the owner subscribed there;

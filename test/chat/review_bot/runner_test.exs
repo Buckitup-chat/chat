@@ -3,7 +3,7 @@ defmodule Chat.ReviewBot.RunnerTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.ReviewBotFixtures,
-    only: [auth_token: 0, setup_origin_with_bot: 0, start_bot_registry!: 0]
+    only: [auth_token: 0, setup_origin_with_bot: 0, start_bot_registry!: 0, stop_bot!: 1]
 
   import Chat.Test.ReviewFixtures, only: [sign_with_hash: 3]
   import ChatWeb.LiveTestHelpers, only: [wait_until: 3]
@@ -27,7 +27,7 @@ defmodule Chat.ReviewBot.RunnerTest do
   end
 
   test "a started bot's keys are kept", ctx do
-    {:ok, _pid} = start!(ctx)
+    start!(ctx)
 
     assert %{bot_hash: bot_hash, identity: identity, auth_token: token} = kept(ctx)
     assert bot_hash == ctx.bot_hash
@@ -36,8 +36,8 @@ defmodule Chat.ReviewBot.RunnerTest do
   end
 
   test "restore starts a kept bot again", ctx do
-    {:ok, pid} = start!(ctx)
-    crash!(ctx, pid)
+    start!(ctx)
+    crash!(ctx)
 
     Runner.restore()
 
@@ -46,8 +46,8 @@ defmodule Chat.ReviewBot.RunnerTest do
   end
 
   test "restore drops a deleted bot and does not start it", ctx do
-    {:ok, pid} = start!(ctx)
-    crash!(ctx, pid)
+    start!(ctx)
+    crash!(ctx)
 
     from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash)
     |> Repo.update_all(set: [deleted_flag: true])
@@ -59,7 +59,7 @@ defmodule Chat.ReviewBot.RunnerTest do
   end
 
   test "stop forgets the bot", ctx do
-    {:ok, _pid} = start!(ctx)
+    start!(ctx)
 
     Runner.stop(ctx.bot_hash)
 
@@ -67,7 +67,7 @@ defmodule Chat.ReviewBot.RunnerTest do
   end
 
   test "an ingested tombstone of the bot's row forgets it", ctx do
-    {:ok, _pid} = start!(ctx)
+    start!(ctx)
 
     assert {:ok, _txid, _changes} =
              Ingest.apply([tombstone(ctx)], Ingest.self_pop(ctx.origin_identity.sign_skey))
@@ -77,7 +77,7 @@ defmodule Chat.ReviewBot.RunnerTest do
   end
 
   test "a tombstone from a peer forgets it", ctx do
-    {:ok, _pid} = start!(ctx)
+    start!(ctx)
 
     assert {:ok, _} = ShapeWriter.write(:origin_bot, :update, signed_tombstone(ctx))
 
@@ -95,13 +95,12 @@ defmodule Chat.ReviewBot.RunnerTest do
     }
 
     {:ok, :started} = Runner.start_by_origin(bot, ctx.bot_identity, auth_token(), pop)
-    {:ok, Worker.whereis(ctx.bot_hash)}
   end
 
   # Like a server restart: the Worker is gone, its kept keys are not
   # (`Runner.stop/1` would drop them)
-  defp crash!(ctx, pid) do
-    DynamicSupervisor.terminate_child(Chat.ReviewBot.WorkerSupervisor, pid)
+  defp crash!(ctx) do
+    stop_bot!(ctx.bot_hash)
     :ok = wait_until(fn -> not Worker.running?(ctx.bot_hash) end, "bot stopped", interval: 10)
   end
 

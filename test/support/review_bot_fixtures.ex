@@ -230,7 +230,7 @@ defmodule Chat.Test.ReviewBotFixtures do
 
   def b64(bin), do: Base.encode64(bin, padding: false)
 
-  defp upsert_vouch!(issuer_identity, issuer_hash, subject_hash, kind) do
+  def upsert_vouch!(issuer_identity, issuer_hash, subject_hash, kind) do
     {:ok, _} =
       %VouchToken{
         kind: kind,

@@ -37,19 +37,22 @@ defmodule Chat.ReviewBot.RowBuilder do
     |> build_vouch(origin_hash, bot_hash, origin_sign_skey)
   end
 
-  @device_vouch_shapes [
-    :review_write_token,
+  # Passed on to a guest at bind (`TokenBinder`): review shapes, plus what a guest
+  # needs to message the venue and keep a vault
+  @guest_shapes [
     :review,
     :review_password_candidate,
     :review_post_right_candidate,
     :review_revoke_right_candidate,
     :review_list,
-    :review_public_passwords,
-    # passed on to guests at bind, see `TokenBinder`
     :dialog_keys,
     :dialog_messages,
     :user_storage
   ]
+
+  @device_vouch_shapes [:review_write_token, :review_public_passwords | @guest_shapes]
+
+  def guest_shapes, do: @guest_shapes
 
   def device_vouches(owner_hash, owner_sign_skey, bot_hash, device_sn) do
     Enum.map(@device_vouch_shapes, fn shape ->

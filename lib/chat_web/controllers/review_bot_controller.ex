@@ -8,8 +8,8 @@ defmodule ChatWeb.ReviewBotController do
 
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Runner
-  alias ChatWeb.RateLimiter
   alias ChatWeb.Utils.IngestPop
+  alias ChatWeb.Utils.RateLimited
 
   @start_errors %{
     bot_not_found: {:not_found, "Bot not found"},
@@ -24,17 +24,14 @@ defmodule ChatWeb.ReviewBotController do
       when is_binary(bot_hash) and is_binary(identity_b64) do
     with {:ok, auth_token} <- fetch_auth_token(params),
          {:ok, bot} <- Runner.fetch_live_bot(bot_hash),
-         :ok <- check_rate_limit(bot.origin_hash),
+         :ok <- RateLimited.check({:bot_start, bot.origin_hash}),
          {:ok, pop_context} <- IngestPop.context(params),
          {:ok, identity} <- decode_identity(identity_b64),
          {:ok, status} <- Runner.start_by_origin(bot, identity, auth_token, pop_context) do
       json(conn, %{bot_hash: bot_hash, status: status})
     else
       {:error, {:rate_limited, retry_after}} ->
-        conn
-        |> put_resp_header("retry-after", Integer.to_string(retry_after))
-        |> put_status(:too_many_requests)
-        |> json(%{error: "Too many requests"})
+        RateLimited.too_many_requests(conn, retry_after)
 
       {:error, {:unauthorized, msg}} ->
         conn |> put_status(:unauthorized) |> json(%{error: msg})
@@ -47,13 +44,6 @@ defmodule ChatWeb.ReviewBotController do
 
   def start(conn, _params) do
     conn |> put_status(:bad_request) |> json(%{error: "bot_hash and identity_b64 are required"})
-  end
-
-  defp check_rate_limit(origin_hash) do
-    case RateLimiter.check({:bot_start, origin_hash}) do
-      :ok -> :ok
-      {:error, retry_after} -> {:error, {:rate_limited, retry_after}}
-    end
   end
 
   defp fetch_auth_token(params) do

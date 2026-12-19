@@ -4,7 +4,6 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.ReviewBot do
   use Phoenix.Component
 
   alias Chat.Proto.Shortcode
-  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.Worker
 
   def render_bot_section(assigns) do
@@ -122,9 +121,6 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.ReviewBot do
     <% end %>
     """
   end
-
-  defdelegate decrypt_and_start(bot, origin_crypt_skey), to: Runner
-  defdelegate stop(bot_hash), to: Runner
 
   defp bot_status_label(bot) do
     cond do

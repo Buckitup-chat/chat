@@ -83,7 +83,7 @@ defmodule Chat.ReviewBot.Runner do
 
   defp restore_kept(%{bot_hash: bot_hash} = kept) do
     with {:ok, bot} <- fetch_live_bot(bot_hash),
-         {:ok, _pid} <- start(bot, kept.identity, kept.auth_token) do
+         {:ok, _pid} <- start_worker(%{kept | origin_hash: bot.origin_hash}) do
       :started
     else
       {:error, reason} when reason in [:bot_not_found, :bot_deleted] ->
@@ -103,11 +103,13 @@ defmodule Chat.ReviewBot.Runner do
       auth_token: auth_token
     }
 
-    with {:ok, _pid} = started <- DynamicSupervisor.start_child(@supervisor, {Worker, init_arg}) do
+    with {:ok, _pid} = started <- start_worker(init_arg) do
       AdminDb.put(kept_key(bot.bot_hash), init_arg)
       started
     end
   end
+
+  defp start_worker(init_arg), do: DynamicSupervisor.start_child(@supervisor, {Worker, init_arg})
 
   defp kept_key(bot_hash), do: {:review_bot, bot_hash}
 

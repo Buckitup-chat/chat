@@ -12,10 +12,6 @@ defmodule Chat.ReviewBot.TokenBinder do
   alias Chat.ReviewBot.Worker
   alias Chat.TimeKeeper
 
-  # Review shapes, plus what a guest needs to message the venue and keep a vault
-  @review_shapes ~w(review review_password_candidate review_post_right_candidate review_revoke_right_candidate
-                    review_list dialog_keys dialog_messages user_storage)
-
   @doc """
   Binds `reviewer_hash` to the token behind `nonce`, returns `{:ok, bound_nonce}`.
 
@@ -87,8 +83,7 @@ defmodule Chat.ReviewBot.TokenBinder do
     device_id = DeviceId.id()
     prefix = "device.#{device_id}.storage.write"
 
-    case BinderQueries.scoped_vouch_exists?(bot_hash, prefix) or
-           BinderQueries.live_vouch_exists?(bot_hash, prefix) do
+    case BinderQueries.scoped_vouch_exists?(bot_hash, prefix) do
       true -> :ok
       false -> {:error, :no_bot_device_vouch}
     end
@@ -154,26 +149,19 @@ defmodule Chat.ReviewBot.TokenBinder do
     end
   end
 
+  # Device vouches are shared by every token the reviewer binds via this bot:
+  # only the kinds not held yet are signed
   defp build_vouch_mutations(bot, reviewer_hash, nonce_hash) do
-    origin_vouch =
-      build_vouch(bot, reviewer_hash, "origins.#{bot.origin_hash}.reviews.write.#{nonce_hash}")
-
     device_id = DeviceId.id()
 
-    device_vouches =
-      Enum.map(@review_shapes, fn shape ->
-        build_vouch(bot, reviewer_hash, "device.#{device_id}.storage.write.#{shape}")
-      end)
+    kinds = [
+      "origins.#{bot.origin_hash}.reviews.write.#{nonce_hash}"
+      | Enum.map(RowBuilder.guest_shapes(), &"device.#{device_id}.storage.write.#{&1}")
+    ]
 
-    [origin_vouch | device_vouches]
-    |> Enum.reject(&live_vouch?/1)
-  end
+    held = bot.bot_hash |> BinderQueries.live_vouch_kinds(reviewer_hash, kinds) |> MapSet.new()
 
-  # Device vouches are shared by every token the reviewer binds via this bot
-  defp live_vouch?(%{
-         "modified" => %{"kind" => kind, "issuer_hash" => issuer, "subject_hash" => subject}
-       }) do
-    match?(%{deleted_flag: false}, BinderQueries.get_vouch_token(kind, issuer, subject))
+    for kind <- kinds, not MapSet.member?(held, kind), do: build_vouch(bot, reviewer_hash, kind)
   end
 
   defp build_vouch(bot, reviewer_hash, kind) do

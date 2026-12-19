@@ -8,7 +8,13 @@ defmodule Chat.ReviewBot.TokenBinderTest do
   import Chat.Test.ReadGateHelpers, only: [identity_with_card: 1]
 
   import Chat.Test.ReviewBotFixtures,
-    only: [setup_origin_with_bot: 0, start_bot!: 1, start_bot_registry!: 0, stop_bot!: 1]
+    only: [
+      setup_origin_with_bot: 0,
+      start_bot!: 1,
+      start_bot_registry!: 0,
+      stop_bot!: 1,
+      upsert_vouch!: 4
+    ]
 
   import Chat.Test.ReviewFixtures, only: [sign_with_key: 2]
   import Ecto.Query
@@ -50,7 +56,10 @@ defmodule Chat.ReviewBot.TokenBinderTest do
 
       for shape <- ~w(dialog_keys dialog_messages user_storage review_list) do
         kind = "device.#{DeviceId.id()}.storage.write.#{shape}"
-        assert VouchTokenData.live_vouch_exists?(ctx.reviewer_card.user_hash, kind), shape
+
+        assert %{deleted_flag: false} =
+                 VouchTokenData.get_vouch_token(kind, ctx.bot_hash, ctx.reviewer_card.user_hash),
+               shape
       end
     end
 
@@ -214,27 +223,16 @@ defmodule Chat.ReviewBot.TokenBinderTest do
     test "a broad device vouch is enough", ctx do
       nonce = create!(ctx, order_hash())
       tombstone_vouches!(ctx.bot_hash, "device.%")
-      broad_device_vouch!(ctx)
+
+      upsert_vouch!(
+        ctx.owner,
+        ctx.owner_card.user_hash,
+        ctx.bot_hash,
+        "device.#{DeviceId.id()}.storage.write"
+      )
 
       assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
     end
-  end
-
-  defp broad_device_vouch!(ctx) do
-    owner_hash = ctx.owner_card.user_hash
-
-    {:ok, _} =
-      %VouchToken{
-        kind: "device.#{DeviceId.id()}.storage.write",
-        issuer_hash: owner_hash,
-        subject_hash: ctx.bot_hash,
-        owner_timestamp: System.os_time(:millisecond),
-        deleted_flag: false
-      }
-      |> sign_with_key(ctx.owner.sign_skey)
-      |> Map.from_struct()
-      |> then(&VouchToken.create_changeset(%VouchToken{}, &1))
-      |> VouchTokenData.upsert_vouch_token()
   end
 
   defp create!(ctx, order_hash \\ nil) do

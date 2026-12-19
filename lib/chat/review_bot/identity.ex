@@ -84,9 +84,13 @@ defmodule Chat.ReviewBot.Identity do
   # format makes every stored `nonce_enc_b64` undecryptable.
   def nonce_key(crypt_skey), do: EnigmaPq.hkdf_derive(crypt_skey, @nonce_salt, "nonce")
 
+  # Both halves: a signature for `sign_pkey`, a KEM round trip through `crypt_pkey`
   def matches_card?(identity, user_card) do
     probe = :crypto.strong_rand_bytes(32)
     signature = EnigmaPq.sign(probe, identity.sign_skey)
-    EnigmaPq.verify(probe, signature, user_card.sign_pkey)
+    {secret, encrypted} = EnigmaPq.kem_encrypt(probe, user_card.crypt_pkey, @origin_salt)
+
+    EnigmaPq.verify(probe, signature, user_card.sign_pkey) and
+      EnigmaPq.kem_decrypt(secret, encrypted, identity.crypt_skey, @origin_salt) == probe
   end
 end

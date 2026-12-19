@@ -11,6 +11,13 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   | device | `{"descriptor": {…}, "sig": "0x…"}`: registration |
   | device, once registered | `{"descriptor": {…}}`: a newer descriptor |
   | gateway | `{"ok": true}` or `{"error": reason}`, and then it closes |
+  | gateway, once registered | `{"req_id", "method", "path", "query", "body"}`: a forwarded request |
+  | device | `{"req_id", "status", "body"}`: its answer |
+
+  A forwarded request comes as `{:forward, reply_to, request, timeout}` from
+  `Chat.Recovery.Gateway.Forwarding`; the answer goes to `reply_to` as
+  `{reply_to, status, body}`. An answer later than `timeout`, or to no request
+  of this socket, is dropped.
 
   A socket that has not registered within `registration_timeout` is closed
   with `1008 timeout`. A registered tunnel silent for `idle_timeout` (any
@@ -39,6 +46,7 @@ defmodule Chat.Recovery.Gateway.Tunnel do
       Map.merge(opts, %{
         challenge: challenge,
         node_id: nil,
+        pending: %{},
         seen_at: now(),
         tunnels_ref: tunnels_ref
       })
@@ -57,12 +65,27 @@ defmodule Chat.Recovery.Gateway.Tunnel do
       {node_id, {:ok, %{"descriptor" => descriptor}}} when node_id != nil ->
         descriptor |> Registration.update(node_id, gateway(state)) |> accept(state)
 
+      {node_id, {:ok, %{"req_id" => req_id, "status" => status} = answer}}
+      when node_id != nil and status in 100..599 ->
+        {:ok, answer(state, req_id, status, answer["body"])}
+
       _ ->
         refuse(:malformed, state)
     end
   end
 
   def handle_in({_binary, opcode: :binary}, state), do: refuse(:malformed, state)
+
+  defp answer(state, req_id, status, body) do
+    case Map.pop(state.pending, req_id) do
+      {nil, _pending} ->
+        state
+
+      {reply_to, pending} ->
+        send(reply_to, {reply_to, status, body})
+        %{state | pending: pending}
+    end
+  end
 
   @impl true
   def handle_control(_ping_or_pong, state), do: {:ok, %{state | seen_at: now()}}
@@ -76,6 +99,12 @@ defmodule Chat.Recovery.Gateway.Tunnel do
       :registration_deadline when is_nil(state.node_id) ->
         {:stop, :normal, {1008, "timeout"}, state}
 
+      {:forward, reply_to, request, timeout} when state.node_id != nil ->
+        forward(state, reply_to, request, timeout)
+
+      {:forward_expired, req_id} ->
+        {:ok, %{state | pending: Map.delete(state.pending, req_id)}}
+
       :tunnel_replaced ->
         {:stop, :normal, {1000, "replaced"}, state}
 
@@ -85,6 +114,15 @@ defmodule Chat.Recovery.Gateway.Tunnel do
       _ ->
         {:ok, state}
     end
+  end
+
+  defp forward(state, reply_to, request, timeout) do
+    req_id = 16 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower)
+    Process.send_after(self(), {:forward_expired, req_id}, timeout)
+
+    frame = request |> Map.take([:method, :path, :query, :body]) |> Map.put(:req_id, req_id)
+
+    {:push, frame(frame), %{state | pending: Map.put(state.pending, req_id, reply_to)}}
   end
 
   defp accept({:ok, node}, state) do

@@ -146,15 +146,17 @@ device  → gateway  {req_id, status, body}
 - On the device, the frame goes to `Custodian.call/2` exactly as a direct
   request to `/recovery/node/<rest>` would. The node does not know or care
   that it came through a tunnel.
-- **Nothing else crosses.** Only the node's own routes are forwarded. The
-  device's chat, its other APIs and its LAN are not reachable through the
-  tunnel. Headers are not forwarded: the node protocol carries everything in
-  the body and the query.
+- **Nothing else crosses.** Only the node's public routes are forwarded:
+  `GET /health`, `GET /info`, `POST /shares`, `GET /shares/:id` and
+  `POST /shares/:id/release`. The endorsement routes are the device owner's
+  and stay on the device, as do its chat, its other APIs and its LAN. Headers
+  are not forwarded: the node protocol carries everything in the body and the
+  query.
 - **The gateway answers:**
   - `503` when no tunnel for `<id>` is open here;
   - `504` when the device does not answer in time (default 20 s);
   - `413` when a body exceeds the limit (default 64 KiB);
-  - `429` when a limit of § Limits is hit;
+  - `429` when a limit of § Limits is hit, with `retry-after` in seconds;
   - otherwise the device's status and body.
 - **Frames are JSON text frames.** Bodies are the node protocol's JSON, small
   (shares and signatures), so nothing is streamed.

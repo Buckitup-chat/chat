@@ -15,6 +15,10 @@ defmodule Chat.Recovery.Gateway do
   | `:host` | the endpoint's https host, with its port unless 443; required when the endpoint URL is not https |
   | `:idle_timeout` | 60 s |
   | `:registration_timeout` | 10 s: a socket that has not registered by then is closed |
+  | `:max_total` | 1,000 tunnels |
+  | `:max_per_address` | 10 tunnels per client address (`address_key/1`), proven or not |
+  | `:max_unproven` | 100 tunnels of nodes whose operator is not proven |
+  | `:max_per_operator` | 5 tunnels per proven operator |
 
   The host is resolved once, at start: a config that names none fails the
   gateway service instead of every upgrade.
@@ -28,6 +32,7 @@ defmodule Chat.Recovery.Gateway do
   @default_idle_timeout :timer.seconds(60)
   @default_registration_timeout :timer.seconds(10)
   @host_key {__MODULE__, :host}
+  @limits [:max_total, :max_per_address, :max_unproven, :max_per_operator]
 
   @doc """
   The gateway as a service of the connectivity switch: an entry of
@@ -41,7 +46,9 @@ defmodule Chat.Recovery.Gateway do
   def init(opts) do
     :persistent_term.put(@host_key, config(:host) || endpoint_host(ChatWeb.Endpoint.struct_url()))
 
-    Supervisor.init([{Tunnels, opts}], strategy: :one_for_one)
+    limits = :chat |> Application.get_env(__MODULE__, []) |> Keyword.take(@limits)
+
+    Supervisor.init([{Tunnels, Keyword.merge(limits, opts)}], strategy: :one_for_one)
   end
 
   @doc "Whether tunnels are taken now"
@@ -69,6 +76,27 @@ defmodule Chat.Recovery.Gateway do
       %URI{} ->
         raise ArgumentError,
               "the endpoint URL #{url} is not https: set config :chat, #{inspect(__MODULE__)}, host:"
+    end
+  end
+
+  @doc """
+  The client address `ip` as tunnel limits count it: an IPv4 address as is
+  (an IPv4-mapped IPv6 one too), any other IPv6 address by its /64 prefix,
+  since one host gets a whole /64.
+
+      iex> Chat.Recovery.Gateway.address_key({1, 2, 3, 4})
+      {1, 2, 3, 4}
+      iex> Chat.Recovery.Gateway.address_key({0, 0, 0, 0, 0, 0xFFFF, 0x0102, 0x0304})
+      {1, 2, 3, 4}
+      iex> Chat.Recovery.Gateway.address_key({0x2001, 0xDB8, 1, 2, 3, 4, 5, 6})
+      {:v6, 0x2001, 0xDB8, 1, 2}
+  """
+  @spec address_key(:inet.ip_address()) :: Tunnels.address()
+  def address_key(ip) do
+    case ip do
+      {_, _, _, _} -> ip
+      {0, 0, 0, 0, 0, 0xFFFF, hi, lo} -> {div(hi, 256), rem(hi, 256), div(lo, 256), rem(lo, 256)}
+      {a, b, c, d, _, _, _, _} -> {:v6, a, b, c, d}
     end
   end
 

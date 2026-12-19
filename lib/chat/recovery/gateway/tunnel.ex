@@ -25,7 +25,10 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   alias Chat.Recovery.Gateway.Tunnels
 
   @impl true
-  def init(%{host: _, policy: _, idle_timeout: idle, registration_timeout: timeout} = opts) do
+  def init(
+        %{address: _, host: _, policy: _, idle_timeout: idle, registration_timeout: timeout} =
+          opts
+      ) do
     # Before the first claim: a registry restarted after it would hold no entry for us
     tunnels_ref = Process.monitor(Tunnels)
     Process.send_after(self(), :registration_deadline, timeout)
@@ -85,7 +88,7 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   end
 
   defp accept({:ok, node}, state) do
-    case claim(state.node_id, node) do
+    case claim(state, node) do
       :ok -> {:push, frame(%{ok: true}), %{state | node_id: node.id}}
       # A newer socket has the id: this one closes quietly
       {:error, :replaced} -> {:stop, :normal, {1000, "replaced"}, state}
@@ -95,7 +98,9 @@ defmodule Chat.Recovery.Gateway.Tunnel do
 
   defp accept({:error, reason}, state), do: refuse(reason, state)
 
-  defp claim(nil, node), do: Tunnels.claim(node.id, bucket(node))
+  defp claim(%{node_id: nil, address: address}, node),
+    do: Tunnels.claim(node.id, bucket(node), address)
+
   defp claim(_registered, node), do: Tunnels.reclaim(node.id, bucket(node))
 
   defp bucket(%{proven: true, operator: operator}), do: {:operator, operator}

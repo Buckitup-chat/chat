@@ -18,6 +18,7 @@ defmodule ChatWeb.Recovery.TunnelController do
       idle_timeout = Gateway.idle_timeout()
 
       state = %{
+        address: Gateway.address_key(conn.remote_ip),
         host: Gateway.host(),
         policy: Gateway.policy(),
         idle_timeout: idle_timeout,

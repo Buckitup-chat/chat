@@ -194,6 +194,7 @@ defmodule Chat.Recovery.Gateway.TunnelTest do
   defp connect do
     {:push, {:text, json}, state} =
       Tunnel.init(%{
+        address: {127, 0, 0, 1},
         host: gateway_host(),
         policy: :open,
         idle_timeout: @idle,

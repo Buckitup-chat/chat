@@ -205,7 +205,10 @@ whose. Every gateway runs one of two policies, set in its configuration:
   refuses with `unknown_operator`.
 - **Under `open`** the gateway checks `operator_sig` when it has the card and
   otherwise relies on `node_sig` and the limits. An open gateway grants
-  reachability, not trust.
+  reachability, not trust. A card proves which operator endorsed a node, not
+  that the operator is one person: cards sync between servers freely. What
+  bounds one party on an open gateway is the per-address limit; an owner who
+  wants more runs `vouched`.
 - **Revoking a vouch** closes the operator's tunnels at the next check: on
   revocation (the vouch token row changes) and at every registration.
 - **A refusal names its reason** (`not_vouched`, `unknown_operator`,
@@ -218,6 +221,8 @@ Per gateway, in its configuration, enforced under either policy:
 - tunnels in all (default 1,000);
 - the per-operator limit counts proven operators only; nodes whose operator
   is unproven share a separate cap (default 100);
+- tunnels per client address (default 10; an IPv6 address counts by its /64),
+  proven operators or not;
 - forwarded requests per node per minute (default 60) and per client address
   per minute (default 30);
 - body size (default 64 KiB) and answer timeout (default 20 s).

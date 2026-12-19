@@ -123,18 +123,31 @@ defmodule Custodian.Descriptor do
     end
   end
 
+  defp node_signed?(fields),
+    do: node_signature?(signed_bytes(fields), fields.node_sig, fields.node_pubkey)
+
+  @doc """
+  Whether `signature` is the node key's over `message`, in the descriptor's form:
+  ECDSA over SHA3-256, `r || s` with low `s`
+  """
+  @spec node_signature?(binary(), binary(), binary()) :: boolean()
   # A high `s` is refused: the wire form has one signature, not two
-  defp node_signed?(%{node_sig: <<r::256, s::256>>, node_pubkey: pubkey} = fields)
-       when r in 1..(@n - 1)//1 and s in 1..div(@n, 2)//1 do
+  def node_signature?(message, <<r::256, s::256>>, pubkey)
+      when r in 1..(@n - 1)//1 and s in 1..div(@n, 2)//1 do
     signature = :public_key.der_encode(:"ECDSA-Sig-Value", {:"ECDSA-Sig-Value", r, s})
 
-    :crypto.verify(:ecdsa, :sha3_256, signed_bytes(fields), signature, [pubkey, :secp256k1])
+    # The digest given as is: `:crypto`'s spec lists no SHA-3 for ECDSA, so with
+    # `:sha3_256` dialyzer takes the check for one that never passes
+    :crypto.verify(:ecdsa, :sha256, {:digest, Enigma.Hash.hash(message)}, signature, [
+      pubkey,
+      :secp256k1
+    ])
   rescue
     # The key is not a point on the curve
     ErlangError -> false
   end
 
-  defp node_signed?(_), do: false
+  def node_signature?(_message, _signature, _pubkey), do: false
 
   defp verify_operator(%{operator_sig: nil}), do: {:error, :not_endorsed}
 

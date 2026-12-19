@@ -49,6 +49,7 @@ defmodule ChatWeb.Router.RecoveryRoutes do
         end
 
         # Gateway to nodes behind NAT: /tunnel and /via/:node_id/*path
+        get "/tunnel", TunnelController, :connect
 
         options "/*path", NotFoundController, :options
         match :*, "/*path", NotFoundController, :show

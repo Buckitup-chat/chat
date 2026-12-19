@@ -12,9 +12,11 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   | device, once registered | `{"descriptor": {…}}`: a newer descriptor |
   | gateway | `{"ok": true}` or `{"error": reason}`, and then it closes |
 
-  A tunnel silent for `idle_timeout` (any frame counts, pings included) is
-  closed, as is one replaced by a newer registration of its node or left when
-  the gateway stops.
+  A socket that has not registered within `registration_timeout` is closed
+  with `1008 timeout`. A registered tunnel silent for `idle_timeout` (any
+  frame counts, pings included) is closed, as is one replaced by a newer
+  registration of its node. Any socket closes when the gateway stops: it
+  watches `Tunnels` from the start.
   """
 
   @behaviour WebSock
@@ -23,11 +25,20 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   alias Chat.Recovery.Gateway.Tunnels
 
   @impl true
-  def init(%{host: _, policy: _, idle_timeout: idle_timeout} = opts) do
+  def init(%{host: _, policy: _, idle_timeout: idle, registration_timeout: timeout} = opts) do
+    # Before the first claim: a registry restarted after it would hold no entry for us
+    tunnels_ref = Process.monitor(Tunnels)
+    Process.send_after(self(), :registration_deadline, timeout)
+    schedule_idle_check(idle)
     challenge = :crypto.strong_rand_bytes(32)
-    schedule_idle_check(idle_timeout)
 
-    state = opts |> Map.merge(%{challenge: challenge, node_id: nil, seen_at: now()})
+    state =
+      Map.merge(opts, %{
+        challenge: challenge,
+        node_id: nil,
+        seen_at: now(),
+        tunnels_ref: tunnels_ref
+      })
 
     {:push, frame(%{challenge: "0x" <> Base.encode16(challenge, case: :lower)}), state}
   end
@@ -59,10 +70,13 @@ defmodule Chat.Recovery.Gateway.Tunnel do
       :idle_check ->
         check_idle(state)
 
+      :registration_deadline when is_nil(state.node_id) ->
+        {:stop, :normal, {1008, "timeout"}, state}
+
       :tunnel_replaced ->
         {:stop, :normal, {1000, "replaced"}, state}
 
-      {:DOWN, _ref, :process, _tunnels, _reason} ->
+      {:DOWN, ref, :process, _tunnels, _reason} when ref == state.tunnels_ref ->
         {:stop, :normal, {1001, "gateway stopped"}, state}
 
       _ ->
@@ -71,18 +85,21 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   end
 
   defp accept({:ok, node}, state) do
-    case Tunnels.claim(node.id, node.operator) do
-      :ok ->
-        # Once: a tunnel outlives no gateway
-        if is_nil(state.node_id), do: Process.monitor(Tunnels)
-        {:push, frame(%{ok: true}), %{state | node_id: node.id}}
-
-      {:error, reason} ->
-        refuse(reason, state)
+    case claim(state.node_id, node) do
+      :ok -> {:push, frame(%{ok: true}), %{state | node_id: node.id}}
+      # A newer socket has the id: this one closes quietly
+      {:error, :replaced} -> {:stop, :normal, {1000, "replaced"}, state}
+      {:error, reason} -> refuse(reason, state)
     end
   end
 
   defp accept({:error, reason}, state), do: refuse(reason, state)
+
+  defp claim(nil, node), do: Tunnels.claim(node.id, bucket(node))
+  defp claim(_registered, node), do: Tunnels.reclaim(node.id, bucket(node))
+
+  defp bucket(%{proven: true, operator: operator}), do: {:operator, operator}
+  defp bucket(%{proven: false}), do: {:unproven, :all}
 
   defp gateway(state), do: Map.take(state, [:host, :policy])
 

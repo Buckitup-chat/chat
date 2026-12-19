@@ -216,6 +216,8 @@ whose. Every gateway runs one of two policies, set in its configuration:
 Per gateway, in its configuration, enforced under either policy:
 - tunnels per operator (default 5);
 - tunnels in all (default 1,000);
+- the per-operator limit counts proven operators only; nodes whose operator
+  is unproven share a separate cap (default 100);
 - forwarded requests per node per minute (default 60) and per client address
   per minute (default 30);
 - body size (default 64 KiB) and answer timeout (default 20 s).

@@ -3,6 +3,7 @@ defmodule Chat.Recovery.Gateway.RegistrationTest do
 
   import Chat.Test.RecoveryGatewayFixtures
   import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0]
+  import Chat.Test.ReviewFixtures, only: [insert_user_card: 1]
 
   alias Chat.Recovery.Gateway.Registration
 
@@ -23,6 +24,21 @@ defmodule Chat.Recovery.Gateway.RegistrationTest do
       assert %{id: id, operator: operator} = node
       assert id == ctx.key.id
       assert operator == ctx.operator.user_hash
+    end
+
+    test "says whether the operator is proven: only with its card here", ctx do
+      proof = tunnel_proof(ctx.key, @challenge)
+
+      assert {:ok, %{proven: false}} =
+               Registration.register(ctx.descriptor, proof, @challenge, gateway())
+
+      insert_user_card(ctx.operator)
+
+      assert {:ok, %{proven: true}} =
+               Registration.register(ctx.descriptor, proof, @challenge, gateway())
+
+      assert {:ok, %{proven: true}} =
+               Registration.update(ctx.descriptor, ctx.key.id, gateway())
     end
 
     test "refuses a proof over another challenge", ctx do

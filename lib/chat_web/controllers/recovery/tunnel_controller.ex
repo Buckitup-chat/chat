@@ -16,7 +16,13 @@ defmodule ChatWeb.Recovery.TunnelController do
   def connect(conn, params) do
     if Gateway.running?() do
       idle_timeout = Gateway.idle_timeout()
-      state = %{host: Gateway.host(), policy: Gateway.policy(), idle_timeout: idle_timeout}
+
+      state = %{
+        host: Gateway.host(),
+        policy: Gateway.policy(),
+        idle_timeout: idle_timeout,
+        registration_timeout: Gateway.registration_timeout()
+      }
 
       # The tunnel closes a silent socket itself; the server's timeout is the backstop
       conn

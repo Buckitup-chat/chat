@@ -10,6 +10,10 @@ defmodule Chat.Recovery.Gateway.Registration do
 
   so a proof made for one gateway fails at any other.
 
+  The node comes back with `proven`: whether the gateway proved its operator
+  (it has the operator's card and the card's key made `operator_sig`). Limits
+  count only proven operators by name (`Chat.Recovery.Gateway.Tunnels`).
+
   Refusal reasons: `malformed`, `bad_signature`, `not_in_urls`, `not_vouched`.
   """
 
@@ -19,7 +23,12 @@ defmodule Chat.Recovery.Gateway.Registration do
   @proof_format "buckitup/recovery-tunnel/v1"
 
   @type gateway :: %{host: String.t(), policy: :open | :vouched}
-  @type node_info :: %{id: String.t(), operator: String.t(), pubkey: binary()}
+  @type node_info :: %{
+          id: String.t(),
+          operator: String.t(),
+          pubkey: binary(),
+          proven: boolean()
+        }
   @type reason :: :malformed | :bad_signature | :not_in_urls | :not_vouched
 
   @doc "The bytes a node signs to register at the gateway `host`"
@@ -30,10 +39,10 @@ defmodule Chat.Recovery.Gateway.Registration do
   @spec register(term(), term(), binary(), gateway()) :: {:ok, node_info()} | {:error, reason()}
   def register(descriptor, sig, challenge, gateway) do
     with {:ok, node} <- check(descriptor, gateway),
-         {:proven, true} <- {:proven, proven?(node, sig, gateway.host, challenge)} do
+         {:key_proven, true} <- {:key_proven, key_proven?(node, sig, gateway.host, challenge)} do
       {:ok, node}
     else
-      {:proven, false} -> {:error, :bad_signature}
+      {:key_proven, false} -> {:error, :bad_signature}
       error -> error
     end
   end
@@ -51,7 +60,7 @@ defmodule Chat.Recovery.Gateway.Registration do
 
   defp check(descriptor, gateway) do
     with {:ok, verification} <- verify(descriptor),
-         node = node_info(descriptor),
+         node = node_info(descriptor, verification),
          {:listed, true} <-
            {:listed, Gateway.via_url(gateway.host, node.id) in descriptor["urls"]},
          :ok <- policy(gateway.policy, verification) do
@@ -76,10 +85,19 @@ defmodule Chat.Recovery.Gateway.Registration do
   end
 
   # `Descriptor.verify/1` has checked the form of every field read here
-  defp node_info(%{"id" => id, "operator" => operator, "node_pubkey" => "0x" <> pubkey}),
-    do: %{id: id, operator: operator, pubkey: Base.decode16!(pubkey, case: :mixed)}
+  defp node_info(
+         %{"id" => id, "operator" => operator, "node_pubkey" => "0x" <> pubkey},
+         verification
+       ) do
+    %{
+      id: id,
+      operator: operator,
+      pubkey: Base.decode16!(pubkey, case: :mixed),
+      proven: verification == :operator_verified
+    }
+  end
 
-  defp proven?(node, "0x" <> sig, host, challenge) do
+  defp key_proven?(node, "0x" <> sig, host, challenge) do
     case Base.decode16(sig, case: :mixed) do
       {:ok, signature} ->
         host |> proof_bytes(challenge) |> Descriptor.node_signature?(signature, node.pubkey)
@@ -89,7 +107,7 @@ defmodule Chat.Recovery.Gateway.Registration do
     end
   end
 
-  defp proven?(_node, _sig, _host, _challenge), do: false
+  defp key_proven?(_node, _sig, _host, _challenge), do: false
 
   # `vouched` needs the vouch chain check of the gating ticket: until then it takes nobody
   defp policy(:open, _verification), do: :ok

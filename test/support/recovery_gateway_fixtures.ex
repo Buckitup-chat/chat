@@ -13,6 +13,18 @@ defmodule Chat.Test.RecoveryGatewayFixtures do
 
   def gateway(policy \\ :open), do: %{host: @host, policy: policy}
 
+  @doc "Sets the gateway's config to `config` for the calling test, restored after it"
+  def put_gateway_config(config) do
+    previous = Application.get_env(:chat, Gateway)
+    Application.put_env(:chat, Gateway, config)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      if previous,
+        do: Application.put_env(:chat, Gateway, previous),
+        else: Application.delete_env(:chat, Gateway)
+    end)
+  end
+
   @doc "A node key: its private key, public key and id"
   def node_key do
     {private, public} = Secp256k1.generate_keys()

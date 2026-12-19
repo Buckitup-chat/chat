@@ -3,14 +3,17 @@ defmodule ChatWeb.Recovery.TunnelControllerTest do
 
   use ChatWeb.ConnCase, async: false
 
-  alias Chat.Recovery.Gateway.Tunnels
+  import Chat.Test.RecoveryGatewayFixtures, only: [put_gateway_config: 1]
+
+  alias Chat.Recovery.Gateway
 
   test "answers 404 while no gateway runs here", %{conn: conn} do
     assert json_response(get(conn, "/recovery/tunnel"), 404) == %{"error" => "not_found"}
   end
 
   test "upgrades a WebSocket request while the gateway runs", %{conn: conn} do
-    start_supervised!(Tunnels)
+    put_gateway_config(host: "gw.example")
+    start_supervised!(Gateway)
 
     # The upgrade check reads the host header, which a test conn leaves out
     conn =

@@ -8,14 +8,16 @@ defmodule Chat.Recovery.Gateway.TunnelTest do
 
   import Chat.Test.RecoveryGatewayFixtures
   import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0]
+  import Chat.Test.ReviewFixtures, only: [insert_user_card: 1]
 
   alias Chat.Recovery.Gateway.Tunnel
   alias Chat.Recovery.Gateway.Tunnels
 
   @idle 50
+  @registration 20
 
   setup do
-    start_supervised!({Tunnels, max_per_operator: 1})
+    start_supervised!({Tunnels, max_per_operator: 1, max_unproven: 2})
     key = node_key()
     operator = create_account()
 
@@ -46,15 +48,26 @@ defmodule Chat.Recovery.Gateway.TunnelTest do
     assert Tunnels.lookup(ctx.key.id) == nil
   end
 
-  test "refuses a node over the operator's limit", ctx do
+  test "refuses a node over its proven operator's limit", ctx do
+    insert_user_card(ctx.operator)
     register(ctx.key, ctx.descriptor)
 
-    second = node_key()
-    {state, %{"challenge" => challenge}} = connect()
-    proof = tunnel_proof(second, decode(challenge))
+    assert {:stop, :normal, {1008, "limit"}, _frame, _state} =
+             try_register(node_key(), ctx.operator)
+  end
+
+  test "unproven nodes naming different operators share one cap", _ctx do
+    for _ <- 1..2, do: assert(registered?(try_register(node_key(), create_account())))
 
     assert {:stop, :normal, {1008, "limit"}, _frame, _state} =
-             send_frame(state, %{descriptor: gateway_descriptor(second, ctx.operator), sig: proof})
+             try_register(node_key(), create_account())
+  end
+
+  test "unproven nodes naming an operator leave its proven slots free", ctx do
+    for _ <- 1..2, do: assert(registered?(try_register(node_key(), ctx.operator)))
+
+    insert_user_card(ctx.operator)
+    assert registered?(try_register(node_key(), ctx.operator))
   end
 
   test "refuses frames that are not a registration", _ctx do
@@ -91,6 +104,27 @@ defmodule Chat.Recovery.Gateway.TunnelTest do
     assert_receive {:older, {:stop, :normal, {1000, "replaced"}, _state}}
   end
 
+  test "an update handled after the socket was replaced closes it quietly", ctx do
+    test = self()
+
+    older =
+      spawn(fn ->
+        state = register(ctx.key, ctx.descriptor)
+        send(test, :older_registered)
+
+        # A descriptor update queued before :tunnel_replaced is read
+        receive do: (:update ->
+                       send(test, {:older, send_frame(state, %{descriptor: ctx.descriptor})}))
+      end)
+
+    assert_receive :older_registered
+    register(ctx.key, ctx.descriptor)
+
+    send(older, :update)
+    assert_receive {:older, {:stop, :normal, {1000, "replaced"}, _state}}
+    assert Tunnels.lookup(ctx.key.id) == self()
+  end
+
   test "a new descriptor without this gateway closes the tunnel", ctx do
     state = register(ctx.key, ctx.descriptor)
 
@@ -116,17 +150,55 @@ defmodule Chat.Recovery.Gateway.TunnelTest do
     assert {:stop, :normal, {1000, "idle"}, _state} = Tunnel.handle_info(:idle_check, state)
   end
 
-  test "a registered tunnel closes when the gateway stops", ctx do
+  test "a socket that does not register in time closes, a registered one stays", ctx do
+    {state, _challenge} = connect()
+    assert_receive :registration_deadline, @registration * 5
+
+    assert {:stop, :normal, {1008, "timeout"}, _state} =
+             Tunnel.handle_info(:registration_deadline, state)
+
     state = register(ctx.key, ctx.descriptor)
+    assert {:ok, _state} = Tunnel.handle_info(:registration_deadline, state)
+  end
+
+  test "any tunnel closes when the gateway stops, registered or not", ctx do
+    unregistered = connect() |> elem(0)
+    registered = register(ctx.key, ctx.descriptor)
     stop_supervised!(Tunnels)
 
-    assert_receive {:DOWN, _ref, :process, _, _} = down
+    for state <- [unregistered, registered] do
+      ref = state.tunnels_ref
+      assert_receive {:DOWN, ^ref, :process, _, _} = down
+
+      assert {:stop, :normal, {1001, "gateway stopped"}, _state} =
+               Tunnel.handle_info(down, state)
+    end
+  end
+
+  test "a socket opened while no gateway runs closes at once", _ctx do
+    stop_supervised!(Tunnels)
+    {state, _challenge} = connect()
+
+    ref = state.tunnels_ref
+    assert_receive {:DOWN, ^ref, :process, _, :noproc} = down
     assert {:stop, :normal, {1001, "gateway stopped"}, _state} = Tunnel.handle_info(down, state)
+  end
+
+  test "another process going down does not close the tunnel", ctx do
+    state = register(ctx.key, ctx.descriptor)
+
+    assert {:ok, _state} =
+             Tunnel.handle_info({:DOWN, make_ref(), :process, self(), :normal}, state)
   end
 
   defp connect do
     {:push, {:text, json}, state} =
-      Tunnel.init(%{host: gateway_host(), policy: :open, idle_timeout: @idle})
+      Tunnel.init(%{
+        host: gateway_host(),
+        policy: :open,
+        idle_timeout: @idle,
+        registration_timeout: @registration
+      })
 
     {state, Jason.decode!(json)}
   end
@@ -140,6 +212,15 @@ defmodule Chat.Recovery.Gateway.TunnelTest do
 
     state
   end
+
+  defp try_register(key, operator) do
+    {state, %{"challenge" => challenge}} = connect()
+    proof = tunnel_proof(key, decode(challenge))
+
+    send_frame(state, %{descriptor: gateway_descriptor(key, operator), sig: proof})
+  end
+
+  defp registered?(result), do: match?({:push, {:text, ~S({"ok":true})}, _state}, result)
 
   defp send_frame(state, message),
     do: Tunnel.handle_in({Jason.encode!(message), opcode: :text}, state)

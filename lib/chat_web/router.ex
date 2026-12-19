@@ -244,6 +244,7 @@ defmodule ChatWeb.Router do
     pipe_through :api
     post "/token/create", ReviewTokenController, :create
     post "/token/bind", ReviewTokenController, :bind
+    post "/bot/start", ReviewBotController, :start
   end
 
   scope "/r", ChatWeb do

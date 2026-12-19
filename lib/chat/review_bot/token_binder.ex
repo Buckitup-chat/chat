@@ -12,7 +12,9 @@ defmodule Chat.ReviewBot.TokenBinder do
   alias Chat.ReviewBot.Worker
   alias Chat.TimeKeeper
 
-  @review_shapes ~w(review review_password_candidate review_post_right_candidate review_revoke_right_candidate)
+  # Review shapes, plus what a guest needs to message the venue and keep a vault
+  @review_shapes ~w(review review_password_candidate review_post_right_candidate review_revoke_right_candidate
+                    review_list dialog_keys dialog_messages user_storage)
 
   @doc """
   Binds `reviewer_hash` to the token behind `nonce`, returns `{:ok, bound_nonce}`.
@@ -80,11 +82,13 @@ defmodule Chat.ReviewBot.TokenBinder do
     end
   end
 
+  # Per-shape vouches, or a broad one over every shape
   defp verify_bot_device_vouches(bot_hash) do
     device_id = DeviceId.id()
     prefix = "device.#{device_id}.storage.write"
 
-    case BinderQueries.scoped_vouch_exists?(bot_hash, prefix) do
+    case BinderQueries.scoped_vouch_exists?(bot_hash, prefix) or
+           BinderQueries.live_vouch_exists?(bot_hash, prefix) do
       true -> :ok
       false -> {:error, :no_bot_device_vouch}
     end

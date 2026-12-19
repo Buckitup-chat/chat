@@ -44,7 +44,11 @@ defmodule Chat.ReviewBot.RowBuilder do
     :review_post_right_candidate,
     :review_revoke_right_candidate,
     :review_list,
-    :review_public_passwords
+    :review_public_passwords,
+    # passed on to guests at bind, see `TokenBinder`
+    :dialog_keys,
+    :dialog_messages,
+    :user_storage
   ]
 
   def device_vouches(owner_hash, owner_sign_skey, bot_hash, device_sn) do

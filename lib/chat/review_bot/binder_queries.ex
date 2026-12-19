@@ -11,4 +11,5 @@ defmodule Chat.ReviewBot.BinderQueries do
   defdelegate valid_card?(card), to: User
   defdelegate get_vouch_token(kind, issuer_hash, subject_hash), to: VouchToken
   defdelegate scoped_vouch_exists?(subject_hash, scope_prefix), to: VouchToken
+  defdelegate live_vouch_exists?(subject_hash, kind), to: VouchToken
 end

@@ -127,6 +127,14 @@ defmodule Chat.Data.VouchToken do
     subject_hash |> live_scoped_query(scope_prefix) |> Repo.exists?()
   end
 
+  @doc "Whether `subject_hash` holds a live vouch of exactly `kind`, from any issuer."
+  def live_vouch_exists?(subject_hash, kind) do
+    from(vt in VouchToken,
+      where: vt.subject_hash == ^subject_hash and vt.kind == ^kind and vt.deleted_flag == false
+    )
+    |> Repo.exists?()
+  end
+
   @doc "Kinds of live vouches for `subject_hash` under `scope_prefix`."
   def scoped_vouch_kinds(subject_hash, scope_prefix) do
     subject_hash

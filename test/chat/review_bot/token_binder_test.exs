@@ -10,6 +10,7 @@ defmodule Chat.ReviewBot.TokenBinderTest do
   import Chat.Test.ReviewBotFixtures,
     only: [setup_origin_with_bot: 0, start_bot!: 1, start_bot_registry!: 0, stop_bot!: 1]
 
+  import Chat.Test.ReviewFixtures, only: [sign_with_key: 2]
   import Ecto.Query
 
   alias Chat.Data.Schemas.ReviewWriteToken
@@ -18,6 +19,8 @@ defmodule Chat.ReviewBot.TokenBinderTest do
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.Data.Types.UserHash
   alias Chat.Data.User
+  alias Chat.Data.VouchToken, as: VouchTokenData
+  alias Chat.DeviceId
   alias Chat.Repo
   alias Chat.ReviewBot.TokenBinder
   alias Chat.ReviewBot.TokenCreator
@@ -39,7 +42,16 @@ defmodule Chat.ReviewBot.TokenBinderTest do
       assert %{user_hash: user_hash} = token(nonce)
       assert user_hash == ctx.reviewer_card.user_hash
       assert bind_vouch?(ctx, nonce, ctx.reviewer_card.user_hash)
-      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 4
+      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 8
+    end
+
+    test "vouches a guest's shapes: messages, vault, review list", ctx do
+      {:ok, _nonce} = bind(ctx, create!(ctx, order_hash()), ctx.reviewer)
+
+      for shape <- ~w(dialog_keys dialog_messages user_storage review_list) do
+        kind = "device.#{DeviceId.id()}.storage.write.#{shape}"
+        assert VouchTokenData.live_vouch_exists?(ctx.reviewer_card.user_hash, kind), shape
+      end
     end
 
     test "same user binding twice is idempotent and adds no rows", ctx do
@@ -141,7 +153,7 @@ defmodule Chat.ReviewBot.TokenBinderTest do
 
       assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
       assert {:ok, _copy} = bind(ctx, create!(ctx), ctx.reviewer)
-      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 4
+      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 8
     end
   end
 
@@ -198,6 +210,31 @@ defmodule Chat.ReviewBot.TokenBinderTest do
 
       assert {:error, :no_bot_device_vouch} = bind(ctx, nonce, ctx.reviewer)
     end
+
+    test "a broad device vouch is enough", ctx do
+      nonce = create!(ctx, order_hash())
+      tombstone_vouches!(ctx.bot_hash, "device.%")
+      broad_device_vouch!(ctx)
+
+      assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
+    end
+  end
+
+  defp broad_device_vouch!(ctx) do
+    owner_hash = ctx.owner_card.user_hash
+
+    {:ok, _} =
+      %VouchToken{
+        kind: "device.#{DeviceId.id()}.storage.write",
+        issuer_hash: owner_hash,
+        subject_hash: ctx.bot_hash,
+        owner_timestamp: System.os_time(:millisecond),
+        deleted_flag: false
+      }
+      |> sign_with_key(ctx.owner.sign_skey)
+      |> Map.from_struct()
+      |> then(&VouchToken.create_changeset(%VouchToken{}, &1))
+      |> VouchTokenData.upsert_vouch_token()
   end
 
   defp create!(ctx, order_hash \\ nil) do

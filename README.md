@@ -18,6 +18,8 @@ Runtime env vars read by `config/runtime.exs` (server deploys only; devices use 
 | `PHX_HOST`, `PORT`, `APP_NAME` | Endpoint host, port, Gigalixir app name |
 | `BUCKITUP_FW_KEYS` | Firmware encryption keys: comma-separated 64-char hex, append-only, last key = current release key. Unset or empty → no keys, only plain `.fw` accepted. Invalid value stops the server at boot. Never log it. |
 
+A server on a local device (its own domain, certificate and nginx): [docs/deploy/local_device.md](./docs/deploy/local_device.md).
+
 
 # CSS class naming conventions
 

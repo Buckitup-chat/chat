@@ -94,6 +94,10 @@ Hard requirements and specs. See [`pq/reqs/CLAUDE.md`](./pq/reqs/CLAUDE.md) for 
 - [PQ review versioning](./pq/reqs/reviews/pq_review_versioning.done.md)
 - [PQ review write tokens](./pq/reqs/reviews/pq_review_write_tokens.in_progress.md)
 
+## deploy/ — running a server
+
+- [Local device](./deploy/local_device.md) — build and run a server on a small computer on the local network, with its own domain and certificate
+
 ## proposal/ — generation-agnostic
 
 - [Device WebRTC](./proposal/device_webrtc.md)

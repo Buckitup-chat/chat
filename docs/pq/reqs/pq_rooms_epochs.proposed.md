@@ -24,7 +24,10 @@ Decided 2026-12-18:
 - ingest does not check whether a moderator's block is for someone under them;
   only the client keeps to that;
 - the vouches of closed epochs are kept, as the record of who was a member of
-  each epoch.
+  each epoch;
+- tombstones reach forward through `follows`; a block is lifted only in the
+  epoch where it was made;
+- nothing relies on comparing the clocks of two different users.
 
 ---
 
@@ -40,7 +43,7 @@ one:
 | `room_hash`, `epoch_id` | Key. `epoch_id` is 16 random bytes, hex. Not a counter: two admins apart cannot agree on the next number |
 | `key_check` | `HKDF-SHA3-256(epoch_key, salt = "buckitup/room-epoch/v1", info = room_hash ‖ epoch_id)`. Tells a member that a key they received is this epoch's |
 | `follows` | The epochs it replaces and closes. Empty for the room's first epoch |
-| `owner_timestamp` | When it was made. Among several active epochs, writers prefer the newest |
+| `owner_timestamp` | A version, not a time (see [No clocks between users](#no-clocks-between-users)) |
 | `deleted_flag` | `true` closes the epoch: no new rows in it. Its rows stay readable |
 
 ### Membership
@@ -51,6 +54,7 @@ Two scopes per epoch in the vouch forest:
 |---|---|---|
 | `rooms.<room_hash>.epochs.<epoch_id>.moderate` | The room identity | Approving and blocking in this epoch, handing out keys |
 | `rooms.<room_hash>.epochs.<epoch_id>.write` | The room identity, or a moderator of this epoch | Writing in this epoch |
+| `rooms.<room_hash>.epochs.<epoch_id>.unblock` | The room identity | Moderators' blocks of the subject in this epoch do not count (UC 20) |
 
 - **A member of epoch E** holds a live `write` vouch for E, from the room or
   from someone with a live `moderate` vouch for E.
@@ -63,14 +67,39 @@ Two scopes per epoch in the vouch forest:
   approved. Who is under whom therefore stays visible from epoch to epoch,
   even when the room also vouches for the same people.
 - **A block** is a `write` tombstone for E, by the room or by a moderator of E.
-  It blocks the subject in E whatever other vouches they hold there, with one
-  exception: a live `write` vouch from the room, newer than a moderator's
-  tombstone, lifts it (UC 20). Clients offer a moderator blocking only for
-  those under them; ingest does not check this.
+  It blocks the subject in E whatever other vouches they hold there. The one
+  exception is a live `unblock` vouch from the room for that subject in E,
+  which cancels moderators' blocks, never the room's own (UC 20). Clients
+  offer a moderator blocking only for those under them; ingest does not check
+  this.
 - **A block reaches forward.** Someone blocked in E is also out of every epoch
-  that follows E, directly or through others, unless they are approved again
-  after the block is known. An epoch made without knowing of a block therefore
-  does not let the blocked person back in (UC 13).
+  that follows E, directly or through others. A block is lifted only in the
+  epoch where it was made, even after that epoch has closed; a vouch in a
+  later epoch never lifts it. An epoch made without knowing of a block
+  therefore cannot let the blocked person back in, however its vouches are
+  dated (UC 13).
+- **Nobody is excluded by omission alone.** Leaving someone out of the next
+  epoch ends their membership only together with a tombstone: a block for a
+  member, a `moderate` tombstone for a moderator. Another admin's epoch,
+  made in parallel, could otherwise carry them back in.
+
+### No clocks between users
+
+Rows from two different users are never ordered by their `owner_timestamp`:
+each user's clock is their own. Where rows by different users meet, the order
+comes from the rows themselves:
+- **Rows signed as the room** may come from different admins, so their
+  `owner_timestamp` is a version: one more than the version of the row they
+  replace, never a clock reading. A row made without seeing another has the
+  same version; then the tombstone wins, and between two live rows the lower
+  `sign_hash`.
+- **Blocks against vouches** from other issuers are settled by the rules above,
+  not by which is newer.
+- **Several active epochs** are ordered by `follows`, not by when they were
+  made (UC 5).
+
+A user's own rows, such as a moderator's vouch replacing their own tombstone,
+follow the user's own order.
 
 ### Keys
 
@@ -139,9 +168,12 @@ request, unless the requester is blocked in an active epoch or left (UC 12).
 
 ### UC 5. Writing a message
 
-1. The client picks among the epochs active for it: the newest, unless it
-   knows of someone blocked or removed who is a member there and not in
-   another.
+1. The client picks among the epochs active for it:
+   - not one in which someone it knows to be blocked, there or in an epoch
+     it follows, still holds a vouch;
+   - then one that follows another of them;
+   - then, among parallel epochs, the lowest `epoch_id`, so that writers who
+     see the same epochs pick the same one.
 2. It derives `sender_room_key` from that epoch's key and writes the row with
    `epoch_id`.
 3. A queued row whose epoch has closed is re-encrypted in an active epoch
@@ -175,7 +207,8 @@ asks no one.
 **Who stays.** The admin finds the members from the vouch trees of all active
 epochs: everyone with a live `write` vouch in one of them who is blocked
 neither in them nor in an epoch they follow. Moderators who stay are those
-with a live `moderate` vouch, under the same condition.
+with a live `moderate` vouch in one of them and no `moderate` tombstone in
+them or in an epoch they follow.
 
 **How:**
 1. Publish `room_epochs` E′, with `follows` = the active epochs.
@@ -214,9 +247,15 @@ Until then the moderator cannot block them in E′; an admin can.
 
 ### UC 11. Withdrawing a moderator
 
-At the next epoch the admin does not vouch `moderate` for them. Those under
-them stay members through the room's vouch (UC 8). Blocks the moderator made
-in the active epochs stay in force, because the blocked are left out of E′.
+As UC 21: the admin tombstones, as the room, their `moderate` vouch in every
+active epoch, and repeats as the room the moderator's blocks that should hold.
+At the next epoch the admin does not vouch `moderate` for them.
+
+Leaving them out of the next epoch is not enough: an epoch another admin makes
+in parallel would carry them in as a moderator. The tombstone reaches forward
+and keeps them out of the merge.
+
+Those under them stay members through the room's vouch (UC 8).
 
 ### UC 12. Leaving
 
@@ -253,7 +292,17 @@ A removal wins over a membership, as a tombstone wins over a vouch.
 merge, because B did not know of the block. It has to be repeated in E3.
 
 **Two admins doing this at once** make two epochs again, and the next rotation
-takes both.
+takes both. To make that rarer, an admin's client waits a random few seconds
+before making an epoch, and makes none if another admin's epoch for the same
+change arrived meanwhile.
+
+**Once a client learns of a block** in an epoch that one of its active epochs
+follows, it stops writing in that epoch at once, before any merge.
+
+**What cannot be closed.** While A's and B's servers are apart, B's side knows
+nothing of the block. X receives E2b's key and reads what is written in E2b
+there, and a key once given cannot be taken back. The exposure lasts until the
+servers meet: then writers stop using E2b, and the next rotation closes it.
 
 ### UC 14. A row arrives after its epoch closed
 
@@ -287,8 +336,9 @@ apart, for now. Passing the room identity's keys to another user (pq_rooms
 
 All admins share one issuer, the room. An admin's vouch or tombstone for a
 person in an epoch replaces another admin's row for the same person and epoch:
-the newer row wins, and on a tie the tombstone wins. Neither the server nor the
-members can tell which admin signed.
+the next version wins, and when two admins made the same version the
+tombstone wins (see [No clocks between users](#no-clocks-between-users)).
+Neither the server nor the members can tell which admin signed.
 
 ### UC 17. A server joins later and syncs the history
 
@@ -299,7 +349,7 @@ active epochs only, to check new rows at ingest.
 
 The settings are sealed per epoch, in a `$keyed` User Storage slot keyed by
 `epoch_id`, so that two admins writing at once merge rather than overwrite.
-A member reads the copy for the newest epoch they hold.
+A member reads the copy for the epoch they would write in (UC 5).
 
 ### UC 19. Appointing a moderator
 
@@ -310,16 +360,20 @@ tree (UC 8).
 
 ### UC 20. Lifting a block
 
-- **The moderator who blocked** publishes a newer `write` vouch for the same
-  epoch. It replaces their tombstone, as one row per issuer and subject.
-- **An admin, for a moderator's block,** vouches `write` for the same epoch as
-  the room, with a newer `owner_timestamp` than the moderator's tombstone.
-- **An admin, for the room's own block,** does the same; the newer room row
-  replaces the room's tombstone.
+Always in the epoch where the block was made, even after it closed:
+- **The moderator who blocked** replaces their tombstone with a `write` vouch
+  for the same epoch: their own row, in their own order.
+- **An admin, for a moderator's block,** vouches `unblock` for that epoch as
+  the room. It cancels every moderator's block of that person there, made
+  before or after, so it needs no comparison with them.
+- **An admin, for the room's own block,** replaces the room's tombstone with a
+  `write` vouch, at the next version (see [No clocks between
+  users](#no-clocks-between-users)). An admin who did not see the block
+  produces the same version, and the tombstone wins.
 
-A block lifted before the rotation keeps the person in the next epoch. If the
-rotation has already left them out, lifting means approving them again in the
-new epoch (UC 2).
+If the rotation has already left the person out, the admin or moderator also
+approves them in the new epoch (UC 2, UC 3). That approval alone would not
+help: the block reaches forward until it is lifted where it was made.
 
 ### UC 21. Blocking a moderator during an epoch
 
@@ -393,7 +447,14 @@ keep reading what they hold the keys for.
 6. **Ingest-only checks keep servers consistent.** A row is judged once, by the
    server it was written to (UC 14).
 7. **Admins are one issuer.** Their rows for the same person and epoch replace
-   each other, newest first, and no one can tell which admin signed (UC 16).
+   each other by version, and no one can tell which admin signed (UC 16).
+8. **No clock decides between two users.** Room rows carry versions; blocks,
+   unblocks and epochs are ordered by rules and by `follows`.
+9. **A block is lifted only where it was made.** A vouch in a later epoch never
+   lifts it, so a vouch carried over by an admin who did not know of the block
+   cannot slip the person back in (UC 13).
+10. **Exclusion always leaves a tombstone**, for moderators as for members
+    (UC 11).
 
 ## Open questions
 

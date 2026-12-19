@@ -35,6 +35,7 @@ defmodule ChatWeb.Router.RecoveryRoutes do
           get "/secrets/:id/round-state", ReadController, :round_state
           get "/meta-address", ReadController, :meta_address
           get "/events", ReadController, :events
+          get "/alerts", ReadController, :alerts
         end
 
         # Custodian node

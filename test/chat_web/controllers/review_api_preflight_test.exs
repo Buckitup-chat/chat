@@ -10,7 +10,7 @@ defmodule ChatWeb.ReviewApiPreflightTest do
         |> put_req_header("access-control-request-headers", "content-type")
         |> options(path)
 
-      assert res.status in [200, 204]
+      assert res.status == 204
       assert get_resp_header(res, "access-control-allow-origin") != []
     end
   end

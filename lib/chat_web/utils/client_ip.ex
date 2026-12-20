@@ -11,7 +11,7 @@ defmodule ChatWeb.Utils.ClientIp do
   def of(conn) do
     with true <- proxy?(conn.remote_ip),
          [_ | _] = headers <- get_req_header(conn, "x-forwarded-for"),
-         last = headers |> Enum.join(",") |> String.split(",") |> List.last() |> String.trim(),
+         last = headers |> List.last() |> String.split(",") |> List.last() |> String.trim(),
          {:ok, ip} <- :inet.parse_strict_address(String.to_charlist(last)) do
       ip
     else

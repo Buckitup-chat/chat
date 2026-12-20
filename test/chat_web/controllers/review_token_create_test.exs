@@ -79,7 +79,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         |> put_req_header("authorization", "Bearer valid-bearer")
         |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => "order-42"})
 
-      assert %{"error" => "origin_order_hash must be org_ord_ and 128 hex digits"} =
+      assert %{"error" => "Malformed origin_order_hash"} =
                json_response(conn, 400)
     end
 

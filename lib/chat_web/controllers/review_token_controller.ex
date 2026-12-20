@@ -31,7 +31,7 @@ defmodule ChatWeb.ReviewTokenController do
       {:error, :invalid_origin_order_hash} ->
         conn
         |> put_status(:bad_request)
-        |> json(%{error: "origin_order_hash must be org_ord_ and 128 hex digits"})
+        |> json(%{error: "Malformed origin_order_hash"})
 
       {:error, :missing_auth_token} ->
         conn |> put_status(:unauthorized) |> json(%{error: "Missing Authorization header"})
@@ -121,7 +121,7 @@ defmodule ChatWeb.ReviewTokenController do
     end
   end
 
-  "A browser's CORS preflight: `:api`'s CORSPlug answers it before this runs."
+  # A browser's CORS preflight: `:api`'s CORSPlug answers it before this runs.
   def options(conn, _params), do: send_resp(conn, 204, "")
 
   def show(conn, %{"nonce" => nonce}) do

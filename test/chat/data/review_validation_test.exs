@@ -11,9 +11,7 @@ defmodule Chat.Data.ReviewValidationTest do
   import Chat.Test.ReviewFixtures
 
   alias Chat.Data.Review.Validation
-  alias Chat.Data.Schemas.Review
   alias Chat.Data.Types.ReviewHash
-  alias Chat.Data.Types.ReviewSignHash
   alias Chat.Data.User
 
   setup do
@@ -73,21 +71,5 @@ defmodule Chat.Data.ReviewValidationTest do
     cs = Validation.validate_review_update(existing, update)
 
     refute cs.valid?
-  end
-
-  # --- Helpers ---
-
-  defp build_review(author, origin_hash, opts \\ []) do
-    review = %Review{
-      review_hash: Keyword.get(opts, :review_hash) || random_review_hash(),
-      origin_hash: origin_hash,
-      author_hash: User.extract_pq_card(author).user_hash,
-      content_b64: :crypto.strong_rand_bytes(48),
-      deleted_flag: false,
-      parent_sign_hash: nil,
-      owner_timestamp: Keyword.get(opts, :ts, System.os_time(:millisecond))
-    }
-
-    sign_with_hash(review, author.sign_skey, &ReviewSignHash.from_binary/1)
   end
 end

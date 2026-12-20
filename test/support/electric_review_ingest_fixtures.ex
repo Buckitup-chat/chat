@@ -41,9 +41,11 @@ defmodule Chat.Test.ElectricReviewIngestFixtures do
 
   @doc """
   A fresh review by `ctx.author` on `ctx.origin_hash`, signed by the author, as an ingest
-  `insert` mutation. Returns `{review_hash, mutation, sign_hash}`.
+  `insert` mutation; `contacts_only: true` marks it for contacts only. Returns
+  `{review_hash, mutation, sign_hash}`.
   """
-  def build_review_mutation(ctx) do
+  def build_review_mutation(ctx, opts \\ []) do
+    contacts_only = Keyword.get(opts, :contacts_only, false)
     review_hash = :crypto.strong_rand_bytes(64) |> ReviewHash.from_binary()
     ts = System.os_time(:millisecond)
 
@@ -52,6 +54,7 @@ defmodule Chat.Test.ElectricReviewIngestFixtures do
       origin_hash: ctx.origin_hash,
       author_hash: ctx.author_hash,
       content_b64: :crypto.strong_rand_bytes(48),
+      contacts_only_flag: contacts_only,
       deleted_flag: false,
       parent_sign_hash: nil,
       owner_timestamp: ts
@@ -60,18 +63,22 @@ defmodule Chat.Test.ElectricReviewIngestFixtures do
     {sign_b64, sign_hash} =
       signature_and_hash(review, ctx.author.sign_skey, &ReviewSignHash.from_binary/1)
 
+    modified = %{
+      "review_hash" => review_hash,
+      "origin_hash" => ctx.origin_hash,
+      "author_hash" => ctx.author_hash,
+      "content_b64" => to_base64(review.content_b64),
+      "deleted_flag" => false,
+      "owner_timestamp" => ts,
+      "sign_b64" => to_base64(sign_b64),
+      "sign_hash" => sign_hash
+    }
+
+    modified = if contacts_only, do: Map.put(modified, "contacts_only_flag", true), else: modified
+
     mutation = %{
       "type" => "insert",
-      "modified" => %{
-        "review_hash" => review_hash,
-        "origin_hash" => ctx.origin_hash,
-        "author_hash" => ctx.author_hash,
-        "content_b64" => to_base64(review.content_b64),
-        "deleted_flag" => false,
-        "owner_timestamp" => ts,
-        "sign_b64" => to_base64(sign_b64),
-        "sign_hash" => sign_hash
-      },
+      "modified" => modified,
       "syncMetadata" => %{"relation" => "review"}
     }
 

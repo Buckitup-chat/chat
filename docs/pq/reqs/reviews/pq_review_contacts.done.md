@@ -146,6 +146,7 @@ filter.
 - **none** — `review_password_sign_hash` proves the candidate was promoted to `review_public_passwords` (auto-promotion). No rights exist.
 - **post** — `review_password_sign_hash` proves promotion happened. `revoke_right_sign_hash` proves the author gave the origin revoke capability before promotion.
 - **pre** — `review_password_sign_hash` is null at submission time because the review is not yet promoted. Both rights must exist, proving the author gave the origin the ability to post or revoke. When the origin approves and the password row appears, the author updates their `review_list` row to fill in `review_password_sign_hash`.
+- **A contacts-only review** (`contacts_only_flag`) takes all three as null in any mode: it is never moderated ([Contacts-only tier](pq_review_contacts_only.in_progress.md)).
 
 #### Server validation on review_list ingest
 

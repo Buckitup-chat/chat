@@ -4,6 +4,7 @@ defmodule Chat.Data.Schemas.Review do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias Chat.Data.Integrity
   alias Chat.Data.Types.ReviewHash
   alias Chat.Data.Types.ReviewSignHash
   alias Chat.Data.Types.UserHash
@@ -16,6 +17,7 @@ defmodule Chat.Data.Schemas.Review do
     :origin_hash,
     :author_hash,
     :content_b64,
+    :contacts_only_flag,
     :deleted_flag,
     :parent_sign_hash,
     :owner_timestamp,
@@ -27,6 +29,7 @@ defmodule Chat.Data.Schemas.Review do
     :origin_hash,
     :author_hash,
     :content_b64,
+    :contacts_only_flag,
     :deleted_flag,
     :owner_timestamp,
     :sign_b64,
@@ -53,6 +56,8 @@ defmodule Chat.Data.Schemas.Review do
     field(:origin_hash, UserHash)
     field(:author_hash, UserHash)
     field(:content_b64, :binary)
+    # `to_contacts` tier: set at insert, never changed, never published
+    field(:contacts_only_flag, :boolean, default: false)
     field(:deleted_flag, :boolean, default: false)
     field(:parent_sign_hash, ReviewSignHash)
     field(:owner_timestamp, :integer)
@@ -82,6 +87,7 @@ defmodule Chat.Data.Schemas.Review do
       review
       |> Map.from_struct()
       |> Map.drop([:sign_b64, :sign_hash, :__meta__])
+      |> Integrity.drop_unless_true([:contacts_only_flag])
     end
 
     def signing_key(review), do: User.get_card(review.author_hash).sign_pkey

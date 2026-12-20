@@ -12,7 +12,9 @@ defmodule Chat.Data.Versioning do
         main_conflict_target: :message_id,
         version_conflict_target: [:message_id, :sign_hash],
         fields: [:message_id, :dialog_hash, ...],
-        mutable_fields: [:content_b64, :deleted_flag, ...]
+        mutable_fields: [:content_b64, :deleted_flag, ...],
+        # optional: a newer insert of a known key replaces nothing unless these match
+        conflict_same_fields: [...]
 
   ## Generated functions
 
@@ -50,11 +52,19 @@ defmodule Chat.Data.Versioning do
     version_conflict_target = Keyword.fetch!(opts, :version_conflict_target)
     fields = Keyword.fetch!(opts, :fields)
     mutable_fields = Keyword.fetch!(opts, :mutable_fields)
+    conflict_same_fields = Keyword.get(opts, :conflict_same_fields, [])
 
     set_ast =
       for field <- mutable_fields do
         {field, quote(do: fragment(unquote("EXCLUDED.#{field}")))}
       end
+
+    same_fields_ast =
+      Enum.reduce(conflict_same_fields, true, fn field, acc ->
+        quote(
+          do: unquote(acc) and field(m, unquote(field)) == fragment(unquote("EXCLUDED.#{field}"))
+        )
+      end)
 
     fetch_body =
       if is_atom(main_conflict_target) do
@@ -152,8 +162,9 @@ defmodule Chat.Data.Versioning do
             set: unquote(set_ast)
           ],
           where:
-            is_nil(m.owner_timestamp) or
-              m.owner_timestamp < fragment("EXCLUDED.owner_timestamp")
+            (is_nil(m.owner_timestamp) or
+               m.owner_timestamp < fragment("EXCLUDED.owner_timestamp")) and
+              unquote(same_fields_ast)
         )
       end
 

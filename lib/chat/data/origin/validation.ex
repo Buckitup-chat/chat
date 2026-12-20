@@ -58,6 +58,7 @@ defmodule Chat.Data.Origin.Validation do
       left_join: p in ReviewPublicPassword,
       on: p.review_hash == r.review_hash,
       where: r.origin_hash == ^origin_hash and r.deleted_flag == false,
+      where: r.contacts_only_flag == false,
       where: is_nil(p.sign_hash),
       limit: 1,
       select: r.review_hash

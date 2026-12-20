@@ -62,8 +62,9 @@ defmodule ChatWeb.ElectricLive.OriginSandboxLive.ApiClient do
            ) do
       password_hashes = MapSet.new(passwords, & &1["review_hash"])
 
+      # Deleted and contacts-only reviews are never pending moderation
       reviews
-      |> Enum.reject(&(&1["deleted_flag"] in [true, "true", "t"]))
+      |> Enum.reject(&(true_flag?(&1["deleted_flag"]) or true_flag?(&1["contacts_only_flag"])))
       |> Enum.any?(fn r -> r["review_hash"] not in password_hashes end)
     else
       _ -> false
@@ -238,4 +239,6 @@ defmodule ChatWeb.ElectricLive.OriginSandboxLive.ApiClient do
 
     ingest(payload, sign_skey, base_url)
   end
+
+  defp true_flag?(value), do: value in [true, "true", "t"]
 end

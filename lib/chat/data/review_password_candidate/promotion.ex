@@ -33,10 +33,11 @@ defmodule Chat.Data.ReviewPasswordCandidate.Promotion do
   # --- Phase 1: Server wraps candidates into unsigned right candidates ---
 
   def promote_candidate(%ReviewPasswordCandidate{} = candidate) do
-    with %{origin_hash: origin_hash} <- ReviewData.get_review(candidate.review_hash),
+    with %{origin_hash: origin_hash} <- publishable_review(candidate.review_hash),
          %{moderation_mode: mode} <- OriginData.get_origin(origin_hash) do
       promote_by_mode(mode, candidate, origin_hash)
     else
+      {:error, _} = error -> error
       _ -> {:error, "review or origin not found"}
     end
   end
@@ -44,11 +45,21 @@ defmodule Chat.Data.ReviewPasswordCandidate.Promotion do
   # --- Phase 2: Author signed right candidates, verify and promote ---
 
   def complete_promotion(review_hash) do
-    with %{origin_hash: origin_hash} <- ReviewData.get_review(review_hash),
+    with %{origin_hash: origin_hash} <- publishable_review(review_hash),
          %{moderation_mode: mode} <- OriginData.get_origin(origin_hash) do
       complete_by_mode(mode, review_hash, origin_hash)
     else
+      {:error, _} = error -> error
       _ -> {:error, "review or origin not found"}
+    end
+  end
+
+  # Ingest already refuses candidates for a contacts-only review; checked again here
+  # because promotion is what writes the key in the clear
+  defp publishable_review(review_hash) do
+    case ReviewData.get_review(review_hash) do
+      %{contacts_only_flag: true} -> {:error, "review is for contacts only"}
+      review -> review
     end
   end
 

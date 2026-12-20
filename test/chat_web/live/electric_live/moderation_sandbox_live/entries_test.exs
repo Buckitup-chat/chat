@@ -25,6 +25,12 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.EntriesTest do
   end
 
   describe "build/5" do
+    test "a contacts-only review is not queued", ctx do
+      review = Map.put(ctx.review, "contacts_only_flag", true)
+
+      assert Entries.build([review], [], [], [], ctx.crypt_skey) == []
+    end
+
     test "pre-moderation: post right unlocks the review before it is public", ctx do
       post_right = wrap_right(ctx, ctx.password, 200)
 

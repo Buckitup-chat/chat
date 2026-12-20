@@ -20,6 +20,7 @@ defmodule Chat.Data.Schemas.ReviewVersion do
     field(:origin_hash, UserHash)
     field(:author_hash, UserHash)
     field(:content_b64, :binary)
+    field(:contacts_only_flag, :boolean, default: false)
     field(:deleted_flag, :boolean, default: false)
     field(:parent_sign_hash, ReviewSignHash)
     field(:owner_timestamp, :integer)
@@ -34,6 +35,7 @@ defmodule Chat.Data.Schemas.ReviewVersion do
       :origin_hash,
       :author_hash,
       :content_b64,
+      :contacts_only_flag,
       :deleted_flag,
       :parent_sign_hash,
       :owner_timestamp,

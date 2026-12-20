@@ -52,6 +52,16 @@ defmodule Chat.Test.ReviewFixtures do
   end
 
   def insert_review(author, origin_hash, opts \\ []) do
+    signed = build_review(author, origin_hash, opts)
+    {:ok, _} = ShapeWriter.write(:review, :insert, signed)
+    signed
+  end
+
+  @doc """
+  A signed review, not written. Options: `review_hash`, `review_password`, `content_b64`, `ts`,
+  `contacts_only`, `parent_sign_hash`. Carries its `review_password`.
+  """
+  def build_review(author, origin_hash, opts \\ []) do
     review_hash = Keyword.get_lazy(opts, :review_hash, fn -> random_review_hash() end)
 
     review_password =
@@ -70,14 +80,15 @@ defmodule Chat.Test.ReviewFixtures do
       origin_hash: origin_hash,
       author_hash: author_hash,
       content_b64: content_b64,
+      contacts_only_flag: Keyword.get(opts, :contacts_only, false),
       deleted_flag: false,
-      parent_sign_hash: nil,
+      parent_sign_hash: Keyword.get(opts, :parent_sign_hash),
       owner_timestamp: ts
     }
 
-    signed = sign_with_hash(review, author.sign_skey, &ReviewSignHash.from_binary/1)
-    {:ok, _} = ShapeWriter.write(:review, :insert, signed)
-    Map.put(signed, :review_password, review_password)
+    review
+    |> sign_with_hash(author.sign_skey, &ReviewSignHash.from_binary/1)
+    |> Map.put(:review_password, review_password)
   end
 
   def insert_password_candidate(author, review, origin_hash) do
@@ -181,6 +192,18 @@ defmodule Chat.Test.ReviewFixtures do
   end
 
   def insert_public_password(author, review, origin_hash, opts \\ []) do
+    signed = build_public_password(author, review, origin_hash, opts)
+
+    {:ok, _} =
+      %ReviewPublicPassword{}
+      |> ReviewPublicPassword.create_changeset(Map.from_struct(signed))
+      |> PublicPasswordData.upsert_review_public_password()
+
+    signed
+  end
+
+  @doc "A signed review_public_passwords row, not written. Options: `password_b64`, `ts`."
+  def build_public_password(author, review, origin_hash, opts \\ []) do
     author_hash = User.extract_pq_card(author).user_hash
     password_b64 = Keyword.get_lazy(opts, :password_b64, fn -> :crypto.strong_rand_bytes(32) end)
     ts = Keyword.get(opts, :ts, System.os_time(:millisecond))
@@ -194,14 +217,7 @@ defmodule Chat.Test.ReviewFixtures do
       owner_timestamp: ts
     }
 
-    signed = sign_with_hash(rp, author.sign_skey, &ReviewPasswordSignHash.from_binary/1)
-
-    {:ok, _} =
-      %ReviewPublicPassword{}
-      |> ReviewPublicPassword.create_changeset(Map.from_struct(signed))
-      |> PublicPasswordData.upsert_review_public_password()
-
-    signed
+    sign_with_hash(rp, author.sign_skey, &ReviewPasswordSignHash.from_binary/1)
   end
 
   def insert_post_right(author, review, origin_hash) do
@@ -257,7 +273,7 @@ defmodule Chat.Test.ReviewFixtures do
   def random_revoke_sign_hash,
     do: :crypto.strong_rand_bytes(64) |> ReviewRevokeRightSignHash.from_binary()
 
-  defp build_right(author, review, origin_hash, schema, hash_fn) do
+  def build_right(author, review, origin_hash, schema, hash_fn) do
     right =
       struct(schema, %{
         review_hash: review.review_hash,

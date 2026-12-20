@@ -103,6 +103,9 @@ defmodule Chat.Data.ReviewPasswordCandidate.Validation do
       nil ->
         Ecto.Changeset.add_error(changeset, :review_hash, "review does not exist")
 
+      %{contacts_only_flag: true} ->
+        Ecto.Changeset.add_error(changeset, :review_hash, "review is for contacts only")
+
       %{author_hash: ^author_hash} ->
         changeset
 

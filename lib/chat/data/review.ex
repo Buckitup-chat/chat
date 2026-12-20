@@ -40,8 +40,9 @@ defmodule Chat.Data.Review do
         ]
       ],
       where:
-        is_nil(r.owner_timestamp) or
-          r.owner_timestamp < fragment("EXCLUDED.owner_timestamp")
+        (is_nil(r.owner_timestamp) or
+           r.owner_timestamp < fragment("EXCLUDED.owner_timestamp")) and
+          r.contacts_only_flag == fragment("EXCLUDED.contacts_only_flag")
     )
   end
 end

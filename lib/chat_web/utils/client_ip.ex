@@ -7,6 +7,7 @@ defmodule ChatWeb.Utils.ClientIp do
   """
 
   import Plug.Conn, only: [get_req_header: 2]
+  import Bitwise
 
   def of(conn) do
     with true <- proxy?(conn.remote_ip),
@@ -24,6 +25,10 @@ defmodule ChatWeb.Utils.ClientIp do
   defp proxy?({172, b, _, _}) when b in 16..31, do: true
   defp proxy?({192, 168, _, _}), do: true
   defp proxy?({0, 0, 0, 0, 0, 0, 0, 1}), do: true
-  defp proxy?({a, _, _, _, _, _, _, _}) when Bitwise.band(a, 0xFE00) == 0xFC00, do: true
+
+  defp proxy?({0, 0, 0, 0, 0, 0xFFFF, ab, cd}),
+    do: proxy?({ab >>> 8, ab &&& 0xFF, cd >>> 8, cd &&& 0xFF})
+
+  defp proxy?({a, _, _, _, _, _, _, _}) when (a &&& 0xFE00) == 0xFC00, do: true
   defp proxy?(_), do: false
 end

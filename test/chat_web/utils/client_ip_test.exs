@@ -16,6 +16,9 @@ defmodule ChatWeb.Utils.ClientIpTest do
 
     assert ClientIp.of(from({0, 0, 0, 0, 0, 0, 0, 1}, "2001:db8::1")) ==
              {8193, 3512, 0, 0, 0, 0, 0, 1}
+
+    assert ClientIp.of(from({0, 0, 0, 0, 0, 0xFFFF, 0xAC12, 0x0002}, "203.0.113.7")) ==
+             {203, 0, 113, 7}
   end
 
   test "from a public address, the header is ignored" do

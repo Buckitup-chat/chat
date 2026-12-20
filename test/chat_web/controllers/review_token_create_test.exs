@@ -6,6 +6,10 @@ defmodule ChatWeb.ReviewTokenCreateTest do
     def create(_bot_hash, _origin_order_hash), do: {:ok, "AAAABBBBCCCCDDDDEEEEFFFFGGGG1234"}
   end
 
+  defmodule CreatorEcho do
+    def create(_bot_hash, origin_order_hash), do: {:ok, origin_order_hash}
+  end
+
   defmodule CreatorNoVouch do
     def create(_bot_hash, _origin_order_hash), do: {:error, :no_live_vouch}
   end
@@ -81,6 +85,18 @@ defmodule ChatWeb.ReviewTokenCreateTest do
 
       assert %{"error" => "Malformed origin_order_hash"} =
                json_response(conn, 400)
+    end
+
+    test "passes the order hash on lowercased", %{conn: conn} do
+      controller = with_mocks(Worker: WorkerOk, TokenCreator: CreatorEcho)
+      hash = "org_ord_" <> String.duplicate("AB", 64)
+
+      conn =
+        conn
+        |> put_req_header("authorization", "Bearer valid-bearer")
+        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => hash})
+
+      assert json_response(conn, 200)["nonce"] == String.downcase(hash)
     end
 
     test "returns nonce for reusable token (no origin_order_hash)", %{conn: conn} do

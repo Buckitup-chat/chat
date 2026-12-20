@@ -16,9 +16,8 @@ defmodule ChatWeb.ReviewTokenController do
 
   def create(conn, params) do
     bot_hash = params["bot_hash"]
-    origin_order_hash = params["origin_order_hash"]
 
-    with :ok <- check_order_hash(origin_order_hash),
+    with {:ok, origin_order_hash} <- check_order_hash(params["origin_order_hash"]),
          {:ok, bearer} <- extract_bearer(conn),
          {:ok, origin_hash} <- fetch_bot_origin(bot_hash),
          :ok <- check_rate_limit(origin_hash),
@@ -61,11 +60,11 @@ defmodule ChatWeb.ReviewTokenController do
     end
   end
 
-  defp check_order_hash(nil), do: :ok
+  defp check_order_hash(nil), do: {:ok, nil}
 
   defp check_order_hash(hash) do
     case OriginOrderHash.cast(hash) do
-      {:ok, _} -> :ok
+      {:ok, normalized} -> {:ok, normalized}
       :error -> {:error, :invalid_origin_order_hash}
     end
   end

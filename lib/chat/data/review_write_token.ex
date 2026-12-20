@@ -39,9 +39,17 @@ defmodule Chat.Data.ReviewWriteToken do
     |> repo().delete_all()
   end
 
-  def link_to_review(repo, nonce_hash, review_hash) do
+  @doc """
+  Links the token to `review_hash` while it is live, bound to `author_hash`, of
+  `origin_hash` and unused, or already linked to this very review (a re-send).
+  Returns `{count, nil}`; 0 means the token refused the review.
+  """
+  def link_to_review(repo, nonce_hash, review_hash, author_hash, origin_hash) do
     from(rwt in ReviewWriteToken,
-      where: rwt.nonce_hash == ^nonce_hash and is_nil(rwt.review_hash)
+      where:
+        rwt.nonce_hash == ^nonce_hash and rwt.deleted_flag == false and
+          rwt.user_hash == ^author_hash and rwt.origin_hash == ^origin_hash and
+          (is_nil(rwt.review_hash) or rwt.review_hash == ^review_hash)
     )
     |> repo.update_all(set: [review_hash: review_hash])
   end

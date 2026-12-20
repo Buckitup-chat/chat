@@ -12,6 +12,7 @@ defmodule Chat.Data.Review.Validation do
   alias Chat.Data.User, as: UserData
   alias Chat.Data.User.Validation, as: UserValidation
   alias EnigmaPq
+  alias Phoenix.Sync.Writer
   alias Phoenix.Sync.Writer.Operation
 
   # --- Peer sync validation ---
@@ -144,17 +145,28 @@ defmodule Chat.Data.Review.Validation do
     Versioning.pre_apply_versioning(multi, changeset, context)
   end
 
-  def link_token_if_nonce(multi, changeset, %{nonce: nonce}) when is_binary(nonce) do
+  # The gate check runs before this transaction, so the token can change between
+  # check and apply (another review with the same nonce, a tombstone). The
+  # conditional link decides; when no row links, the review insert rolls back.
+  def link_token_if_nonce(multi, changeset, context, %{nonce: nonce}) when is_binary(nonce) do
     review_hash = Ecto.Changeset.get_field(changeset, :review_hash)
+    author_hash = Ecto.Changeset.get_field(changeset, :author_hash)
+    origin_hash = Ecto.Changeset.get_field(changeset, :origin_hash)
+    nonce_hash = ReviewWriteTokenNonceHash.from_nonce(nonce)
 
-    Ecto.Multi.run(multi, :link_review_token, fn repo, _changes ->
-      nonce_hash = ReviewWriteTokenNonceHash.from_nonce(nonce)
-      {count, _} = TokenData.link_to_review(repo, nonce_hash, review_hash)
-      {:ok, count}
+    Ecto.Multi.run(multi, Writer.operation_name(context, :link_review_token), fn repo, _ ->
+      case TokenData.link_to_review(repo, nonce_hash, review_hash, author_hash, origin_hash) do
+        {1, _} ->
+          {:ok, nonce_hash}
+
+        {0, _} ->
+          message = OriginGate.link_rejection(nonce_hash, author_hash, origin_hash)
+          {:error, %Writer.Error{message: message, operation: context.operation}}
+      end
     end)
   end
 
-  def link_token_if_nonce(multi, _changeset, _pop_context), do: multi
+  def link_token_if_nonce(multi, _changeset, _context, _pop_context), do: multi
 
   # --- Shared helpers ---
 

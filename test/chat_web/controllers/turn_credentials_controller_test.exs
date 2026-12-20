@@ -3,6 +3,7 @@ defmodule ChatWeb.TurnCredentialsControllerTest do
   use ChatWeb.DataCase
 
   import Chat.Test.ReadGateHelpers
+  import Chat.Test.TrustedProxies
 
   alias Chat.Challenge
   alias Chat.Data.User
@@ -132,6 +133,24 @@ defmodule ChatWeb.TurnCredentialsControllerTest do
 
       assert %{"error" => "rate_limited", "retry_after" => _} = json_response(conn, 429)
     end
+
+    test "behind a trusted proxy, each forwarded client has its own limit", ctx do
+      trust_proxies(["127.0.0.1"])
+
+      for _ <- 1..Config.rate_per_ip_hour(),
+          do: assert(ctx |> post_forwarded("203.0.113.7") |> json_response(200))
+
+      assert ctx |> post_forwarded("203.0.113.7") |> json_response(429)
+      assert ctx |> post_forwarded("203.0.113.8") |> json_response(200)
+    end
+
+    # No proxy is trusted by default: a new X-Forwarded-For per request is no new limit
+    test "an untrusted peer's forwarded header is ignored", ctx do
+      for n <- 1..Config.rate_per_ip_hour(),
+          do: assert(ctx |> post_forwarded("203.0.113.#{n}") |> json_response(200))
+
+      assert ctx |> post_forwarded("198.51.100.1") |> json_response(429)
+    end
   end
 
   describe "with TURN disabled" do
@@ -202,6 +221,12 @@ defmodule ChatWeb.TurnCredentialsControllerTest do
       challenge_id: challenge_id,
       signature: signature
     })
+  end
+
+  defp post_forwarded(%{conn: conn, alice: alice, alice_card: card}, client) do
+    conn
+    |> put_req_header("x-forwarded-for", client)
+    |> post_turn_credentials(card.user_hash, alice.sign_skey)
   end
 
   defp enable_turn do

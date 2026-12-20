@@ -227,6 +227,10 @@ DATABASE_URL=ecto://buckitup:<password>@127.0.0.1:5432/buckitup
 SECRET_KEY_BASE=<the same value as in the build>
 # Where the TURN relay is advertised: the device's local address.
 TURN_PUBLIC_IP=192.168.50.1
+# nginx (§ 7) on this host: its X-Forwarded-For names the client for per-client
+# limits (TURN credentials and others) and for the WebRTC socket. Unset, every
+# client behind nginx counts as one.
+TRUSTED_PROXIES=127.0.0.1
 # The release writes its boot-time config here; its own folder is read-only.
 RELEASE_TMP=/var/lib/buckitup/tmp
 ```
@@ -326,6 +330,8 @@ server {
 	# Device-link relay (WebSocket).
 	location /webrtc-socket/ {
 		proxy_pass http://127.0.0.1:4000;
+		# Its own proxy_set_header lines drop the server-level ones: set it again.
+		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 		proxy_set_header Upgrade $http_upgrade;
 		proxy_set_header Connection "upgrade";
 		proxy_read_timeout 3600s;

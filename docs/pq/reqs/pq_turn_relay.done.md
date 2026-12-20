@@ -159,8 +159,9 @@ identities. The endpoint limits issues per client IP instead —
 `TURN_RATE_PER_IP_HOUR` (default 60) in a sliding hour, in an ETS table owned
 by a GenServer, swept like `Chat.Challenge` — and answers `429
 {"error": "rate_limited", "retry_after": <seconds>}` past it. The address is
-`conn.remote_ip`, with a reverse proxy's forwarded header trusted only from
-that proxy. The default is lenient because carrier-grade NAT puts many phones
+the peer's, or the last `X-Forwarded-For` entry when the peer is a reverse
+proxy listed in `TRUSTED_PROXIES` (none by default; `ChatWeb.Utils.ClientIp`).
+The default is lenient because carrier-grade NAT puts many phones
 behind one address; what bounds a determined abuser is the relay's port range
 and the host firewall's rate limits (§ The relay).
 

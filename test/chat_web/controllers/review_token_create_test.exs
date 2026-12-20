@@ -61,11 +61,26 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         conn
         |> put_req_header("content-type", "application/json")
         |> put_req_header("authorization", "Bearer valid-bearer")
-        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => "org_ord_x"})
+        |> controller.create(%{
+          "bot_hash" => "u_bot",
+          "origin_order_hash" => "org_ord_" <> String.duplicate("ab", 64)
+        })
 
       assert %{"nonce" => nonce, "url" => url} = json_response(conn, 200)
       assert nonce == "AAAABBBBCCCCDDDDEEEEFFFFGGGG1234"
       assert url =~ "/r/#{nonce}"
+    end
+
+    test "returns 400 for an origin_order_hash not in the server's format", %{conn: conn} do
+      controller = with_mocks(Worker: WorkerOk, TokenCreator: CreatorOk)
+
+      conn =
+        conn
+        |> put_req_header("authorization", "Bearer valid-bearer")
+        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => "order-42"})
+
+      assert %{"error" => "origin_order_hash must be org_ord_ and 128 hex digits"} =
+               json_response(conn, 400)
     end
 
     test "returns nonce for reusable token (no origin_order_hash)", %{conn: conn} do

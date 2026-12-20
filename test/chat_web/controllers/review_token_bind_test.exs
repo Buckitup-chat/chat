@@ -275,6 +275,22 @@ defmodule ChatWeb.ReviewTokenBindTest do
       assert [_retry_after] = get_resp_header(limited, "retry-after")
     end
 
+    test "behind a local proxy, limits each forwarded client, not the proxy", %{
+      controller: controller
+    } do
+      proxy = {172, 18, 0, 2}
+
+      for _ <- 1..11 do
+        {a, b, c, d} = unique_ip()
+
+        conn =
+          %{build_conn() | remote_ip: proxy}
+          |> put_req_header("x-forwarded-for", "#{a + 190}.#{b}.#{c}.#{d}")
+
+        assert %{"nonce" => _} = conn |> controller.bind(bind_params()) |> json_response(200)
+      end
+    end
+
     test "rejects before PoP check when limited", %{conn: conn} do
       controller =
         with_mocks(IngestPop: PopMissing, TokenBinder: BinderReusable)

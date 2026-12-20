@@ -242,6 +242,7 @@ defmodule ChatWeb.Router do
 
   scope "/r/api", ChatWeb do
     pipe_through :api
+    options "/*path", ReviewTokenController, :options
     post "/token/create", ReviewTokenController, :create
     post "/token/bind", ReviewTokenController, :bind
     post "/bot/start", ReviewBotController, :start

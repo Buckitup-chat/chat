@@ -4,11 +4,13 @@ defmodule ChatWeb.ReviewTokenController do
   use ChatWeb, :controller
 
   alias Chat.Data.ReviewWriteToken
+  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.ReviewBot.TokenBinder
   alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
+  alias ChatWeb.Utils.ClientIp
   alias ChatWeb.Utils.IngestPop
   alias ChatWeb.Utils.RateLimited
 
@@ -16,7 +18,8 @@ defmodule ChatWeb.ReviewTokenController do
     bot_hash = params["bot_hash"]
     origin_order_hash = params["origin_order_hash"]
 
-    with {:ok, bearer} <- extract_bearer(conn),
+    with :ok <- check_order_hash(origin_order_hash),
+         {:ok, bearer} <- extract_bearer(conn),
          {:ok, origin_hash} <- fetch_bot_origin(bot_hash),
          :ok <- check_rate_limit(origin_hash),
          :ok <- Worker.verify_auth(bot_hash, bearer),
@@ -25,6 +28,11 @@ defmodule ChatWeb.ReviewTokenController do
       url = "#{ChatWeb.Endpoint.url()}/r/#{nonce}"
       json(conn, %{nonce: nonce, url: url})
     else
+      {:error, :invalid_origin_order_hash} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{error: "origin_order_hash must be org_ord_ and 128 hex digits"})
+
       {:error, :missing_auth_token} ->
         conn |> put_status(:unauthorized) |> json(%{error: "Missing Authorization header"})
 
@@ -50,6 +58,15 @@ defmodule ChatWeb.ReviewTokenController do
 
       {:error, reason} ->
         conn |> put_status(:unprocessable_entity) |> json(%{error: inspect(reason)})
+    end
+  end
+
+  defp check_order_hash(nil), do: :ok
+
+  defp check_order_hash(hash) do
+    case OriginOrderHash.cast(hash) do
+      {:ok, _} -> :ok
+      :error -> {:error, :invalid_origin_order_hash}
     end
   end
 
@@ -85,7 +102,7 @@ defmodule ChatWeb.ReviewTokenController do
   }
 
   def bind(conn, %{"nonce" => nonce, "user_hash" => user_hash} = params) do
-    with :ok <- RateLimited.check({:token_bind_ip, conn.remote_ip}),
+    with :ok <- RateLimited.check({:token_bind_ip, ClientIp.of(conn)}),
          :ok <- RateLimited.check({:token_bind_user, user_hash}),
          {:ok, pop_context} <- IngestPop.context(params),
          {:ok, bound_nonce} <- TokenBinder.bind(nonce, user_hash, pop_context) do
@@ -103,6 +120,9 @@ defmodule ChatWeb.ReviewTokenController do
         conn |> put_status(status) |> json(%{error: msg})
     end
   end
+
+  "A browser's CORS preflight: `:api`'s CORSPlug answers it before this runs."
+  def options(conn, _params), do: send_resp(conn, 204, "")
 
   def show(conn, %{"nonce" => nonce}) do
     case nonce

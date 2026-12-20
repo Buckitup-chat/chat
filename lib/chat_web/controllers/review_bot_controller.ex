@@ -8,6 +8,7 @@ defmodule ChatWeb.ReviewBotController do
 
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Runner
+  alias ChatWeb.Utils.ClientIp
   alias ChatWeb.Utils.IngestPop
   alias ChatWeb.Utils.RateLimited
 
@@ -22,7 +23,7 @@ defmodule ChatWeb.ReviewBotController do
 
   def start(conn, %{"bot_hash" => bot_hash, "identity_b64" => identity_b64} = params)
       when is_binary(bot_hash) and is_binary(identity_b64) do
-    with :ok <- RateLimited.check({:bot_start_ip, conn.remote_ip}),
+    with :ok <- RateLimited.check({:bot_start_ip, ClientIp.of(conn)}),
          {:ok, auth_token} <- fetch_auth_token(params),
          {:ok, bot} <- Runner.fetch_live_bot(bot_hash),
          {:ok, pop_context} <- IngestPop.context(params),

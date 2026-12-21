@@ -70,8 +70,12 @@ defmodule Chat.Recovery.TunnelClients.Sync do
   defp gateway_urls(%{"urls" => urls}), do: gateway_urls(%{urls: urls})
   defp gateway_urls(_none), do: []
 
-  defp running(state),
-    do: Registry.select(state.names.registry, [{{:"$1", :"$2", :_}, [], [{{:"$1", :"$2"}}]}])
+  # The registry drops a stopped client asynchronously: a dead pid is not running
+  defp running(state) do
+    state.names.registry
+    |> Registry.select([{{:"$1", :"$2", :_}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.filter(fn {_url, pid} -> Process.alive?(pid) end)
+  end
 
   defp start(state, url) do
     {:ok, _pid} =

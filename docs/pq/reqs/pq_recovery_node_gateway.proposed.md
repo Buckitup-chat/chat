@@ -167,7 +167,11 @@ device  → gateway  {req_id, status, body}
   either side. NAT mappings and proxies drop idle connections, and a closed
   tunnel must be noticed before a client is.
 - **Reconnects back off**: exponential from 1 s up to 5 min, with jitter, and
-  each attempt registers again from step 1.
+  each attempt registers again from step 1. The backoff starts over once a
+  registered tunnel has stayed up for 5 min. A registration not accepted in
+  15 s counts as a failed attempt.
+- The device serves at most 16 forwarded requests at once, over all its
+  tunnels; one more is answered `429` with `busy`.
 - Gateways are independent. Each tunnel reconnects on its own; one gateway
   down leaves the others serving.
 

@@ -9,8 +9,11 @@ defmodule Chat.Recovery.TunnelClients do
   tunnels to gateways no longer listed close, new ones open, and the others
   send the newer descriptor.
 
-  `states/0` is each tunnel's `t:Chat.Recovery.TunnelClient.status/0`, by
+  `states/0` is each tunnel's `t:Chat.Recovery.TunnelClient.Status.t/0`, by
   gateway URL, for the owner's screen.
+
+  The tunnels share 16 requests served at once, whatever a
+  gateway sends; one more is answered `429`.
 
   Options go to the sync and on to each client; `:name` names the tree.
   """
@@ -19,6 +22,8 @@ defmodule Chat.Recovery.TunnelClients do
 
   alias Chat.Recovery.TunnelClients.Sync
   alias Custodian.Endorsement
+
+  @max_requests 16
 
   @doc """
   The tunnels as a service of the connectivity switch: an entry of
@@ -37,7 +42,7 @@ defmodule Chat.Recovery.TunnelClients do
     do: name |> names() |> Map.fetch!(:sync) |> GenServer.cast(:refresh)
 
   @doc "Each tunnel's state by gateway URL; none while the tunnels do not run"
-  @spec states(atom()) :: %{String.t() => Chat.Recovery.TunnelClient.status()}
+  @spec states(atom()) :: %{String.t() => Chat.Recovery.TunnelClient.Status.t()}
   def states(name \\ __MODULE__), do: name |> names() |> Map.fetch!(:registry) |> select_states()
 
   # The registry goes away with the tunnels, between any check and the select too
@@ -55,7 +60,7 @@ defmodule Chat.Recovery.TunnelClients do
 
     [
       {Registry, keys: :unique, name: names.registry},
-      {Task.Supervisor, name: names.tasks},
+      {Task.Supervisor, name: names.tasks, max_children: @max_requests},
       {DynamicSupervisor, name: names.children, strategy: :one_for_one},
       {Sync, opts}
     ]

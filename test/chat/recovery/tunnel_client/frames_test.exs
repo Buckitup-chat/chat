@@ -61,6 +61,28 @@ defmodule Chat.Recovery.TunnelClient.FramesTest do
              Frames.answer(frame, fn _, _ -> {:error, :refused, :nonce_used} end)
   end
 
+  test "a request that fails is answered still, with its req_id" do
+    frame = %{
+      "req_id" => "r",
+      "method" => "GET",
+      "path" => "/shares/s1",
+      "query" => "",
+      "body" => %{}
+    }
+
+    for call <- [
+          fn _, _ -> {:error, :refused, :reason_no_status_knows} end,
+          fn _, _ -> raise "boom" end,
+          fn _, _ -> exit({:timeout, :call}) end,
+          fn _, _ -> throw(:up) end
+        ] do
+      assert %{req_id: "r", status: 500, body: %{error: "internal"}} == Frames.answer(frame, call)
+    end
+
+    assert %{req_id: "r", status: 400, body: %{error: "malformed"}} ==
+             Frames.answer(%{frame | "query" => "nonce=%ff"}, fn _, _ -> {:ok, %{}} end)
+  end
+
   test "the registration carries the node key's proof over the gateway's host and challenge" do
     key = node_key()
     challenge = :crypto.strong_rand_bytes(32)

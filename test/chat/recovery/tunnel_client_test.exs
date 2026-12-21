@@ -6,23 +6,18 @@ defmodule Chat.Recovery.TunnelClientTest do
 
   use ChatWeb.DataCase, async: false
 
-  import Chat.Test.RecoveryFakeGateway
-  import Chat.Test.RecoveryGatewayFixtures
-  import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0]
+  import Chat.Test.RecoveryFakeGateway, only: [stop_gateway: 1]
+  import Chat.Test.RecoveryGatewayFixtures, only: [gateway_descriptor: 3]
+  import Chat.Test.RecoveryTunnelHelpers
   import Support.RetryHelper
 
-  alias Chat.Recovery.Gateway
   alias Chat.Recovery.TunnelClients
 
   @gw_a "gw-a.example"
   @gw_b "gw-b.example"
   @wait 2_000
 
-  setup do
-    name = Module.concat(__MODULE__, "T#{System.unique_integer([:positive])}")
-
-    %{name: name, key: node_key(), operator: create_account(), ports: :ets.new(:ports, [:public])}
-  end
+  setup do: tunnel_context(__MODULE__)
 
   test "registers with the node's proof and serves forwarded requests through the node", ctx do
     serve(ctx, @gw_a)
@@ -140,60 +135,5 @@ defmodule Chat.Recovery.TunnelClientTest do
     start_supervised!({TunnelClients, name: ctx.name, descriptor: fn -> descriptor end})
 
     assert TunnelClients.states(ctx.name) == %{}
-  end
-
-  defp serve(ctx, host, opts \\ []) do
-    port = start_gateway(host, opts)
-    :ets.insert(ctx.ports, {host, port})
-    port
-  end
-
-  # Returns an agent holding the descriptor, so a test can endorse anew
-  defp start_tunnels(ctx, hosts, opts \\ []) do
-    # Supervised before the tunnels, so it stops after them
-    descriptor =
-      {Agent, fn -> descriptor(ctx, hosts) end}
-      |> Supervisor.child_spec(id: make_ref())
-      |> start_supervised!()
-
-    opts =
-      [
-        name: ctx.name,
-        descriptor: fn -> Agent.get(descriptor, & &1) end,
-        sign: node_signer(ctx.key),
-        call: fn _op, _args -> {:ok, %{}} end,
-        dial: fn %URI{host: host} -> {:http, "127.0.0.1", port(ctx, host)} end,
-        retry_after: 20,
-        max_backoff: 100
-      ]
-      |> Keyword.merge(opts)
-
-    start_supervised!({TunnelClients, opts})
-    descriptor
-  end
-
-  defp endorse(ctx, descriptor, hosts) do
-    Agent.update(descriptor, fn _ -> descriptor(ctx, hosts) end)
-    TunnelClients.refresh(ctx.name)
-  end
-
-  defp descriptor(ctx, hosts),
-    do: gateway_descriptor(ctx.key, ctx.operator, Enum.map(hosts, &via(ctx, &1)))
-
-  defp via(ctx, host), do: Gateway.via_url(host, ctx.key.id)
-
-  defp port(ctx, host), do: ctx.ports |> :ets.lookup(host) |> then(fn [{^host, port}] -> port end)
-
-  defp state_of(ctx, host), do: ctx.name |> TunnelClients.states() |> Map.get(via(ctx, host))
-
-  defp forward(host, frame) do
-    socket =
-      receive do
-        {:gateway_connected, ^host, socket} -> socket
-      after
-        0 -> raise "no tunnel at #{host}"
-      end
-
-    send(socket, {:forward, frame})
   end
 end

@@ -8,14 +8,17 @@ defmodule Chat.Recovery.TunnelClient do
   the descriptor and the node key's proof, then serves each forwarded request
   through `Custodian.call/2` (`Chat.Recovery.TunnelClient.Frames`), each in a
   task of its own, so a slow call holds up neither pings nor other requests.
+  While the tasks supervisor is full, a request is answered `429` at once.
 
   It pings every `ping_every` (25 s) and closes a tunnel silent for
-  `idle_timeout` (60 s). A tunnel that fails, closes or is refused opens again
-  after an exponential backoff from `retry_after` (1 s) to `max_backoff`
-  (5 min), with jitter, and registers anew. The backoff starts over once the
-  gateway accepts a registration.
+  `idle_timeout` (60 s), or not registered within `registration_timeout`
+  (15 s). A tunnel that fails, closes or is refused opens again after an
+  exponential backoff from `retry_after` (1 s) to `max_backoff` (5 min), with
+  jitter, and registers anew. The backoff starts over once a registered tunnel
+  has stayed up for `max_backoff`: a gateway that accepts and drops at once is
+  not dialled every second.
 
-  Its `t:status/0`, for the owner's screen, is its value in the registry.
+  Its `t:Chat.Recovery.TunnelClient.Status.t/0`, for the owner's screen, is its value in the registry.
 
   Options: `:url`, `:registry` and `:tasks`, the `Task.Supervisor` requests
   are served under (required); `:descriptor`, `:sign` and
@@ -30,6 +33,10 @@ defmodule Chat.Recovery.TunnelClient do
   alias Chat.Recovery.Gateway
   alias Chat.Recovery.TunnelClient.Frames
   alias Chat.Recovery.TunnelClient.Socket
+  alias Chat.Recovery.TunnelClient.Status
+
+  # The gateway chooses its refusal text: the owner's screen and the log get this much
+  @max_reason 64
 
   @defaults [
     ping_every: :timer.seconds(25),
@@ -37,15 +44,11 @@ defmodule Chat.Recovery.TunnelClient do
     retry_after: :timer.seconds(1),
     max_backoff: :timer.minutes(5),
     connect_timeout: :timer.seconds(10),
+    registration_timeout: :timer.seconds(15),
     call: &Custodian.call/2,
     sign: &Custodian.KeyStore.AdminDb.sign/1,
     descriptor: &Chat.Recovery.TunnelClients.Sync.own_descriptor/0
   ]
-
-  @type status ::
-          %{state: :connecting, next_attempt_at: DateTime.t() | nil}
-          | %{state: :connected, since: DateTime.t()}
-          | %{state: :refused, reason: String.t(), next_attempt_at: DateTime.t()}
 
   def child_spec(opts),
     do: %{id: {__MODULE__, Keyword.fetch!(opts, :url)}, start: {__MODULE__, :start_link, [opts]}}
@@ -53,7 +56,7 @@ defmodule Chat.Recovery.TunnelClient do
   def start_link(opts) do
     name =
       {:via, Registry,
-       {Keyword.fetch!(opts, :registry), Keyword.fetch!(opts, :url), connecting(nil)}}
+       {Keyword.fetch!(opts, :registry), Keyword.fetch!(opts, :url), Status.connecting(nil)}}
 
     GenServer.start_link(__MODULE__, opts, name: name)
   end
@@ -88,6 +91,7 @@ defmodule Chat.Recovery.TunnelClient do
         socket: nil,
         session: nil,
         registered: false,
+        sent_descriptor: nil,
         refused: nil,
         failures: 0,
         seen_at: now()
@@ -108,19 +112,26 @@ defmodule Chat.Recovery.TunnelClient do
       {:ping, session} when session == state.session ->
         ping(state)
 
-      {:answer, session, answer} when session == state.session ->
-        state |> push_json(answer) |> after_frames()
+      {:answer, session, json} when session == state.session ->
+        state |> push({:text, json}) |> after_frames()
+
+      {:registration_deadline, session} when session == state.session and not state.registered ->
+        back_off(state, :registration_timeout)
+
+      {:stayed_up, session} when session == state.session ->
+        {:noreply, %{state | failures: 0}}
 
       :descriptor_changed when state.registered ->
-        state |> push_json(%{descriptor: state.descriptor.()}) |> after_frames()
+        state |> push_newer_descriptor() |> after_frames()
 
-      # Of a tunnel closed since, or before its registration
-      {:ping, _session} ->
+      # Of a tunnel closed since, or past its registration
+      {kind, _session} when kind in [:ping, :registration_deadline, :stayed_up] ->
         {:noreply, state}
 
-      {:answer, _session, _answer} ->
+      {:answer, _session, _json} ->
         {:noreply, state}
 
+      # `accepted/1` sends it
       :descriptor_changed ->
         {:noreply, state}
 
@@ -139,6 +150,7 @@ defmodule Chat.Recovery.TunnelClient do
       {:ok, socket} ->
         session = make_ref()
         Process.send_after(self(), {:ping, session}, state.ping_every)
+        Process.send_after(self(), {:registration_deadline, session}, state.registration_timeout)
         {:noreply, %{state | socket: socket, session: session, seen_at: now()}}
 
       {:error, reason} ->
@@ -176,9 +188,11 @@ defmodule Chat.Recovery.TunnelClient do
   defp take_message(message, state) do
     case message do
       {:ok, %{"challenge" => "0x" <> hex}} when not state.registered -> register(state, hex)
-      {:ok, %{"ok" => true}} -> {:ok, registered(state)}
-      {:ok, %{"error" => reason}} when is_binary(reason) -> {:ok, %{state | refused: reason}}
-      {:ok, %{"req_id" => _} = request} when state.registered -> {:ok, serve(state, request)}
+      {:ok, %{"ok" => true}} when not state.registered -> accepted(state)
+      # A descriptor update is answered `ok` too
+      {:ok, %{"ok" => true}} -> {:ok, state}
+      {:ok, %{"error" => reason}} when is_binary(reason) -> {:ok, refused(state, reason)}
+      {:ok, %{"req_id" => _} = request} when state.registered -> serve(state, request)
       _ -> {:closed, state, :malformed}
     end
   end
@@ -186,20 +200,34 @@ defmodule Chat.Recovery.TunnelClient do
   defp register(state, hex) do
     case Base.decode16(hex, case: :mixed) do
       {:ok, challenge} ->
-        registration = Frames.registration(state.descriptor.(), challenge, state.host, state.sign)
-        push_json(state, registration)
+        descriptor = state.descriptor.()
+        registration = Frames.registration(descriptor, challenge, state.host, state.sign)
+        push_json(%{state | sent_descriptor: descriptor}, registration)
 
       :error ->
         {:closed, state, :malformed}
     end
   end
 
-  defp registered(state) do
+  defp accepted(state) do
     ["registered at ", state.host] |> log(:info)
-    put_status(state, %{state: :connected, since: DateTime.utc_now()})
+    Status.put(state.registry, state.url, Status.connected())
+    Process.send_after(self(), {:stayed_up, state.session}, state.max_backoff)
 
-    %{state | registered: true, failures: 0}
+    push_newer_descriptor(%{state | registered: true})
   end
+
+  defp push_newer_descriptor(state) do
+    case state.descriptor.() do
+      sent when sent == state.sent_descriptor ->
+        {:ok, state}
+
+      descriptor ->
+        push_json(%{state | sent_descriptor: descriptor}, %{descriptor: descriptor})
+    end
+  end
+
+  defp refused(state, reason), do: %{state | refused: String.slice(reason, 0, @max_reason)}
 
   defp serve(state, request) do
     client = self()
@@ -207,12 +235,14 @@ defmodule Chat.Recovery.TunnelClient do
     call = state.call
 
     # Tagged with the session: an answer that outlives its tunnel is dropped
-    {:ok, _pid} =
-      Task.Supervisor.start_child(state.tasks, fn ->
-        send(client, {:answer, session, Frames.answer(request, call)})
-      end)
-
-    state
+    state.tasks
+    |> Task.Supervisor.start_child(fn ->
+      send(client, {:answer, session, Frames.answer_json(request, call)})
+    end)
+    |> case do
+      {:ok, _pid} -> {:ok, state}
+      {:error, :max_children} -> push_json(state, Frames.busy(request))
+    end
   end
 
   defp ping(state) do
@@ -244,7 +274,7 @@ defmodule Chat.Recovery.TunnelClient do
 
     Process.send_after(self(), :connect, delay)
     next_attempt_at = DateTime.add(DateTime.utc_now(), delay, :millisecond)
-    put_status(state, down_status(state.refused, next_attempt_at))
+    Status.put(state.registry, state.url, Status.down(state.refused, next_attempt_at))
 
     ["tunnel to ", state.host, " is down, next attempt in ", Integer.to_string(delay), " ms: "]
     |> Enum.concat([inspect(state.refused || reason)])
@@ -256,16 +286,6 @@ defmodule Chat.Recovery.TunnelClient do
 
   # Between half the delay and all of it: tunnels of many devices do not come back at once
   defp jitter(delay), do: div(delay, 2) + :rand.uniform(div(delay, 2) + 1) - 1
-
-  defp down_status(nil, next_attempt_at), do: connecting(next_attempt_at)
-
-  defp down_status(refusal, next_attempt_at),
-    do: %{state: :refused, reason: refusal, next_attempt_at: next_attempt_at}
-
-  defp connecting(next_attempt_at), do: %{state: :connecting, next_attempt_at: next_attempt_at}
-
-  defp put_status(state, status),
-    do: Registry.update_value(state.registry, state.url, fn _ -> status end)
 
   @impl true
   def terminate(_reason, state) do

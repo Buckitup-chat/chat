@@ -25,14 +25,17 @@ defmodule Chat.Test.RecoveryFakeGateway do
 
   @doc """
   Serves the gateway `host` for the calling test, on `port` (any free one by
-  default); `refuse:` a reason to refuse every registration with, `real:` see
-  above. Returns the port.
+  default); `refuse:` a reason to refuse every registration with, `mute:` true
+  to answer none, `on_register:` a function run before each is answered,
+  `real:` see above. Returns the port.
   """
   def start_gateway(host, opts \\ []) do
     state = %{
       host: host,
       test: self(),
       refuse: Keyword.get(opts, :refuse),
+      mute: Keyword.get(opts, :mute, false),
+      on_register: Keyword.get(opts, :on_register, fn -> :ok end),
       real: Keyword.get(opts, :real)
     }
 
@@ -96,11 +99,17 @@ defmodule Chat.Test.RecoveryFakeGateway do
     @impl true
     def handle_in({text, opcode: :text}, state) do
       case Jason.decode!(text) do
+        %{"sig" => _} when state.mute ->
+          {:ok, state}
+
         %{"descriptor" => descriptor, "sig" => sig} ->
+          state.on_register.()
           register(state, descriptor, sig)
 
+        # As the gateway's own tunnel, it answers an update `ok`
         %{"descriptor" => descriptor} ->
-          report(state, {:gateway_descriptor, state.host, descriptor})
+          send(state.test, {:gateway_descriptor, state.host, descriptor})
+          {:push, frame(%{ok: true}), state}
 
         %{"req_id" => _} = answer ->
           report(state, {:gateway_answer, state.host, answer})

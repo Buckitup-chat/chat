@@ -13,7 +13,7 @@ defmodule ChatWeb.Recovery.ViaNodeControllerTest do
   import Chat.Test.RecoveryNodeFixtures
   import Chat.Test.RecoveryReleaseFixtures
   import Chat.Test.RecoveryTunnelDevice
-  import ExUnit.CaptureLog
+  import Support.LogHelper
 
   alias Chat.Recovery.Gateway
   alias Chat.Test.RecoveryChain
@@ -83,16 +83,5 @@ defmodule ChatWeb.Recovery.ViaNodeControllerTest do
     assert log =~ "Recovery gateway: POST n_"
     refute log =~ request["share_ecies"]
     refute log =~ "the-share"
-  end
-
-  defp with_debug_log(fun) do
-    level = Logger.level()
-    Logger.configure(level: :debug)
-
-    try do
-      capture_log([level: :debug], fun)
-    after
-      Logger.configure(level: level)
-    end
   end
 end

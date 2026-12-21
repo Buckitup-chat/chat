@@ -7,7 +7,7 @@ defmodule ChatWeb.Recovery.ViaControllerTest do
   import Chat.Test.RecoveryGatewayFixtures
   import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0]
   import Chat.Test.RecoveryTunnelDevice
-  import ExUnit.CaptureLog, only: [capture_log: 1]
+  import Support.LogHelper
 
   alias Chat.Recovery.Gateway
 
@@ -74,7 +74,7 @@ defmodule ChatWeb.Recovery.ViaControllerTest do
       start_supervised!(Gateway)
 
       log =
-        capture_log(fn ->
+        with_debug_log(fn ->
           assert %{"error" => "not_found"} ==
                    conn
                    |> get("/recovery/via/x%0A%5Binfo%5D%20forged/health")

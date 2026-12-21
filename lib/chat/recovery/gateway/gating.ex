@@ -5,15 +5,22 @@ defmodule Chat.Recovery.Gateway.Gating do
   `device.<device_id>.recovery.gateway`.
 
   Registration asks `vouched?/1`. This process re-asks it for every open
-  tunnel's operator whenever a vouch token row changes, and closes the tunnels
-  of operators no longer vouched for. A database trigger (`NOTIFY
-  vouch_token_changed`) tells it of every change, synced ones included;
-  changes that come close together are checked once.
+  tunnel's operator and closes the tunnels of operators no longer vouched for:
+
+  - whenever a vouch token row changes. A database trigger (`NOTIFY
+    vouch_token_changed`) tells it of every change, synced ones included;
+    changes that come close together are checked once;
+  - when it starts and every 5 min: a change made while nobody listened, here
+    restarting or the connection down, is not notified again.
+
+  A re-check the database fails keeps the tunnels and is retried in 5 s.
 
   Runs under the gateway while its policy is `vouched`.
   """
 
   use GenServer
+
+  use Toolbox.OriginLog
 
   alias Chat.Data.VouchToken
   alias Chat.DeviceId
@@ -22,7 +29,11 @@ defmodule Chat.Recovery.Gateway.Gating do
   alias Chat.Recovery.Gateway.Tunnels
 
   @channel "vouch_token_changed"
-  @default_debounce 200
+  @defaults [
+    debounce: 200,
+    recheck_every: :timer.minutes(5),
+    retry_after: :timer.seconds(5)
+  ]
 
   @doc "The resource a gateway's owner vouches for"
   @spec scope() :: String.t()
@@ -55,46 +66,81 @@ defmodule Chat.Recovery.Gateway.Gating do
   @impl true
   def init(opts) do
     {:ok, conn} = Postgrex.Notifications.start_link(listen_opts())
-    # `:eventually` while reconnecting: the listen is replayed once connected
+    # `:eventually` while not connected: the listen is replayed once connected
     {_ok_or_eventually, _ref} = Postgrex.Notifications.listen(conn, @channel)
 
-    {:ok, %{debounce: Keyword.get(opts, :debounce, @default_debounce), scheduled: false}}
+    state = @defaults |> Keyword.merge(opts) |> Map.new() |> Map.put(:scheduled, false)
+    schedule_periodic(state)
+
+    {:ok, state, {:continue, :recheck}}
   end
 
   @impl true
-  def handle_call(:recheck, _from, state) do
-    close_unvouched()
+  def handle_continue(:recheck, state), do: {:noreply, recheck_or_retry(state)}
 
-    {:reply, :ok, state}
+  @impl true
+  def handle_call(:recheck, _from, state) do
+    {:reply, :ok, recheck_or_retry(state)}
   end
 
   @impl true
   def handle_info(message, state) do
     case message do
       {:notification, _conn, _ref, @channel, _payload} when not state.scheduled ->
-        Process.send_after(self(), :recheck, state.debounce)
-        {:noreply, %{state | scheduled: true}}
+        {:noreply, schedule(state, state.debounce)}
 
       :recheck ->
-        close_unvouched()
-        {:noreply, %{state | scheduled: false}}
+        {:noreply, recheck_or_retry(%{state | scheduled: false})}
+
+      # Apart from `:recheck`: a notification must not start a cycle of its own
+      :periodic_recheck ->
+        schedule_periodic(state)
+        {:noreply, recheck_or_retry(state)}
 
       _ ->
         {:noreply, state}
     end
   end
 
+  defp recheck_or_retry(state) do
+    case close_unvouched() do
+      :ok -> state
+      :failed when state.scheduled -> state
+      :failed -> schedule(state, state.retry_after)
+    end
+  end
+
+  defp schedule(state, delay) do
+    Process.send_after(self(), :recheck, delay)
+
+    %{state | scheduled: true}
+  end
+
+  defp schedule_periodic(state),
+    do: Process.send_after(self(), :periodic_recheck, state.recheck_every)
+
+  # A database failure says nothing about a vouch: every tunnel stays
   defp close_unvouched do
     Tunnels.operator_tunnels()
     |> Enum.group_by(fn {operator, _pid} -> operator end, fn {_operator, pid} -> pid end)
     |> Enum.reject(fn {operator, _pids} -> vouched?(operator) end)
     |> Enum.flat_map(fn {_operator, pids} -> pids end)
     |> Enum.each(&send(&1, {:refuse, :not_vouched}))
+  rescue
+    error -> recheck_failed(inspect(error.__struct__))
+  catch
+    :exit, reason -> recheck_failed(inspect(reason))
+  end
+
+  defp recheck_failed(reason) do
+    ["re-check failed: ", reason] |> log(:warning)
+
+    :failed
   end
 
   defp listen_opts do
     Chat.Repo.config()
     |> Keyword.take([:hostname, :port, :database, :username, :password, :socket_dir])
-    |> Keyword.put(:auto_reconnect, true)
+    |> Keyword.merge(auto_reconnect: true, sync_connect: false)
   end
 end

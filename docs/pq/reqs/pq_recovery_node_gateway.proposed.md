@@ -221,7 +221,9 @@ whose. Every gateway runs one of two policies, set in its configuration:
   revocation (the vouch token row changes) and at every registration. A
   trigger on `vouch_tokens` notifies the gateway of every change, synced rows
   included; the gateway re-checks the operator of each open tunnel and closes
-  those no longer vouched for with `not_vouched`.
+  those no longer vouched for with `not_vouched`. It also re-checks at start and
+  every 5 min, for changes it was not told of. A registration is checked before
+  it takes a slot and again after, so a revocation in between is not missed.
 - **A refusal names its reason** (`not_vouched`, `unknown_operator`,
   `not_in_urls`, `bad_signature`, `limit`), shown on the owner's screen.
 
@@ -310,7 +312,8 @@ URL today.
   route answers `404` on the device too, whatever the gateway sent.
 - **Gating** (`Chat.Recovery.Gateway.Gating`) runs only under `vouched`. It
   listens for `NOTIFY vouch_token_changed` and coalesces changes that come
-  close together into one re-check.
+  close together into one re-check. A re-check the database fails keeps the
+  tunnels and is retried in 5 s.
 - **The tunnel tables are in memory.** Nothing about tunnels is stored or
   synced. A gateway restart drops the tunnels, and the devices re-register.
 

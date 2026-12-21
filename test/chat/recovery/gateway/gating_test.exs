@@ -7,11 +7,14 @@ defmodule Chat.Recovery.Gateway.GatingTest do
   import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0, create_owner: 0]
   import Chat.Test.ReviewFixtures, only: [insert_user_card: 1]
   import Chat.Test.VouchChainFixtures, only: [vouch: 5]
+  import ExUnit.CaptureLog, only: [capture_log: 1]
+  import Support.RetryHelper, only: [retry_until: 2]
 
   alias Chat.AdminDb
   alias Chat.Data.VouchToken
   alias Chat.Recovery.Gateway.Gating
   alias Chat.Recovery.Gateway.Registration
+  alias Chat.Recovery.Gateway.Tunnel
   alias Chat.Recovery.Gateway.Tunnels
 
   @challenge :crypto.strong_rand_bytes(32)
@@ -86,7 +89,7 @@ defmodule Chat.Recovery.Gateway.GatingTest do
       insert_user_card(ctx.operator)
       vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 1)
       start_supervised!(Tunnels)
-      start_supervised!({Gating, debounce: 10})
+      start_supervised!({Gating, debounce: 10, retry_after: 20})
       :ok
     end
 
@@ -116,6 +119,72 @@ defmodule Chat.Recovery.Gateway.GatingTest do
                Repo.query!(
                  "SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'vouch_token_changed_trigger'"
                )
+    end
+
+    test "a database error keeps the tunnels, and the re-check is retried", ctx do
+      socket = open_tunnel(ctx.operator.user_hash)
+      gating = Process.whereis(Gating)
+      vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 2, deleted_flag: true)
+      Repo.query!("ALTER TABLE vouch_tokens RENAME TO vouch_tokens_away")
+
+      assert capture_log(fn -> Gating.recheck() end) =~ "re-check failed"
+      refute_receive {^socket, {:refuse, _}}, 50
+      assert Process.whereis(Gating) == gating
+
+      Repo.query!("ALTER TABLE vouch_tokens_away RENAME TO vouch_tokens")
+      assert_receive {^socket, {:refuse, :not_vouched}}, 1_000
+    end
+
+    test "a revocation made while it was down closes the tunnel once it starts", ctx do
+      socket = open_tunnel(ctx.operator.user_hash)
+      stop_supervised!(Gating)
+      vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 2, deleted_flag: true)
+
+      start_supervised!(Gating)
+      assert_receive {^socket, {:refuse, :not_vouched}}, 1_000
+    end
+
+    test "a change nobody notified is found by the periodic re-check", ctx do
+      stop_supervised!(Gating)
+      start_supervised!({Gating, recheck_every: 20})
+      socket = open_tunnel(ctx.operator.user_hash)
+      vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 2, deleted_flag: true)
+
+      assert_receive {^socket, {:refuse, :not_vouched}}, 1_000
+    end
+
+    test "a vouch revoked between the check and the claim refuses the registration", ctx do
+      :sys.suspend(Tunnels)
+      registration = Task.async(fn -> register_socket(ctx) end)
+      retry_until(1_000, fn -> assert claim_waits?() end)
+
+      vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 2, deleted_flag: true)
+      :sys.resume(Tunnels)
+
+      assert {:stop, :normal, {1008, "not_vouched"}, _frame, _state} = Task.await(registration)
+    end
+
+    defp claim_waits?,
+      do:
+        Tunnels |> Process.whereis() |> Process.info(:message_queue_len) !=
+          {:message_queue_len, 0}
+
+    # The registration of the node's socket, as the server would drive it
+    defp register_socket(ctx) do
+      {:push, {:text, json}, state} =
+        Tunnel.init(%{
+          address: {127, 0, 0, 1},
+          host: gateway_host(),
+          policy: :vouched,
+          idle_timeout: 1_000,
+          registration_timeout: 1_000
+        })
+
+      %{"challenge" => "0x" <> challenge} = Jason.decode!(json)
+      proof = tunnel_proof(ctx.key, Base.decode16!(challenge, case: :lower))
+      frame = Jason.encode!(%{descriptor: ctx.descriptor, sig: proof})
+
+      Tunnel.handle_in({frame, opcode: :text}, state)
     end
 
     # A stand-in socket: claims a tunnel and relays what it gets to the test

@@ -29,6 +29,7 @@ defmodule Chat.Recovery.Gateway.Tunnel do
 
   @behaviour WebSock
 
+  alias Chat.Recovery.Gateway.Gating
   alias Chat.Recovery.Gateway.Registration
   alias Chat.Recovery.Gateway.Tunnels
 
@@ -130,8 +131,10 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   end
 
   defp accept({:ok, node}, state) do
-    case claim(state, node) do
-      :ok -> {:push, frame(%{ok: true}), %{state | node_id: node.id}}
+    with :ok <- claim(state, node),
+         :ok <- still_vouched(state.policy, node) do
+      {:push, frame(%{ok: true}), %{state | node_id: node.id}}
+    else
       # A newer socket has the id: this one closes quietly
       {:error, :replaced} -> {:stop, :normal, {1000, "replaced"}, state}
       {:error, reason} -> refuse(reason, state)
@@ -144,6 +147,13 @@ defmodule Chat.Recovery.Gateway.Tunnel do
     do: Tunnels.claim(node.id, bucket(node), address)
 
   defp claim(_registered, node), do: Tunnels.reclaim(node.id, bucket(node))
+
+  # A vouch revoked since the registration was checked: a re-check made before the
+  # claim did not see this tunnel. One revoked from here on finds it in the table
+  defp still_vouched(:open, _node), do: :ok
+
+  defp still_vouched(:vouched, node),
+    do: if(Gating.vouched?(node.operator), do: :ok, else: {:error, :not_vouched})
 
   defp bucket(%{proven: true, operator: operator}), do: {:operator, operator}
   defp bucket(%{proven: false}), do: {:unproven, :all}

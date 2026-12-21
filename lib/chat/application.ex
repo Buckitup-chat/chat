@@ -75,15 +75,7 @@ defmodule Chat.Application do
         Chat.Turn.RateLimiter,
         Chat.Turn.AllocationTracker,
         # Recovery services follow the internet (always online on host)
-        {Chat.Recovery.Connectivity.Supervisor,
-         services: [
-           RecoveryIndexer.service(),
-           Custodian.Runner.service(),
-           RecoveryGateway.service(),
-           RecoveryTunnels.service(),
-           RecoveryTelegramBot.service()
-           | RecoverySender.services()
-         ]},
+        {Chat.Recovery.Connectivity.Supervisor, services: recovery_services()},
         # Start the Endpoint (http/https)
         {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},
         # Device relay listeners are driven by platform via Chat.Turn.LanRelay
@@ -127,6 +119,18 @@ defmodule Chat.Application do
     ChatWeb.Endpoint.config_change(changed, removed)
     :ok
   end
+
+  @doc "The recovery services of this host: as `proxy`, chat leaves the node to its own process"
+  def recovery_services do
+    [
+      RecoveryIndexer.service(),
+      RecoveryGateway.service(),
+      RecoveryTelegramBot.service()
+    ] ++ RecoverySender.services() ++ node_services(RecoveryConfig.node_mode())
+  end
+
+  defp node_services(:proxy), do: []
+  defp node_services(_vm), do: [Custodian.Runner.service(), RecoveryTunnels.service()]
 
   if Mix.target() == :host do
     defp if_on_host(x), do: x

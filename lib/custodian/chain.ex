@@ -8,6 +8,10 @@ defmodule Custodian.Chain do
   it answers nonsense or a call reverts for another reason, as at an address
   of another contract.
 
+  A read takes up to 6 s, 2 to connect and 4 to receive: a deposit makes three,
+  and the node is to answer before chat's proxy (30 s) or a gateway (20 s) gives
+  up on it. A release then gives its nonce back.
+
   `rpc_opts` go to `Req` (`plug:` in tests), over those of
   `config :chat, Custodian.Chain, rpc_opts: [...]`.
   """
@@ -18,6 +22,8 @@ defmodule Custodian.Chain do
   alias Chat.Recovery.Eth.Rpc
 
   @no_owner "0x0000000000000000000000000000000000000000"
+
+  @timeouts [connect_options: [timeout: 2_000], receive_timeout: 4_000]
 
   @type error :: {:error, :unreachable | :bad_answer}
   @type secret :: %{owner: String.t(), revoked: boolean(), round_state: non_neg_integer()}
@@ -107,6 +113,7 @@ defmodule Custodian.Chain do
     :chat
     |> Application.get_env(__MODULE__, [])
     |> Keyword.get(:rpc_opts, [])
+    |> then(&Keyword.merge(@timeouts, &1))
     |> Keyword.merge(rpc_opts)
   end
 end

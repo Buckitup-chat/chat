@@ -4,8 +4,9 @@ defmodule Custodian.KeyStore.CubDb do
   ways to run): its own CubDB file, in a directory only the node's OS user
   reads. Chat has no handle on it.
 
-  It also keeps the owner the node took its first endorsement from: chat
-  cannot name another one later (`Custodian.Owner`).
+  It makes no key while the node's tables hold shares. Those were made for
+  another key, of a node that ran in the chat VM or whose directory is lost: a
+  new key could not open one, and the node would look healthy.
   """
 
   @behaviour Custodian.KeyStore
@@ -13,11 +14,12 @@ defmodule Custodian.KeyStore.CubDb do
   use Toolbox.OriginLog
 
   alias Custodian.KeyStore.Key
+  alias Custodian.Request
+  alias Custodian.Store
 
   @db __MODULE__
   @key :node_key
   @endorsement_key :endorsement
-  @owner_key :owner
 
   @doc "Opens the store in `data_dir`, made readable by this OS user only"
   def child_spec(opts) do
@@ -39,11 +41,29 @@ defmodule Custodian.KeyStore.CubDb do
 
   @impl true
   def load_or_create do
-    if CubDB.get(@db, @key) == nil do
-      case CubDB.put_new(@db, @key, Key.generate()) do
-        :ok -> ["Recovery node key generated: ", id()] |> log(:info)
-        {:error, :exists} -> :ok
-      end
+    if CubDB.get(@db, @key), do: :ok, else: create()
+  end
+
+  defp create do
+    case Request.with_store(&Store.any_share?/0) do
+      false ->
+        put_new_key()
+
+      true ->
+        "no node key made: the store holds shares made for another key, is RECOVERY_NODE_DIR lost?"
+        |> log(:error)
+
+        {:error, :store_unusable}
+
+      {:error, :not_running, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp put_new_key do
+    case CubDB.put_new(@db, @key, Key.generate()) do
+      :ok -> ["Recovery node key generated: ", id()] |> log(:info)
+      {:error, :exists} -> :ok
     end
 
     :ok
@@ -67,14 +87,6 @@ defmodule Custodian.KeyStore.CubDb do
   @impl true
   def put_endorsement(endorsement),
     do: CubDB.get_and_update(@db, @endorsement_key, &Key.newer(endorsement, &1))
-
-  @doc "The owner the node took its first endorsement from, `nil` before one"
-  @spec owner() :: %{user_hash: String.t(), sign_pkey: binary()} | nil
-  def owner, do: CubDB.get(@db, @owner_key)
-
-  @doc "Keeps `owner` unless the store has one: the first owner stays"
-  @spec pin_owner(%{user_hash: String.t(), sign_pkey: binary()}) :: :ok | {:error, :exists}
-  def pin_owner(owner), do: CubDB.put_new(@db, @owner_key, owner)
 
   defp private_key do
     CubDB.get(@db, @key) || raise "the node has no key, call load_or_create/0 first"

@@ -12,8 +12,8 @@ defmodule Custodian.Api do
     reports `:starting` and checks again on `{:store_migrated, _}` on
     `"storage"`, without a retry of its own. A node in its own process gets no
     such message, chat migrates: it asks again with the backoff.
-  - A store of a newer format, or of none, stops the node from serving for
-    good. There is no retry: the process stays, so that nothing restarts it,
+  - A store of a newer format, or of none, or with shares made for a key the
+    node no longer has, stops the node from serving for good. There is no retry: the process stays, so that nothing restarts it,
     and `store_unusable?/0` tells why the node is down.
 
   The store is on the internal unit, so a switch of the Default storage unit
@@ -117,12 +117,11 @@ defmodule Custodian.Api do
   end
 
   defp check(state) do
-    case safely(state.check_format) do
-      :ok ->
-        KeyStore.load_or_create()
-        :ets.insert(__MODULE__, {:identity, %{id: KeyStore.id()}})
-        {:noreply, %{state | waiting_migration: false}}
-
+    with :ok <- safely(state.check_format),
+         :ok <- KeyStore.load_or_create() do
+      :ets.insert(__MODULE__, {:identity, %{id: KeyStore.id()}})
+      {:noreply, %{state | waiting_migration: false}}
+    else
       {:error, :not_migrated} when state.own_process ->
         back_off(state, :not_migrated)
 
@@ -131,13 +130,21 @@ defmodule Custodian.Api do
         {:noreply, %{state | waiting_migration: true}}
 
       {:error, {:store_format, _} = reason} ->
-        ["node stays down, its store is unusable: ", inspect(reason)] |> log(:error)
-        :ets.insert(__MODULE__, {:store_unusable, true})
-        {:noreply, state}
+        stay_down(state, reason)
+
+      {:error, :store_unusable} ->
+        stay_down(state, :shares_of_another_key)
 
       {:error, reason} ->
         back_off(state, reason)
     end
+  end
+
+  defp stay_down(state, reason) do
+    ["node stays down, its store is unusable: ", inspect(reason)] |> log(:error)
+    :ets.insert(__MODULE__, {:store_unusable, true})
+
+    {:noreply, state}
   end
 
   defp back_off(%{failures: failures} = state, reason) do

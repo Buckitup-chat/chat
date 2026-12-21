@@ -10,7 +10,11 @@ defmodule Custodian.Store.Isolation do
   making chat's role a member of the node's would give chat its rights.
   Later migrations of these tables run as the node's role or a superuser.
 
-      bin/chat eval 'Custodian.Store.Isolation.isolate(Chat.Repo, "recovery_node", "chat")'
+      DATABASE_URL=ecto://postgres:PASSWORD@localhost/chat bin/chat eval \\
+        'Ecto.Migrator.with_repo(Chat.Repo, &Custodian.Store.Isolation.isolate(&1, "recovery_node", "chat"))'
+
+  `DATABASE_URL` is the superuser's, for this run only. `eval` starts neither
+  chat nor its repo: `with_repo/2` starts the repo and stops it after.
   """
 
   @tables ~W(recovery_node_shares recovery_node_nonces recovery_node_meta)

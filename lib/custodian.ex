@@ -11,7 +11,6 @@ defmodule Custodian do
   """
 
   alias Chat.NetworkSynchronization
-  alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
   alias Custodian.Deposit
   alias Custodian.Endorsement
@@ -42,8 +41,9 @@ defmodule Custodian do
   - `:disabled`: the configuration does not let this host run a node;
   - `:offline`: this device has no internet;
   - `:not_endorsed`: the owner has not endorsed the node;
-  - `:store_unusable`: its store has a format this code cannot use. It stays
-    down until the node starts anew;
+  - `:store_unusable`: its store has a format this code cannot use, or shares
+    made for a key the node no longer has. It stays down until the node starts
+    anew;
   - `:starting`: it is endorsed and online, and not up yet, for example while
     the migrations of its store have not run;
   - `:unreachable`: the node's own process does not answer on localhost.
@@ -54,6 +54,8 @@ defmodule Custodian do
   `Custodian.Deposit.refusal/0` and `Custodian.Release.refusal/0`.
 
   `:draft` and `:endorse` need no running node: they are how one comes to run.
+  They answer `:store_unusable` or `:store_unavailable` too, when the node may
+  not make its key (`Custodian.KeyStore.CubDb`).
   `:info` of a node that only lacks its endorsement answers the descriptor
   without signatures, and the reason in it.
   """
@@ -67,12 +69,8 @@ defmodule Custodian do
     end
   end
 
-  # The node in its own process cannot read chat's records: chat names the
-  # owner, and only a node that pinned none takes it (`Custodian.Owner`).
-  # A posted owner is overwritten, so a client cannot name one.
-  defp proxied(:endorse, args),
-    do: Map.put(args, "owner", Owner.to_posted(OwnerBootstrap.owner()))
-
+  # The node in its own process cannot read its owner's card: chat posts the key
+  defp proxied(:endorse, args), do: Owner.post_key(args)
   defp proxied(_op, args), do: args
 
   defp with_candidates({:ok, draft}, :draft) do

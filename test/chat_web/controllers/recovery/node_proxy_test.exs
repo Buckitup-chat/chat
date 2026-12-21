@@ -66,7 +66,8 @@ defmodule ChatWeb.Recovery.NodeProxyTest do
              conn |> get("/recovery/node/shares/0x01") |> json_response(400)
   end
 
-  test "the owner's endorsement goes through, a posted owner is chat's", %{conn: conn} do
+  test "the owner's endorsement goes through, a posted key is replaced with that of chat's owner",
+       %{conn: conn} do
     owner = create_owner()
     draft = conn |> get("/recovery/node/endorsement/draft") |> json_response(200)
     assert %{"url_candidates" => [], "current" => nil} = draft
@@ -74,10 +75,14 @@ defmodule ChatWeb.Recovery.NodeProxyTest do
     stranger = create_account("Stranger")
     posted = draft |> atomized() |> then(&endorsement(stranger, &1))
 
-    # The stranger names itself as the owner: the proxy puts chat's owner in place
+    stranger_key = Base.encode64(stranger.sign_pkey)
+
     assert %{"error" => "not_owner"} ==
              conn
-             |> post("/recovery/node/endorsement", Map.put(posted, "owner", owner_of(stranger)))
+             |> post(
+               "/recovery/node/endorsement",
+               Map.put(posted, "owner_sign_pkey", stranger_key)
+             )
              |> json_response(403)
 
     assert %{"status" => "endorsed"} ==
@@ -87,9 +92,6 @@ defmodule ChatWeb.Recovery.NodeProxyTest do
   end
 
   defp atomized(draft), do: %{id: draft["id"], chain: draft["chain"], contract: draft["contract"]}
-
-  defp owner_of(account),
-    do: %{"user_hash" => account.user_hash, "sign_pkey" => Base.encode64(account.sign_pkey)}
 
   test "a node that does not answer is unreachable", %{conn: conn} do
     stop_supervised!(Listener)

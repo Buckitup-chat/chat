@@ -15,7 +15,10 @@ defmodule Chat.Recovery.ConfigTest do
   @variables Map.keys(@chain) ++
                ~W(START_BLOCK REORG_DEPTH RECOVERY_GATEWAY) ++
                ~W(INDEXER_ENABLED NOTIFICATIONS_ENABLED NODE_ALLOWED) ++
-               ~W(RECOVERY_NODE_MODE RECOVERY_NODE_URL RECOVERY_NODE_PORT RECOVERY_NODE_DIR)
+               ~W(RECOVERY_NODE_MODE RECOVERY_NODE_URL RECOVERY_NODE_PORT) ++
+               ~W(RECOVERY_NODE_DIR RECOVERY_NODE_OWNER)
+
+  @owner "u_" <> String.duplicate("ab", 64)
 
   setup :restore_config
 
@@ -138,18 +141,20 @@ defmodule Chat.Recovery.ConfigTest do
       setup_config(%{
         "RECOVERY_NODE_MODE" => "process",
         "RECOVERY_NODE_PORT" => "5001",
-        "RECOVERY_NODE_DIR" => "/var/lib/recovery-node"
+        "RECOVERY_NODE_DIR" => "/var/lib/recovery-node",
+        "RECOVERY_NODE_OWNER" => @owner
       })
 
-      assert {Config.node_mode(), Config.node_port(), Config.node_dir()} ==
-               {:process, 5001, "/var/lib/recovery-node"}
+      assert {Config.node_mode(), Config.node_port(), Config.node_dir(), Config.node_owner()} ==
+               {:process, 5001, "/var/lib/recovery-node", @owner}
     end
 
     test "a malformed variable fails with its name" do
       for {variable, value} <- [
             {"RECOVERY_NODE_MODE", "cluster"},
             {"RECOVERY_NODE_URL", "https://127.0.0.1:4401"},
-            {"RECOVERY_NODE_PORT", "0"}
+            {"RECOVERY_NODE_PORT", "0"},
+            {"RECOVERY_NODE_OWNER", "u_12"}
           ] do
         assert_raise ArgumentError, ~r/^#{variable} must be/, fn ->
           setup_config(%{variable => value})
@@ -157,9 +162,13 @@ defmodule Chat.Recovery.ConfigTest do
       end
     end
 
-    test "the node process without its directory fails the boot" do
-      assert_raise ArgumentError, ~r/^RECOVERY_NODE_DIR must be set/, fn ->
-        setup_config(%{"RECOVERY_NODE_MODE" => "process"})
+    test "the node process without its directory or owner fails the boot" do
+      required = %{"RECOVERY_NODE_DIR" => "/var/lib/node", "RECOVERY_NODE_OWNER" => @owner}
+
+      for {missing, _value} <- required do
+        env = required |> Map.delete(missing) |> Map.put("RECOVERY_NODE_MODE", "process")
+
+        assert_raise ArgumentError, ~r/^#{missing} must be set/, fn -> setup_config(env) end
       end
     end
   end

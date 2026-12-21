@@ -64,6 +64,10 @@ defmodule Custodian.Store do
   @spec claims?(String.t()) :: boolean()
   def claims?(secret_id), do: secret_id |> String.downcase() |> staged() |> repo().exists?()
 
+  @doc "Whether the node holds any share, staged claims included"
+  @spec any_share?() :: boolean()
+  def any_share?, do: repo().exists?(Share)
+
   @doc "How many secrets the node holds a promoted share of."
   @spec holdings_count() :: non_neg_integer()
   def holdings_count,

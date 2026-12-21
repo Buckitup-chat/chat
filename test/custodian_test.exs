@@ -11,8 +11,8 @@ defmodule CustodianTest do
     def online?, do: exit({:noproc, {GenServer, :call, [:connectivity, :online?, 5000]}})
   end
 
-  rewire(Custodian, [{Chat.Recovery.Connectivity, OfflineMock}, as: OfflineCustodian])
-  rewire(Custodian, [{Chat.Recovery.Connectivity, DownMock}, as: SwitchDownCustodian])
+  rewire(Custodian.Local, [{Chat.Recovery.Connectivity, OfflineMock}, as: OfflineNode])
+  rewire(Custodian.Local, [{Chat.Recovery.Connectivity, DownMock}, as: SwitchDownNode])
 
   @ops [:health, :info, :deposit, :release, :holding]
 
@@ -36,11 +36,11 @@ defmodule CustodianTest do
 
   test "with no node running on an offline device every operation says so" do
     for op <- @ops do
-      assert {:error, :not_running, :offline} = OfflineCustodian.call(op)
+      assert {:error, :not_running, :offline} = OfflineNode.call(op, %{})
     end
   end
 
   test "a connectivity switch that is down counts as offline" do
-    assert {:error, :not_running, :offline} = SwitchDownCustodian.call(:info)
+    assert {:error, :not_running, :offline} = SwitchDownNode.call(:info, %{})
   end
 end

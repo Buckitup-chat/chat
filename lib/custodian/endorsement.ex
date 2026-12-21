@@ -27,6 +27,9 @@ defmodule Custodian.Endorsement do
           | :issued_in_future
           | :not_newer
 
+  @typedoc "Why the node has no identity: it may not run here, or may not make its key"
+  @type no_identity :: :disabled | KeyStore.no_key()
+
   @doc "Whether this host may run a node at all: the deployment is set and the node is not switched off"
   @spec allowed?() :: boolean()
   def allowed?, do: Config.enabled?(:node) and Config.chain_id() != nil
@@ -35,7 +38,7 @@ defmodule Custodian.Endorsement do
   What the owner's client shows and signs, but the URL candidates, which chat
   adds (`Custodian.call/2`). Makes the node key if there is none.
   """
-  @spec draft() :: {:ok, map()} | {:error, :disabled}
+  @spec draft() :: {:ok, map()} | {:error, no_identity()}
   def draft do
     with {:ok, node} <- identity(), do: {:ok, Map.put(node, :current, KeyStore.endorsement())}
   end
@@ -44,17 +47,14 @@ defmodule Custodian.Endorsement do
   Stores the owner's endorsement, `args` as posted, if it passes every check.
   The owner is `Custodian.Owner`'s.
   """
-  @spec accept(map()) :: :ok | {:error, :disabled | refusal()}
+  @spec accept(map()) :: :ok | {:error, no_identity() | refusal()}
   def accept(args) do
-    owner = Owner.get(args)
-
     with {:ok, node} <- identity(),
          endorsement = Map.merge(node, posted(args)),
          :ok <- Descriptor.check_fields(endorsement),
-         :ok <- check_owner_signed(endorsement, owner),
-         :ok <- check_issued_at(endorsement),
-         :ok <- store(endorsement) do
-      Owner.pin(owner)
+         :ok <- check_owner_signed(endorsement, Owner.get(args)),
+         :ok <- check_issued_at(endorsement) do
+      store(endorsement)
     end
   end
 
@@ -112,7 +112,7 @@ defmodule Custodian.Endorsement do
   end
 
   @doc "The node's descriptor. Before an endorsement is in force its signatures are `nil`."
-  @spec descriptor() :: {:ok, map()} | {:error, :disabled}
+  @spec descriptor() :: {:ok, map()} | {:error, no_identity()}
   def descriptor do
     with {:ok, node} <- identity() do
       if in_force?(),
@@ -136,9 +136,8 @@ defmodule Custodian.Endorsement do
   end
 
   defp identity do
-    if allowed?() do
-      KeyStore.load_or_create()
-
+    with {:allowed, true} <- {:allowed, allowed?()},
+         :ok <- KeyStore.load_or_create() do
       {:ok,
        %{
          id: KeyStore.id(),
@@ -147,7 +146,8 @@ defmodule Custodian.Endorsement do
          node_pubkey: "0x" <> Base.encode16(KeyStore.public_key(), case: :lower)
        }}
     else
-      {:error, :disabled}
+      {:allowed, false} -> {:error, :disabled}
+      {:error, _} = no_key -> no_key
     end
   end
 end

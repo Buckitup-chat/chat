@@ -18,6 +18,11 @@ defmodule Custodian.RemoteTest do
   test "what it does not know is an unreachable node" do
     for {status, body} <- [
           {200, %{error: "refused", reason: "a_reason_of_a_newer_node"}},
+          # An atom of this VM, and no reason
+          {200, %{error: "refused", reason: "timeout"}},
+          {200, %{error: "refused", reason: %{code: 1}}},
+          # Of the other kind
+          {200, %{error: "refused", reason: "not_endorsed"}},
           {200, %{error: "crashed", reason: "not_held"}},
           {200, %{ok: "not a map"}},
           {400, %{error: "malformed"}}

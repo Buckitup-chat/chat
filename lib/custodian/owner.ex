@@ -4,60 +4,56 @@ defmodule Custodian.Owner do
   endorsement).
 
   In the chat VM that is the device owner, `Chat.Pq.OwnerBootstrap`. A node in
-  its own process cannot read chat's records: chat's proxy posts the owner
-  with the endorsement, and the node pins the first owner it accepts an
-  endorsement from (`Custodian.KeyStore.CubDb`). After that a posted owner is
-  ignored, so a chat that runs foreign code cannot hand the node to another
-  operator. Before it the node holds no share, so there is nothing to take.
+  its own process cannot read chat's records: `RECOVERY_NODE_OWNER` names its
+  owner. Chat's proxy posts the owner's `sign_pkey` with the endorsement, and
+  the node takes only the key that hashes to that owner. So neither a chat that
+  runs foreign code nor another process on the host can name another owner.
   """
 
+  alias Chat.Data.Types.UserHash
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
-  alias Custodian.KeyStore
 
   @type t :: %{user_hash: String.t(), sign_pkey: binary()}
 
-  @doc "The owner whose endorsement counts, from `args` as posted only before a node pinned one"
+  @doc "The owner whose endorsement counts; in the own-process mode with the key `args` posted"
   @spec get(map()) :: t() | nil
-  def get(args \\ %{}) do
+  def get(args) do
     if process?(),
-      do: KeyStore.CubDb.owner() || posted(args["owner"]),
+      do: with_posted_key(Config.node_owner(), args["owner_sign_pkey"]),
       else: OwnerBootstrap.owner()
+  end
+
+  # A user hash is the hash of the card's `sign_pkey` (`Chat.Data.User.extract_pq_card/1`)
+  defp with_posted_key(user_hash, posted) do
+    with true <- is_binary(posted),
+         {:ok, sign_pkey} <- Base.decode64(posted),
+         ^user_hash <- sign_pkey |> EnigmaPq.hash() |> UserHash.from_binary() do
+      %{user_hash: user_hash, sign_pkey: sign_pkey}
+    else
+      _ -> nil
+    end
   end
 
   @doc "Whether `user_hash` is the owner whose endorsement counts"
   @spec owner?(String.t()) :: boolean()
   def owner?(user_hash) do
-    case get() do
-      %{user_hash: ^user_hash} -> true
-      _ -> false
-    end
+    if process?(),
+      do: user_hash == Config.node_owner(),
+      else: match?(%{user_hash: ^user_hash}, OwnerBootstrap.owner())
   end
-
-  @doc "Keeps the owner of an accepted endorsement, in the own-process mode only"
-  @spec pin(t()) :: :ok
-  def pin(owner) do
-    if process?(), do: KeyStore.CubDb.pin_owner(owner)
-
-    :ok
-  end
-
-  @doc "The owner as chat's proxy posts it, see `posted/1`"
-  @spec to_posted(t() | nil) :: map() | nil
-  def to_posted(nil), do: nil
-
-  def to_posted(%{user_hash: user_hash, sign_pkey: sign_pkey}),
-    do: %{"user_hash" => user_hash, "sign_pkey" => Base.encode64(sign_pkey)}
-
-  defp posted(%{"user_hash" => user_hash, "sign_pkey" => sign_pkey})
-       when is_binary(user_hash) and is_binary(sign_pkey) do
-    case Base.decode64(sign_pkey) do
-      {:ok, key} -> %{user_hash: user_hash, sign_pkey: key}
-      :error -> nil
-    end
-  end
-
-  defp posted(_), do: nil
 
   defp process?, do: Config.node_mode() == :process
+
+  @doc "`args` with chat's owner's key in place of any posted one, for a node in its own process"
+  @spec post_key(map()) :: map()
+  def post_key(args) do
+    sign_pkey =
+      case OwnerBootstrap.owner() do
+        nil -> nil
+        %{sign_pkey: sign_pkey} -> Base.encode64(sign_pkey)
+      end
+
+    Map.put(args, "owner_sign_pkey", sign_pkey)
+  end
 end

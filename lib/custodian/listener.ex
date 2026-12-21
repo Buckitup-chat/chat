@@ -4,9 +4,10 @@ defmodule Custodian.Listener do
   `{"op", "args"}` runs `Custodian.Local.call/2` and answers its result as
   JSON, always `200` (`Custodian.Remote` decodes it).
 
-  It takes no credentials. What it runs is what the public `/recovery/node/*`
-  routes run, and the endorsement authenticates itself: chat's proxy cannot
-  forge one. It listens on `127.0.0.1` only.
+  It takes no credentials, and needs none: a process on this host that calls it
+  cannot make itself the owner, as `RECOVERY_NODE_OWNER` names whose endorsement
+  counts (`Custodian.Owner`), and everything else it runs is already public
+  through `/recovery/node/*`. It listens on `127.0.0.1` only.
   """
 
   use Plug.Router

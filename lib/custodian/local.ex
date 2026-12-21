@@ -25,7 +25,7 @@ defmodule Custodian.Local do
   end
 
   defp draft do
-    with {:error, :disabled} <- Endorsement.draft(), do: {:error, :not_running, :disabled}
+    with {:error, reason} <- Endorsement.draft(), do: {:error, :not_running, reason}
   end
 
   # In the own-process mode no tunnel runs: the refresh is a cast that goes nowhere
@@ -36,8 +36,8 @@ defmodule Custodian.Local do
         TunnelClients.refresh()
         {:ok, %{status: "endorsed"}}
 
-      {:error, :disabled} ->
-        {:error, :not_running, :disabled}
+      {:error, reason} when reason in [:disabled, :store_unusable, :store_unavailable] ->
+        {:error, :not_running, reason}
 
       {:error, refusal} ->
         {:error, :refused, refusal}
@@ -52,8 +52,10 @@ defmodule Custodian.Local do
   end
 
   defp answer_not_running(:info, :not_endorsed) do
-    with {:ok, descriptor} <- Endorsement.descriptor(),
-         do: {:ok, Map.put(descriptor, :reason, :not_endorsed)}
+    case Endorsement.descriptor() do
+      {:ok, descriptor} -> {:ok, Map.put(descriptor, :reason, :not_endorsed)}
+      {:error, reason} -> {:error, :not_running, reason}
+    end
   end
 
   defp answer_not_running(_op, reason), do: {:error, :not_running, reason}

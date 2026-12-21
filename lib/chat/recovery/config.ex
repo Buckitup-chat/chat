@@ -14,6 +14,7 @@ defmodule Chat.Recovery.Config do
   | `RECOVERY_NODE_URL` (`proxy`: the node's localhost listener) | `http://127.0.0.1:4401` |
   | `RECOVERY_NODE_PORT` (`process`: the port it listens on) | `4401` |
   | `RECOVERY_NODE_DIR` (`process`: its key store) | none, required in `process` |
+  | `RECOVERY_NODE_OWNER` (`process`: the `user_hash` whose endorsement it takes) | none, required in `process` |
 
   The node mode (`pq_recovery_services` § Two ways to run): `vm` runs the node
   in the chat VM; on a server chat runs as `proxy`, calling the node over HTTP,
@@ -25,6 +26,8 @@ defmodule Chat.Recovery.Config do
   both contract addresses every service is off, whatever its own switch says;
   with them, `CHAIN_ID` is required.
   """
+
+  alias Chat.Data.Types.UserHash
 
   @key __MODULE__
   @default_reorg_depth 64
@@ -56,10 +59,13 @@ defmodule Chat.Recovery.Config do
         env_valid("RECOVERY_NODE_URL", &http_url?/1, "an http URL with a host") ||
           "http://127.0.0.1:#{@default_node_port}",
       node_port: env_int("RECOVERY_NODE_PORT", @default_node_port, 1),
-      node_dir: env("RECOVERY_NODE_DIR")
+      node_dir: env("RECOVERY_NODE_DIR"),
+      node_owner:
+        env_valid("RECOVERY_NODE_OWNER", &user_hash?/1, "u_ and 128 lowercase hex digits")
     }
     |> tap(&require_chain_id/1)
-    |> tap(&require_node_dir/1)
+    |> tap(&require_in_process(&1, :node_dir, "RECOVERY_NODE_DIR"))
+    |> tap(&require_in_process(&1, :node_owner, "RECOVERY_NODE_OWNER"))
     |> then(&:persistent_term.put(@key, &1))
   end
 
@@ -69,9 +75,9 @@ defmodule Chat.Recovery.Config do
     end
   end
 
-  defp require_node_dir(%{node_mode: mode, node_dir: dir}) do
-    if mode == :process and is_nil(dir) do
-      raise ArgumentError, "RECOVERY_NODE_DIR must be set when RECOVERY_NODE_MODE is process"
+  defp require_in_process(%{node_mode: mode} = config, key, name) do
+    if mode == :process and is_nil(config[key]) do
+      raise ArgumentError, "#{name} must be set when RECOVERY_NODE_MODE is process"
     end
   end
 
@@ -116,6 +122,8 @@ defmodule Chat.Recovery.Config do
     end
   end
 
+  defp user_hash?(value), do: UserHash.cast(value) == {:ok, value}
+
   defp env_choice(name, choices, default) do
     with value when is_binary(value) <- env(name),
          :error <- Map.fetch(choices, value) do
@@ -153,6 +161,7 @@ defmodule Chat.Recovery.Config do
   def node_url, do: get(:node_url)
   def node_port, do: get(:node_port)
   def node_dir, do: get(:node_dir)
+  def node_owner, do: get(:node_owner)
 
   defp get(key), do: @key |> :persistent_term.get() |> Map.fetch!(key)
 end

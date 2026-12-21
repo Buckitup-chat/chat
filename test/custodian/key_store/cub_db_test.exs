@@ -1,7 +1,9 @@
 defmodule Custodian.KeyStore.CubDbTest do
   @moduledoc "Not async: the store has one name per VM."
 
-  use ExUnit.Case, async: false
+  use ChatWeb.DataCase, async: false
+
+  import ExUnit.CaptureLog
 
   alias Chat.Recovery.Ecies
   alias Custodian.Descriptor
@@ -56,13 +58,14 @@ defmodule Custodian.KeyStore.CubDbTest do
     assert %{issued_at: 2} = CubDb.endorsement()
   end
 
-  test "keeps the first owner" do
-    first = %{user_hash: "u_first", sign_pkey: "first"}
+  test "makes no key while it cannot tell whether there are shares" do
+    Repo.query!("ALTER TABLE recovery_node_shares RENAME TO recovery_node_shares_away")
 
-    assert CubDb.owner() == nil
-    assert :ok = CubDb.pin_owner(first)
-    assert {:error, :exists} = CubDb.pin_owner(%{user_hash: "u_second", sign_pkey: "second"})
-    assert CubDb.owner() == first
+    assert capture_log(fn ->
+             assert {:error, :store_unavailable} = CubDb.load_or_create()
+           end) =~ "store unavailable"
+
+    assert_raise RuntimeError, ~r/no key/, fn -> CubDb.id() end
   end
 
   test "raises without a key" do

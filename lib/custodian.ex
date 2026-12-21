@@ -4,18 +4,22 @@ defmodule Custodian do
   § The facade). Nothing else in chat calls the node's modules to serve a
   request.
 
-  Here the node runs in the chat VM and `call/2` is a function call. For a node
-  in its own process it becomes an HTTP call to the node's localhost listener,
-  so `args` and answers are plain JSON data: no pids, structs or functions.
+  In the chat-VM mode `call/2` is a function call (`Custodian.Local`). On a
+  server chat runs as `proxy` and the node in its own release: `call/2` is an
+  HTTP call to the node's localhost listener (`Custodian.Remote`), so `args`
+  and answers are plain JSON data: no pids, structs or functions.
   """
 
-  alias Chat.Recovery.Connectivity
-  alias Chat.Recovery.TunnelClients
-  alias Custodian.Api
+  alias Chat.NetworkSynchronization
+  alias Chat.Pq.OwnerBootstrap
+  alias Chat.Recovery.Config
   alias Custodian.Deposit
   alias Custodian.Endorsement
+  alias Custodian.Local
+  alias Custodian.NodeUrl
+  alias Custodian.Owner
   alias Custodian.Release
-  alias Custodian.Runner
+  alias Custodian.Remote
 
   @type op :: :health | :info | :deposit | :release | :holding | :draft | :endorse
   @type reason ::
@@ -24,7 +28,12 @@ defmodule Custodian do
           | :not_endorsed
           | :store_unusable
           | :starting
+          | :unreachable
           | Release.unavailable()
+  @type result ::
+          {:ok, map()}
+          | {:error, :not_running, reason()}
+          | {:error, :refused, Endorsement.refusal() | Deposit.refusal() | Release.refusal()}
 
   @doc """
   Runs `op` on the node.
@@ -36,7 +45,8 @@ defmodule Custodian do
   - `:store_unusable`: its store has a format this code cannot use. It stays
     down until the node starts anew;
   - `:starting`: it is endorsed and online, and not up yet, for example while
-    the migrations of its store have not run.
+    the migrations of its store have not run;
+  - `:unreachable`: the node's own process does not answer on localhost.
 
   A running node answers the same way when it cannot answer a deposit, a
   release or a holding check now: `:chain_unreachable` or `:store_unavailable`
@@ -47,65 +57,41 @@ defmodule Custodian do
   `:info` of a node that only lacks its endorsement answers the descriptor
   without signatures, and the reason in it.
   """
-  @spec call(op(), map()) ::
-          {:ok, map()}
-          | {:error, :not_running, reason()}
-          | {:error, :refused, Endorsement.refusal() | Deposit.refusal() | Release.refusal()}
-  def call(op, args \\ %{}) do
-    case op do
-      :draft -> draft()
-      :endorse -> endorse(args)
-      _ -> call_node(op, args)
+  @spec call(op(), map()) :: result()
+  def call(op, args \\ %{}), do: op |> run(args) |> with_candidates(op)
+
+  defp run(op, args) do
+    case Config.node_mode() do
+      :proxy -> Remote.call(op, proxied(op, args))
+      _ -> Local.call(op, args)
     end
   end
 
-  defp draft do
-    with {:error, :disabled} <- Endorsement.draft(), do: {:error, :not_running, :disabled}
+  # The node in its own process cannot read chat's records: chat names the
+  # owner, and only a node that pinned none takes it (`Custodian.Owner`).
+  # A posted owner is overwritten, so a client cannot name one.
+  defp proxied(:endorse, args),
+    do: Map.put(args, "owner", Owner.to_posted(OwnerBootstrap.owner()))
+
+  defp proxied(_op, args), do: args
+
+  defp with_candidates({:ok, draft}, :draft) do
+    candidates =
+      NodeUrl.candidates(own_base(), NetworkSynchronization.list_electric_peers(), node_id(draft))
+
+    {:ok, Map.put(draft, :url_candidates, candidates)}
   end
 
-  defp endorse(args) do
-    case Endorsement.accept(args) do
-      :ok ->
-        Runner.reconcile()
-        TunnelClients.refresh()
-        {:ok, %{status: "endorsed"}}
+  defp with_candidates(result, _op), do: result
 
-      {:error, :disabled} ->
-        {:error, :not_running, :disabled}
+  # A remote answer has string keys
+  defp node_id(%{id: id}), do: id
+  defp node_id(%{"id" => id}), do: id
 
-      {:error, refusal} ->
-        {:error, :refused, refusal}
-    end
-  end
-
-  defp call_node(op, args) do
-    case Api.identity() do
-      {:ok, identity} -> Api.handle(op, args, identity)
-      :error -> answer_not_running(op, not_running_reason())
-    end
-  end
-
-  defp answer_not_running(:info, :not_endorsed) do
-    with {:ok, descriptor} <- Endorsement.descriptor(),
-         do: {:ok, Map.put(descriptor, :reason, :not_endorsed)}
-  end
-
-  defp answer_not_running(_op, reason), do: {:error, :not_running, reason}
-
-  defp not_running_reason do
-    cond do
-      not Endorsement.allowed?() -> :disabled
-      not online?() -> :offline
-      not Endorsement.in_force?() -> :not_endorsed
-      Api.store_unusable?() -> :store_unusable
-      true -> :starting
-    end
-  end
-
-  # While the switch itself is down or restarting, no service runs
-  defp online? do
-    Connectivity.online?()
-  catch
-    :exit, _ -> false
+  # A device serves under a name that is not public
+  if Mix.target() == :host do
+    defp own_base, do: ChatWeb.Endpoint.url()
+  else
+    defp own_base, do: nil
   end
 end

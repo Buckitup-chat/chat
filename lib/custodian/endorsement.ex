@@ -8,13 +8,11 @@ defmodule Custodian.Endorsement do
   posted ones. A refused endorsement changes nothing.
   """
 
-  alias Chat.NetworkSynchronization
-  alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
   alias Chat.TimeKeeper
   alias Custodian.Descriptor
   alias Custodian.KeyStore
-  alias Custodian.NodeUrl
+  alias Custodian.Owner
 
   # How far ahead of this host's clock an `issued_at` may be, in seconds: one
   # far in the future would outdate every later endorsement
@@ -33,38 +31,37 @@ defmodule Custodian.Endorsement do
   @spec allowed?() :: boolean()
   def allowed?, do: Config.enabled?(:node) and Config.chain_id() != nil
 
-  @doc "What the owner's client shows and signs. Makes the node key if there is none."
+  @doc """
+  What the owner's client shows and signs, but the URL candidates, which chat
+  adds (`Custodian.call/2`). Makes the node key if there is none.
+  """
   @spec draft() :: {:ok, map()} | {:error, :disabled}
   def draft do
-    with {:ok, node} <- identity() do
-      {:ok,
-       Map.merge(node, %{
-         url_candidates:
-           NodeUrl.candidates(own_base(), NetworkSynchronization.list_electric_peers(), node.id),
-         current: KeyStore.AdminDb.endorsement()
-       })}
-    end
+    with {:ok, node} <- identity(), do: {:ok, Map.put(node, :current, KeyStore.endorsement())}
   end
 
-  # A device serves under a name that is not public
-  if Mix.target() == :host do
-    defp own_base, do: ChatWeb.Endpoint.url()
-  else
-    defp own_base, do: nil
-  end
-
-  @doc "Stores the owner's endorsement, `args` as posted, if it passes every check"
+  @doc """
+  Stores the owner's endorsement, `args` as posted, if it passes every check.
+  The owner is `Custodian.Owner`'s.
+  """
   @spec accept(map()) :: :ok | {:error, :disabled | refusal()}
   def accept(args) do
+    owner = Owner.get(args)
+
     with {:ok, node} <- identity(),
          endorsement = Map.merge(node, posted(args)),
          :ok <- Descriptor.check_fields(endorsement),
-         :ok <- check_owner_signed(endorsement),
-         :ok <- check_issued_at(endorsement) do
-      endorsement
-      |> Map.put(:node_sig, node_signature(endorsement))
-      |> KeyStore.AdminDb.put_endorsement()
+         :ok <- check_owner_signed(endorsement, owner),
+         :ok <- check_issued_at(endorsement),
+         :ok <- store(endorsement) do
+      Owner.pin(owner)
     end
+  end
+
+  defp store(endorsement) do
+    endorsement
+    |> Map.put(:node_sig, node_signature(endorsement))
+    |> KeyStore.put_endorsement()
   end
 
   defp posted(args) do
@@ -77,8 +74,8 @@ defmodule Custodian.Endorsement do
   end
 
   # The user hash is the hash of the card's `sign_pkey`, so the owner's record has the card's key
-  defp check_owner_signed(%{operator: operator} = endorsement) do
-    with %{user_hash: ^operator, sign_pkey: sign_pkey} <- OwnerBootstrap.owner(),
+  defp check_owner_signed(%{operator: operator} = endorsement, owner) do
+    with %{user_hash: ^operator, sign_pkey: sign_pkey} <- owner,
          true <- Descriptor.operator_signed?(endorsement, sign_pkey) do
       :ok
     else
@@ -94,7 +91,7 @@ defmodule Custodian.Endorsement do
   end
 
   defp node_signature(endorsement) do
-    signature = endorsement |> Descriptor.signed_bytes() |> KeyStore.AdminDb.sign()
+    signature = endorsement |> Descriptor.signed_bytes() |> KeyStore.sign()
 
     "0x" <> Base.encode16(signature, case: :lower)
   end
@@ -106,9 +103,9 @@ defmodule Custodian.Endorsement do
   @spec in_force?() :: boolean()
   def in_force? do
     # The endorsement first: asking must not make a key
-    with %{operator: operator} = endorsement <- KeyStore.AdminDb.endorsement(),
+    with %{operator: operator} = endorsement <- KeyStore.endorsement(),
          {:ok, node} <- identity() do
-      Map.take(endorsement, Map.keys(node)) == node and OwnerBootstrap.owner?(operator)
+      Map.take(endorsement, Map.keys(node)) == node and Owner.owner?(operator)
     else
       _ -> false
     end
@@ -119,7 +116,7 @@ defmodule Custodian.Endorsement do
   def descriptor do
     with {:ok, node} <- identity() do
       if in_force?(),
-        do: {:ok, KeyStore.AdminDb.endorsement()},
+        do: {:ok, KeyStore.endorsement()},
         else: {:ok, unsigned(node)}
     end
   end
@@ -140,14 +137,14 @@ defmodule Custodian.Endorsement do
 
   defp identity do
     if allowed?() do
-      KeyStore.AdminDb.load_or_create()
+      KeyStore.load_or_create()
 
       {:ok,
        %{
-         id: KeyStore.AdminDb.id(),
+         id: KeyStore.id(),
          chain: "eip155:#{Config.chain_id()}",
          contract: Config.secret_recovery_address() |> String.downcase(),
-         node_pubkey: "0x" <> Base.encode16(KeyStore.AdminDb.public_key(), case: :lower)
+         node_pubkey: "0x" <> Base.encode16(KeyStore.public_key(), case: :lower)
        }}
     else
       {:error, :disabled}

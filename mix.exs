@@ -78,10 +78,18 @@ defmodule Chat.MixProject do
         plt_core_path: "priv/plts",
         plt_local_path: "priv/plts"
       ],
+      default_release: :chat,
       releases: [
         chat: [
           version: build_version(),
           applications: [chat: :permanent]
+        ],
+        # The custodian node in its own process, run under its own OS user
+        # (`pq_recovery_services` § Two ways to run)
+        custodian: [
+          version: build_version(),
+          applications: [chat: :permanent],
+          rel_templates_path: "rel/custodian"
         ]
       ]
     )

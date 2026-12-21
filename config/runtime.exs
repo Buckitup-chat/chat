@@ -12,6 +12,12 @@ import Config
 #   config :chat, ChatWeb.Endpoint, server: true
 # end
 
+# The custodian node's own release (Custodian.OwnProcess) runs no Electric:
+# its Postgres role may read the node's tables only
+if System.get_env("RECOVERY_NODE_MODE") == "process" do
+  config :phoenix_sync, mode: :disabled
+end
+
 # Firmware encryption keys for server deploys (validated by Chat.Firmware.Keys at boot).
 # Unset or empty → no keys (plain .fw only). Devices get keys from platform config, not from here.
 with env when env != :test <- config_env(),

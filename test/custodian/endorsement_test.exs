@@ -22,7 +22,8 @@ defmodule Custodian.EndorsementTest do
     assert draft.chain == "eip155:11155111"
     assert draft.contract == "0x45907bd5636ccece1819fcd6433dec71c78f3bb3"
     assert "0x0" <> _ = draft.node_pubkey
-    assert draft.url_candidates == []
+    # Chat adds them, see `Custodian.call/2`
+    refute Map.has_key?(draft, :url_candidates)
     assert draft.current == nil
   end
 

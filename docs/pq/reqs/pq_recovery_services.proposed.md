@@ -441,6 +441,46 @@ trust each other completely: either can run any code on the other
 (`:erpc.call/4`, `:sys.get_state/1`), so a clustered node is isolated from
 chat no more than one in the same VM, at the cost of a second VM.
 
+#### Running the node in its own process
+
+`RECOVERY_NODE_MODE` picks the mode: `vm` (the default, devices), `proxy`
+(chat on a server) or `process` (the node's release).
+
+- **The release.** `mix release custodian` builds the node's own release
+  (`rel/custodian/env.sh.eex`): it sets `RECOVERY_NODE_MODE=process` and
+  `RELEASE_DISTRIBUTION=none`, and `Chat.Application` then starts only
+  `Custodian.OwnProcess`: `Chat.Repo`, the key store, the node's own
+  connectivity switch and its localhost listener. It refuses to boot with
+  distributed Erlang on. It runs no Electric.
+- **Its OS user and files.** It runs under its own OS user. Its key store is
+  a CubDB file in `RECOVERY_NODE_DIR`, a directory made readable by that user
+  only (`Custodian.KeyStore.CubDb`).
+- **Its Postgres role.** Its `DATABASE_URL` names its own role. Chat's
+  migrations create the node's tables, so after them a superuser runs
+  `Custodian.Store.Isolation.isolate/3` once: the node's role owns
+  `recovery_node_shares`, `recovery_node_nonces` and `recovery_node_meta`,
+  and chat's role and `PUBLIC` have no grant on them. A later migration of
+  these tables runs as the node's role or a superuser. The node finds an
+  older store by asking again with backoff: no `"storage"` message reaches
+  its VM.
+- **HTTP on localhost only.** The node listens on `127.0.0.1:RECOVERY_NODE_PORT`
+  (`4401`), `POST /call` with `{op, args}` (`Custodian.Listener`). Chat as
+  `proxy` sends every `Custodian.call/2` there (`RECOVERY_NODE_URL`,
+  `Custodian.Remote`), so `/recovery/node/*` and the endorsement routes are
+  the same in both modes. A node that does not answer is `503`
+  `not_running`, `unreachable`. The listener takes no credentials: what it
+  runs is what the public routes run.
+- **The owner.** The node cannot read chat's owner record. Chat's proxy posts
+  the owner with each endorsement, overwriting whatever a client posted, and
+  the node pins the owner of the first endorsement it accepts
+  (`Custodian.Owner`). From then on a posted owner is ignored, so a chat that
+  runs foreign code cannot hand the node to another operator. Before the pin
+  the node holds no share: there is nothing to take.
+- **The URL candidates** of the draft come from chat's endpoint and peers:
+  chat adds them to the node's draft.
+- **No tunnel.** A server is reachable: the node runs no tunnel client
+  (`pq_recovery_node_gateway`).
+
 **Why devices run it in the chat VM.** On Nerves everything runs as root, and
 whoever controls the firmware controls the disk (§ The trust ceiling). A
 separate process, Postgres role and file there protect nothing and cost a

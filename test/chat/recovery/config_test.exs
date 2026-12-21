@@ -14,7 +14,8 @@ defmodule Chat.Recovery.ConfigTest do
 
   @variables Map.keys(@chain) ++
                ~W(START_BLOCK REORG_DEPTH RECOVERY_GATEWAY) ++
-               ~W(INDEXER_ENABLED NOTIFICATIONS_ENABLED NODE_ALLOWED)
+               ~W(INDEXER_ENABLED NOTIFICATIONS_ENABLED NODE_ALLOWED) ++
+               ~W(RECOVERY_NODE_MODE RECOVERY_NODE_URL RECOVERY_NODE_PORT RECOVERY_NODE_DIR)
 
   setup :restore_config
 
@@ -113,6 +114,53 @@ defmodule Chat.Recovery.ConfigTest do
   test "the chain without CHAIN_ID fails the boot" do
     assert_raise ArgumentError, ~r/^CHAIN_ID must be set/, fn ->
       @chain |> Map.delete("CHAIN_ID") |> setup_config()
+    end
+  end
+
+  describe "the node mode" do
+    test "runs the node in the chat VM by default" do
+      setup_config(%{})
+
+      assert Config.node_mode() == :vm
+      assert Config.node_url() == "http://127.0.0.1:4401"
+      assert Config.node_port() == 4401
+      assert Config.node_dir() == nil
+    end
+
+    test "reads the proxy's and the node process's variables" do
+      setup_config(%{
+        "RECOVERY_NODE_MODE" => "proxy",
+        "RECOVERY_NODE_URL" => "http://127.0.0.1:5001"
+      })
+
+      assert {Config.node_mode(), Config.node_url()} == {:proxy, "http://127.0.0.1:5001"}
+
+      setup_config(%{
+        "RECOVERY_NODE_MODE" => "process",
+        "RECOVERY_NODE_PORT" => "5001",
+        "RECOVERY_NODE_DIR" => "/var/lib/recovery-node"
+      })
+
+      assert {Config.node_mode(), Config.node_port(), Config.node_dir()} ==
+               {:process, 5001, "/var/lib/recovery-node"}
+    end
+
+    test "a malformed variable fails with its name" do
+      for {variable, value} <- [
+            {"RECOVERY_NODE_MODE", "cluster"},
+            {"RECOVERY_NODE_URL", "https://127.0.0.1:4401"},
+            {"RECOVERY_NODE_PORT", "0"}
+          ] do
+        assert_raise ArgumentError, ~r/^#{variable} must be/, fn ->
+          setup_config(%{variable => value})
+        end
+      end
+    end
+
+    test "the node process without its directory fails the boot" do
+      assert_raise ArgumentError, ~r/^RECOVERY_NODE_DIR must be set/, fn ->
+        setup_config(%{"RECOVERY_NODE_MODE" => "process"})
+      end
     end
   end
 

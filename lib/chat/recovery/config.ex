@@ -10,6 +10,14 @@ defmodule Chat.Recovery.Config do
   | `RECOVERY_GATEWAY` (`off`, `vouched`, `open`) | `off` |
   | `INDEXER_ENABLED`, `NOTIFICATIONS_ENABLED`, `NODE_ALLOWED` | `true` |
   | `TM_TOKEN` (this server's Telegram bot) | none: no Telegram channel |
+  | `RECOVERY_NODE_MODE` (`vm`, `proxy`, `process`) | `vm` |
+  | `RECOVERY_NODE_URL` (`proxy`: the node's localhost listener) | `http://127.0.0.1:4401` |
+  | `RECOVERY_NODE_PORT` (`process`: the port it listens on) | `4401` |
+  | `RECOVERY_NODE_DIR` (`process`: its key store) | none, required in `process` |
+
+  The node mode (`pq_recovery_services` § Two ways to run): `vm` runs the node
+  in the chat VM; on a server chat runs as `proxy`, calling the node over HTTP,
+  and the node's own release as `process`.
 
   An empty variable counts as unset; a malformed one fails the boot with its
   name. `RPC_URL` takes an `http`, `https`, `ws` or `wss` URL with a host, the
@@ -21,6 +29,8 @@ defmodule Chat.Recovery.Config do
   @key __MODULE__
   @default_reorg_depth 64
   @gateway_modes %{"off" => :off, "vouched" => :vouched, "open" => :open}
+  @node_modes %{"vm" => :vm, "proxy" => :proxy, "process" => :process}
+  @default_node_port 4401
   @booleans %{"true" => true, "false" => false}
   @address ~r/^0x[0-9a-fA-F]{40}$/
   @rpc_schemes ~W(http https ws wss)
@@ -40,15 +50,28 @@ defmodule Chat.Recovery.Config do
       indexer: env_choice("INDEXER_ENABLED", @booleans, true),
       notifications: env_choice("NOTIFICATIONS_ENABLED", @booleans, true),
       node: env_choice("NODE_ALLOWED", @booleans, true),
-      telegram_token: env("TM_TOKEN")
+      telegram_token: env("TM_TOKEN"),
+      node_mode: env_choice("RECOVERY_NODE_MODE", @node_modes, :vm),
+      node_url:
+        env_valid("RECOVERY_NODE_URL", &http_url?/1, "an http URL with a host") ||
+          "http://127.0.0.1:#{@default_node_port}",
+      node_port: env_int("RECOVERY_NODE_PORT", @default_node_port, 1),
+      node_dir: env("RECOVERY_NODE_DIR")
     }
     |> tap(&require_chain_id/1)
+    |> tap(&require_node_dir/1)
     |> then(&:persistent_term.put(@key, &1))
   end
 
   defp require_chain_id(%{chain_id: chain_id} = config) do
     if is_nil(chain_id) and chain_set?(config) do
       raise ArgumentError, "CHAIN_ID must be set when RPC_URL and both contract addresses are"
+    end
+  end
+
+  defp require_node_dir(%{node_mode: mode, node_dir: dir}) do
+    if mode == :process and is_nil(dir) do
+      raise ArgumentError, "RECOVERY_NODE_DIR must be set when RECOVERY_NODE_MODE is process"
     end
   end
 
@@ -86,6 +109,13 @@ defmodule Chat.Recovery.Config do
     end
   end
 
+  defp http_url?(value) do
+    case URI.parse(value) do
+      %URI{scheme: "http", host: host} -> host not in [nil, ""]
+      _ -> false
+    end
+  end
+
   defp env_choice(name, choices, default) do
     with value when is_binary(value) <- env(name),
          :error <- Map.fetch(choices, value) do
@@ -119,6 +149,10 @@ defmodule Chat.Recovery.Config do
   def reorg_depth, do: get(:reorg_depth)
   def gateway, do: get(:gateway)
   def telegram_token, do: get(:telegram_token)
+  def node_mode, do: get(:node_mode)
+  def node_url, do: get(:node_url)
+  def node_port, do: get(:node_port)
+  def node_dir, do: get(:node_dir)
 
   defp get(key), do: @key |> :persistent_term.get() |> Map.fetch!(key)
 end

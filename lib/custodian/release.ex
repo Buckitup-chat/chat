@@ -151,7 +151,7 @@ defmodule Custodian.Release do
 
   # A share this node key cannot open was deposited under another key: not held
   defp open(share) do
-    case KeyStore.AdminDb.decrypt(share.share_ecies) do
+    case KeyStore.decrypt(share.share_ecies) do
       {:ok, plaintext} ->
         {:ok, plaintext}
 

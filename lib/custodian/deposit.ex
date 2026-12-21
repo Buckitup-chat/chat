@@ -139,7 +139,7 @@ defmodule Custodian.Deposit do
   end
 
   defp open(share_ecies) do
-    case KeyStore.AdminDb.decrypt(share_ecies) do
+    case KeyStore.decrypt(share_ecies) do
       {:ok, share} when byte_size(share) > @max_share -> {:error, :refused, :too_large}
       {:ok, share} -> {:ok, share}
       {:error, :invalid_ciphertext} -> {:error, :refused, :undecryptable}

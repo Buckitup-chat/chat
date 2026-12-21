@@ -20,7 +20,7 @@ defmodule Chat.Recovery.TunnelClient.State do
   defstruct @enforce_keys ++
               [
                 call: &Custodian.call/2,
-                sign: &KeyStore.AdminDb.sign/1,
+                sign: &KeyStore.sign/1,
                 ping_every: :timer.seconds(25),
                 idle_timeout: :timer.seconds(60),
                 retry_after: :timer.seconds(1),

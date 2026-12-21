@@ -10,7 +10,8 @@ defmodule Custodian.Api do
     with exponential backoff.
   - A store of an older format waits for this code's migrations: the node
     reports `:starting` and checks again on `{:store_migrated, _}` on
-    `"storage"`, without a retry of its own.
+    `"storage"`, without a retry of its own. A node in its own process gets no
+    such message, chat migrates: it asks again with the backoff.
   - A store of a newer format, or of none, stops the node from serving for
     good. There is no retry: the process stays, so that nothing restarts it,
     and `store_unusable?/0` tells why the node is down.
@@ -94,7 +95,11 @@ defmodule Custodian.Api do
       @defaults
       |> Keyword.merge(opts)
       |> Map.new()
-      |> Map.merge(%{failures: 0, waiting_migration: false})
+      |> Map.merge(%{
+        failures: 0,
+        waiting_migration: false,
+        own_process: Config.node_mode() == :process
+      })
 
     {:ok, state, {:continue, :check}}
   end
@@ -114,9 +119,12 @@ defmodule Custodian.Api do
   defp check(state) do
     case safely(state.check_format) do
       :ok ->
-        KeyStore.AdminDb.load_or_create()
-        :ets.insert(__MODULE__, {:identity, %{id: KeyStore.AdminDb.id()}})
+        KeyStore.load_or_create()
+        :ets.insert(__MODULE__, {:identity, %{id: KeyStore.id()}})
         {:noreply, %{state | waiting_migration: false}}
+
+      {:error, :not_migrated} when state.own_process ->
+        back_off(state, :not_migrated)
 
       {:error, :not_migrated} ->
         log("store is not migrated yet, waiting for the migrations", :info)

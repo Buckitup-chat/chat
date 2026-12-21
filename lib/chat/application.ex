@@ -24,10 +24,19 @@ defmodule Chat.Application do
   def start(_type, _args) do
     Logger.put_application_level(:ssl, :error)
     log_version()
+    RecoveryConfig.setup()
+
+    # The custodian node's own release runs the node and nothing of chat
+    case RecoveryConfig.node_mode() do
+      :process -> Custodian.OwnProcess.start_link()
+      _ -> start_chat()
+    end
+  end
+
+  defp start_chat do
     Keys.validate!()
     Firmware.sweep()
     TurnConfig.setup()
-    RecoveryConfig.setup()
 
     children =
       [

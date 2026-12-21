@@ -6,10 +6,13 @@ defmodule ChatWeb.Recovery.NotificationsController do
   Paths, bodies and error answers are those of the TypeScript backend, so a
   client may use either. Every request proves the wallet with a fresh
   signature (`Chat.Recovery.OwnerProof`) over a text naming what it is for.
+  A server that sends nothing takes no new subscription; those it has can still
+  be listed and deleted.
   """
 
   use ChatWeb, :controller
 
+  alias Chat.Recovery.Config
   alias Chat.Recovery.Notifications
   alias Chat.Recovery.Notifications.TelegramBot
   alias Chat.Recovery.Notifications.TelegramLinks
@@ -21,12 +24,14 @@ defmodule ChatWeb.Recovery.NotificationsController do
 
   @doc "`{wallet, kind, target, ts, sig}` → `201 {id, kind, secret}`; the secret is shown once"
   def subscribe(conn, params) do
-    with {:kind, "" <> kind} <- {:kind, params["kind"]},
+    with {:enabled, true} <- {:enabled, Config.enabled?(:notifications)},
+         {:kind, "" <> kind} <- {:kind, params["kind"]},
          {:target, "" <> target} when target != "" <- {:target, params["target"]},
          {:ok, wallet} <- prove(params, {:subscribe, kind, target}),
          {:ok, created} <- Notifications.subscribe(wallet, kind, target) do
       conn |> put_status(201) |> json(created)
     else
+      {:enabled, false} -> conn |> refuse(503, "Notifications are not enabled on this server")
       {:kind, _} -> conn |> refuse(400, "kind is required")
       {:target, _} -> conn |> refuse(400, "target is required")
       {:error, refusal} -> conn |> refused(refusal)

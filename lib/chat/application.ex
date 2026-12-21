@@ -72,8 +72,8 @@ defmodule Chat.Application do
            Custodian.Runner.service(),
            RecoveryGateway.service(),
            RecoveryTunnels.service(),
-           RecoverySender.service(),
            RecoveryTelegramBot.service()
+           | RecoverySender.services()
          ]},
         # Start the Endpoint (http/https)
         {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},

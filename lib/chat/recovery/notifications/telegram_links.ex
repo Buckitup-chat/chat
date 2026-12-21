@@ -12,7 +12,6 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Chat.Db
   alias Chat.Recovery.Notifications
   alias Chat.Recovery.Notifications.TelegramLink
 
@@ -27,7 +26,7 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
   @spec buy(String.t(), integer(), String.t(), integer()) ::
           {:ok, %{url: String.t(), expiresAt: String.t()}} | {:error, Notifications.refusal()}
   def buy(wallet, proof_ts, bot_username, now) do
-    repo = Db.repo()
+    repo = Notifications.repo()
     wallet = String.downcase(wallet)
     now |> expired() |> repo.delete_all()
 
@@ -73,7 +72,8 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
 
   @doc """
   Redeems `code` for `chat_id` and subscribes that chat for the code's wallet:
-  `{:ok, wallet}`, or the reason it did not.
+  `{:ok, wallet}`, or the reason it did not. A refused chat leaves the code
+  unspent: it works once the wallet has room.
   """
   @spec redeem(String.t(), String.t(), integer()) ::
           {:ok, String.t()} | {:error, :unknown_code | Notifications.refusal()}
@@ -84,14 +84,16 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
         select: l.wallet
       )
 
-    unused
-    |> Db.repo().update_all(set: [redeemed_at: now])
-    |> case do
-      {1, [wallet]} -> subscribed(Notifications.subscribe_chat(wallet, chat_id), wallet)
-      {0, _} -> {:error, :unknown_code}
-    end
-  end
+    repo = Notifications.repo()
 
-  defp subscribed({:ok, _id}, wallet), do: {:ok, wallet}
-  defp subscribed(error, _wallet), do: error
+    repo.transaction(fn ->
+      with {1, [wallet]} <- repo.update_all(unused, set: [redeemed_at: now]),
+           {:ok, _id} <- Notifications.subscribe_chat(wallet, chat_id) do
+        wallet
+      else
+        {0, _} -> repo.rollback(:unknown_code)
+        {:error, refusal} -> repo.rollback(refusal)
+      end
+    end)
+  end
 end

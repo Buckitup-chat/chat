@@ -76,6 +76,35 @@ defmodule Chat.Recovery.Notifications.TelegramBotTest do
     assert {:error, :unknown_code} == TelegramLinks.redeem(code, "1", now)
   end
 
+  test "a code refused for a full wallet works once it has room", %{owner: owner} do
+    code = buy_code(owner, 1)
+    ids = for n <- 1..5, do: subscribe_webhook(owner, "https://hooks.example.com/#{n}")
+    now = TimeKeeper.now_unix()
+
+    assert {:error, {:conflict, "a wallet holds at most 5" <> _}} =
+             TelegramLinks.redeem(code, "4242", now)
+
+    :ok = Notifications.unsubscribe(owner.address, hd(ids))
+    assert {:ok, String.downcase(owner.address)} == TelegramLinks.redeem(code, "4242", now)
+    assert {:error, :unknown_code} == TelegramLinks.redeem(code, "4242", now)
+  end
+
+  test "a chat already subscribed redeems a second code", %{owner: owner} do
+    now = TimeKeeper.now_unix()
+
+    for ts <- 1..2 do
+      code = buy_code(owner, ts)
+      assert {:ok, _wallet} = TelegramLinks.redeem(code, "4242", now)
+    end
+
+    assert [%{kind: "telegram"}] = Notifications.list(owner.address)
+  end
+
+  defp buy_code(owner, proof_ts) do
+    {:ok, %{url: url}} = TelegramLinks.buy(owner.address, proof_ts, "bot", TimeKeeper.now_unix())
+    url |> String.split("start=") |> List.last()
+  end
+
   # The bot polls updates handed to it by `updates`, an Agent of lists
   defp start_bot(updates) do
     {:ok, agent} = Agent.start_link(fn -> updates end)

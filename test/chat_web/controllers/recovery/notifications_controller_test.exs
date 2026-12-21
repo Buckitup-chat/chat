@@ -70,6 +70,18 @@ defmodule ChatWeb.Recovery.NotificationsControllerTest do
              conn |> subscribe(owner, %{"target" => "#{@url}/6"}) |> json_response(409)
   end
 
+  test "a server that sends nothing takes no subscription, and still lists and deletes",
+       %{conn: conn, owner: owner} do
+    %{"id" => id} = conn |> subscribe(owner) |> json_response(201)
+    configure_chain(%{telegram_token: nil, notifications: false})
+
+    assert %{"message" => "Notifications are not enabled on this server"} =
+             conn |> subscribe(owner, %{"target" => "#{@url}/2"}) |> json_response(503)
+
+    assert [%{"id" => ^id}] = conn |> list(owner) |> json_response(200)
+    assert conn |> delete_sub(owner, id) |> json_response(200)
+  end
+
   test "unsubscribing takes a proof naming that one subscription", %{conn: conn, owner: owner} do
     %{"id" => id} = conn |> subscribe(owner) |> json_response(201)
     read_sig = proof(owner, :read)["sig"]

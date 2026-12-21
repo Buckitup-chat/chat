@@ -1,7 +1,7 @@
 defmodule Chat.Test.RecoveryNotificationFixtures do
   @moduledoc """
-  External notifications in tests: signed proofs, and the webhook and Telegram
-  channels stubbed through `Req.Test` under their module names.
+  External notifications in tests: signed proofs, and the channels stubbed:
+  Telegram through `Req.Test` under its module name, webhooks by their config.
   """
 
   import Chat.Test.RecoveryReleaseFixtures, only: [personal_sign: 2]
@@ -21,33 +21,39 @@ defmodule Chat.Test.RecoveryNotificationFixtures do
     %{"wallet" => owner.address, "ts" => ts, "sig" => Keyword.get(opts, :sig, sig)}
   end
 
-  @doc "Routes the webhook and Telegram requests to `Req.Test` stubs for the test"
+  @doc """
+  Routes Telegram requests to its `Req.Test` stub for the test, and webhook
+  deliveries to `stub_webhook/1`'s, every host resolving to a public address
+  """
   def stub_channels do
-    for module <- [Webhook, Telegram] do
-      previous = Application.get_env(:chat, module)
-      Application.put_env(:chat, module, req_options: [plug: {Req.Test, module}])
-      ExUnit.Callbacks.on_exit(fn -> restore(module, previous) end)
-    end
+    put_channel(Telegram, req_options: [plug: {Req.Test, Telegram}])
+    put_channel(Webhook, resolve: fn _host -> [{93, 184, 216, 34}] end)
+  end
 
-    :ok
+  @doc "Configures the channel `module` for the test"
+  def put_channel(module, config) do
+    previous = Application.get_env(:chat, module)
+    Application.put_env(:chat, module, config)
+    ExUnit.Callbacks.on_exit(fn -> restore(module, previous) end)
   end
 
   defp restore(module, nil), do: Application.delete_env(:chat, module)
   defp restore(module, previous), do: Application.put_env(:chat, module, previous)
 
   @doc """
-  Answers every webhook delivery with `status` and sends the test process
-  `{:webhook, url, headers, body}`
+  Answers every webhook delivery with `answer.()` (a status, 200 by default)
+  and sends the test process `{:webhook, url, headers, body}`
   """
-  def stub_webhook(status \\ 200) do
+  def stub_webhook(answer \\ fn -> 200 end) do
     test = self()
 
-    Req.Test.stub(Webhook, fn conn ->
-      {:ok, body, conn} = Plug.Conn.read_body(conn)
-      url = "#{conn.scheme}://#{conn.host}#{conn.request_path}"
-      send(test, {:webhook, url, Map.new(conn.req_headers), body})
-      Plug.Conn.send_resp(conn, status, "")
-    end)
+    post = fn _address, url, headers, body, _opts ->
+      send(test, {:webhook, URI.to_string(url), Map.new(headers), body})
+      {:ok, answer.()}
+    end
+
+    config = Application.get_env(:chat, Webhook, [])
+    Application.put_env(:chat, Webhook, Keyword.put(config, :post, post))
   end
 
   @doc """

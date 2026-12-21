@@ -1,7 +1,9 @@
 defmodule Chat.Recovery.Notifications.SentLog do
   @moduledoc """
   One row per event and subscription, keyed `event_id ":" subscription_id`, so
-  one server never sends one event twice across restarts and re-indexing.
+  neither a restart nor re-indexing sends again an event already logged as
+  sent. Delivery is at least once: a failure between the channel taking the
+  message and `sent_at` being written sends it again.
 
   `sent_at` is set once the channel took the message. Until then a failed
   attempt counts in `attempts` and pushes `next_attempt_at` (unix seconds) back.

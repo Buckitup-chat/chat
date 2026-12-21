@@ -8,6 +8,9 @@ defmodule Chat.Recovery.Notifications do
   server sends it (`Chat.Recovery.Notifications.Sender`). Subscriptions are not
   replicated, so another server never sees one and cannot send a duplicate. An
   owner who wants an alert to survive one server going down subscribes on two.
+  They stay in the internal unit's Postgres (`repo/0`), whichever unit is the
+  Default, as the node's store does: they are lost to no switch and go to no
+  other drive.
 
   - A webhook is subscribed over HTTP, by the signature bound to its target.
   - A Telegram chat is subscribed only from that chat, by pressing Start on a
@@ -20,15 +23,19 @@ defmodule Chat.Recovery.Notifications do
 
   import Ecto.Query, only: [from: 2]
 
-  alias Chat.Db
   alias Chat.Recovery.Notifications.Subscription
   alias Chat.Recovery.Notifications.Telegram
   alias Chat.Recovery.Notifications.Webhook
+  alias Chat.Storage.Unit
 
   @max_per_wallet 5
   @max_target 2048
 
   @type refusal :: {:bad_request | :conflict | :not_found | :unauthorized, String.t()}
+
+  @doc "Where subscriptions, the sent-log and Telegram links are kept"
+  @spec repo() :: module()
+  def repo, do: Unit.internal() |> Unit.repo()
 
   @doc "At most this many subscriptions per wallet"
   def max_per_wallet, do: @max_per_wallet
@@ -85,13 +92,18 @@ defmodule Chat.Recovery.Notifications do
         select: s.id
       )
 
-    Db.repo().one(query)
+    repo().one(query)
   end
 
   defp insert(wallet, kind, target, secret) do
-    repo = Db.repo()
+    repo = repo()
     wallet = String.downcase(wallet)
 
+    {:ok, result} = repo.transaction(fn -> insert(repo, wallet, kind, target, secret) end)
+    result
+  end
+
+  defp insert(repo, wallet, kind, target, secret) do
     with {:full, false} <- {:full, count(repo, wallet) >= @max_per_wallet},
          {:ok, sub} <- insert_new(repo, wallet, kind, target, secret) do
       {:ok, %{id: sub.id, kind: kind, secret: secret}}
@@ -116,7 +128,8 @@ defmodule Chat.Recovery.Notifications do
     |> Ecto.Changeset.unique_constraint([:wallet, :kind, :target],
       name: :recovery_subscriptions_target_idx
     )
-    |> repo.insert()
+    # A target twice must not abort the transaction this may be part of
+    |> repo.insert(mode: :savepoint)
   end
 
   @doc "The wallet's subscriptions, oldest first, without targets"
@@ -129,14 +142,14 @@ defmodule Chat.Recovery.Notifications do
         select: %{id: s.id, kind: s.kind, createdAt: s.inserted_at}
       )
 
-    Db.repo().all(query)
+    repo().all(query)
   end
 
   @doc "Removes the wallet's subscription `id`, and its sent-log with it"
   @spec unsubscribe(String.t(), String.t()) :: :ok | {:error, refusal()}
   def unsubscribe(wallet, id) do
     with {:ok, uuid} <- Ecto.UUID.cast(id),
-         {1, _} <- wallet |> owned(uuid) |> Db.repo().delete_all() do
+         {1, _} <- wallet |> owned(uuid) |> repo().delete_all() do
       :ok
     else
       _ -> {:error, {:not_found, "no such subscription"}}
@@ -147,6 +160,6 @@ defmodule Chat.Recovery.Notifications do
     do: from(s in Subscription, where: s.id == ^id and s.wallet == ^String.downcase(wallet))
 
   @doc "Every subscription with its target and secret: for the sender only"
-  @spec all_for_sending(module()) :: [Subscription.t()]
-  def all_for_sending(repo), do: repo.all(Subscription)
+  @spec all_for_sending(String.t()) :: [Subscription.t()]
+  def all_for_sending(kind), do: repo().all(from(s in Subscription, where: s.kind == ^kind))
 end

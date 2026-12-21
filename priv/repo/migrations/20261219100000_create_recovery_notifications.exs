@@ -1,8 +1,8 @@
 defmodule Chat.Repo.Migrations.CreateRecoveryNotifications do
   @moduledoc """
   External recovery notifications (`Chat.Recovery.Notifications`): the
-  subscriptions this server sends to, the sent-log that keeps it from sending
-  one event twice, and one-time Telegram link codes.
+  subscriptions this server sends to, the sent-log that keeps restarts
+  and re-indexing from repeating an alert, and one-time Telegram link codes.
 
   Local to this server: a subscription is sent only by the server it was made
   on, so never add these tables to a publication, an Electric shape or a sync

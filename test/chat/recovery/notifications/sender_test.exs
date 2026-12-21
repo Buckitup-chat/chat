@@ -35,10 +35,10 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     owner |> time_lock(now) |> index()
     subscribe_telegram(owner, "4242")
 
-    assert 2 == Sender.run(now)
+    assert 2 == run_all(now)
     assert ~W(QUORUM_REACHED RECOVERY_STARTED) == sent_types() |> Enum.sort()
 
-    assert 0 == Sender.run(now + 10)
+    assert 0 == run_all(now + 10)
     refute_received {:telegram, "sendMessage", _}
   end
 
@@ -53,7 +53,7 @@ defmodule Chat.Recovery.Notifications.SenderTest do
 
     subscribe_telegram(owner)
 
-    assert 0 == Sender.run(now)
+    assert 0 == run_all(now)
     refute_received {:telegram, "sendMessage", _}
     assert [] == Repo.all(SentLog)
   end
@@ -62,14 +62,14 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     events = time_lock(owner, now)
     index(events)
     subscribe_telegram(owner)
-    assert 2 == Sender.run(now)
+    assert 2 == run_all(now)
     assert [_, _] = sent_messages()
 
     Repo.delete_all(IndexedEvent)
     index(events, 501..1_000)
     index(events, 1..500)
 
-    assert 0 == Sender.run(now + 10)
+    assert 0 == run_all(now + 10)
     refute_received {:telegram, "sendMessage", _}
   end
 
@@ -80,7 +80,7 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     subscribe_telegram(owner, "1")
     subscribe_webhook(owner)
 
-    assert 4 == Sender.run(now)
+    assert 4 == run_all(now)
     assert ["1", "1"] == sent_chats()
     assert [_, _] = webhooks()
   end
@@ -88,34 +88,34 @@ defmodule Chat.Recovery.Notifications.SenderTest do
   test "a failed delivery is retried after 30 s doubling, 5 attempts in all",
        %{owner: owner, now: now} do
     owner.address |> secret_events(secret_id(), [{1, :voting}]) |> index()
-    stub_webhook(500)
+    stub_webhook(fn -> 500 end)
     subscribe_webhook(owner)
 
     attempts =
       [0, 10, 30, 60, 89, 90, 120, 210, 400, 1_000]
       |> Enum.map(fn offset ->
-        assert 0 == Sender.run(now + offset)
+        assert 0 == run_all(now + offset)
         length(webhooks())
       end)
 
     # At 0, 30, 90, 210 and 450 (here 1000); never at 10, 60, 89, 120 or 400
     assert [1, 0, 1, 0, 0, 1, 0, 1, 0, 1] == attempts
     assert [%SentLog{attempts: 5, sent_at: nil}] = Repo.all(SentLog)
-    assert 0 == Sender.run(now + 100_000)
+    assert 0 == run_all(now + 100_000)
     assert [] == webhooks()
   end
 
   test "a round that closed before the retry is not retried", %{owner: owner, now: now} do
     id = secret_id()
     owner.address |> secret_events(id, [{1, :voting}]) |> index()
-    stub_webhook(500)
+    stub_webhook(fn -> 500 end)
     subscribe_webhook(owner)
-    assert 0 == Sender.run(now)
+    assert 0 == run_all(now)
     assert [_] = webhooks()
 
     owner.address |> secret_events(id, [{1, :cancelled}]) |> index()
 
-    assert 0 == Sender.run(now + 30)
+    assert 0 == run_all(now + 30)
     assert [] == webhooks()
   end
 
@@ -125,25 +125,64 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     subscribe_telegram(owner)
     configure_chain(%{telegram_token: nil})
 
-    assert 0 == Sender.run(now)
+    assert 0 == run_all(now)
     assert [] == Repo.all(SentLog)
 
     configure_chain(%{telegram_token: "123:token"})
-    assert 1 == Sender.run(now + 600)
+    assert 1 == run_all(now + 600)
   end
 
   test "an unsubscribed channel loses its sent-log and gets nothing more",
        %{owner: owner, now: now} do
     owner |> time_lock(now) |> index()
     id = subscribe_webhook(owner)
-    assert 2 == Sender.run(now)
+    assert 2 == run_all(now)
     assert [_, _] = webhooks()
 
     assert :ok == Notifications.unsubscribe(owner.address, id)
 
     assert [] == Repo.all(SentLog)
-    assert 0 == Sender.run(now + 10)
+    assert 0 == run_all(now + 10)
   end
+
+  test "one wallet's webhooks take two deliveries of a pass, the rest the next",
+       %{owner: owner, now: now} do
+    owner.address |> secret_events(secret_id(), [{1, :voting}]) |> index()
+    for n <- 1..3, do: subscribe_webhook(owner, "https://hooks.example.com/#{n}")
+
+    assert 2 == Sender.run("webhook", now)
+    assert 1 == Sender.run("webhook", now + 5)
+    assert 0 == Sender.run("webhook", now + 10)
+  end
+
+  test "a delivery that exits counts as a failed attempt, and the pass finishes",
+       %{owner: owner, now: now} do
+    owner.address |> secret_events(secret_id(), [{1, :voting}]) |> index()
+    stub_webhook(fn -> exit(:checkout_failed) end)
+    subscribe_webhook(owner)
+
+    assert 0 == Sender.run("webhook", now)
+    assert [%SentLog{attempts: 1, sent_at: nil}] = Repo.all(SentLog)
+  end
+
+  test "a hanging webhook does not delay another wallet's Telegram message",
+       %{owner: owner, now: now} do
+    other = wallet()
+    index(time_lock(owner, now) ++ time_lock(other, now))
+    stub_webhook(fn -> Process.sleep(:infinity) end)
+    subscribe_webhook(owner)
+    Req.Test.set_req_test_to_shared()
+    on_exit(&Req.Test.set_req_test_to_private/0)
+
+    for kind <- ~W(webhook telegram), do: start_supervised!({Sender, kind: kind, tick_every: 20})
+    assert_receive {:webhook, _, _, _}, 1_000
+
+    # Subscribed once the webhook hangs: the Telegram sender still passes
+    subscribe_telegram(other, "7")
+    assert_receive {:telegram, "sendMessage", %{"chat_id" => "7"}}, 1_000
+  end
+
+  defp run_all(now), do: Sender.run("telegram", now) + Sender.run("webhook", now)
 
   defp sent_types do
     sent_messages()

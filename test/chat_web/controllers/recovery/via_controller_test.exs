@@ -7,6 +7,7 @@ defmodule ChatWeb.Recovery.ViaControllerTest do
   import Chat.Test.RecoveryGatewayFixtures
   import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0]
   import Chat.Test.RecoveryTunnelDevice
+  import ExUnit.CaptureLog, only: [capture_log: 1]
 
   alias Chat.Recovery.Gateway
 
@@ -58,6 +59,29 @@ defmodule ChatWeb.Recovery.ViaControllerTest do
       end
 
       refute_received {:frame, _}
+    end
+
+    test "an encoded slash in an id does not reach another route", %{conn: conn} = ctx do
+      start_supervised!(Gateway)
+      start_device(ctx.key, ctx.operator, &echo/1)
+      path = "/recovery/via/#{ctx.key.id}/shares/x%2F..%2F..%2Fendorsement%2Fdraft"
+
+      assert %{"error" => "not_found"} == conn |> get(path) |> json_response(404)
+      refute_received {:frame, _}
+    end
+
+    test "answers 404 and logs nothing for a node id of another form", %{conn: conn} do
+      start_supervised!(Gateway)
+
+      log =
+        capture_log(fn ->
+          assert %{"error" => "not_found"} ==
+                   conn
+                   |> get("/recovery/via/x%0A%5Binfo%5D%20forged/health")
+                   |> json_response(404)
+        end)
+
+      refute log =~ "Recovery gateway"
     end
 
     test "answers 503 with no tunnel of the node here", %{conn: conn} = ctx do

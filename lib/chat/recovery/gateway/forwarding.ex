@@ -19,11 +19,22 @@ defmodule Chat.Recovery.Gateway.Forwarding do
       {"GET", ["health"]} -> true
       {"GET", ["info"]} -> true
       {"POST", ["shares"]} -> true
-      {"GET", ["shares", _id]} -> true
-      {"POST", ["shares", _id, "release"]} -> true
+      {"GET", ["shares", id]} -> plain_segment?(id)
+      {"POST", ["shares", id, "release"]} -> plain_segment?(id)
       _ -> false
     end
   end
+
+  @doc """
+  The path of the decoded `segments`, each encoded again: the device gets the
+  route the gateway checked
+
+      iex> Chat.Recovery.Gateway.Forwarding.path(["shares", "a/../b?c"])
+      "/shares/a%2F..%2Fb%3Fc"
+  """
+  @spec path([String.t()]) :: String.t()
+  def path(segments),
+    do: "/" <> Enum.map_join(segments, "/", &URI.encode(&1, fn c -> URI.char_unreserved?(c) end))
 
   @doc """
   Sends `request` to the tunnel of `node_id` and waits up to `timeout` for the
@@ -38,6 +49,9 @@ defmodule Chat.Recovery.Gateway.Forwarding do
       socket -> await(socket, request, timeout)
     end
   end
+
+  # The router decoded the segments: `%2F..` in an id would name another route
+  defp plain_segment?(id), do: id =~ ~r/\A[0-9A-Za-z_-]+\z/
 
   # The monitor is also the alias the answer comes to: once it is gone, a late
   # answer is dropped instead of reaching the next request of this process

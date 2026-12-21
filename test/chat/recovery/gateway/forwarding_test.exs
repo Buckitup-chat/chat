@@ -3,6 +3,8 @@ defmodule Chat.Recovery.Gateway.ForwardingTest do
 
   use ChatWeb.DataCase, async: false
 
+  doctest Chat.Recovery.Gateway.Forwarding
+
   import Chat.Test.RecoveryGatewayFixtures, only: [node_key: 0]
   import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0]
   import Chat.Test.RecoveryTunnelDevice, only: [start_device: 3]
@@ -52,5 +54,8 @@ defmodule Chat.Recovery.Gateway.ForwardingTest do
     refute Forwarding.node_route?("POST", ["endorsement"])
     refute Forwarding.node_route?("DELETE", ["shares", "0x01"])
     refute Forwarding.node_route?("GET", ["shares", "0x01", "release"])
+    refute Forwarding.node_route?("GET", ["shares", "x/../../endorsement/draft"])
+    refute Forwarding.node_route?("POST", ["shares", "x?y=1", "release"])
+    refute Forwarding.node_route?("GET", ["shares", "0x01\n"])
   end
 end

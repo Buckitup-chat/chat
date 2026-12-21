@@ -6,6 +6,8 @@ defmodule Chat.Recovery.Gateway.RateLimiter do
   they are abuse limits, not accounting.
 
   A request is counted against both keys only when neither is over its limit.
+  The check and the count are one call to this process, as `Tunnels` takes
+  claims, so parallel requests cannot pass a limit together.
   """
 
   use GenServer
@@ -26,9 +28,20 @@ defmodule Chat.Recovery.Gateway.RateLimiter do
   """
   @spec check_and_increment(String.t(), Tunnels.address()) ::
           :ok | {:error, :rate_limited, pos_integer()}
-  def check_and_increment(node_id, address) do
+  def check_and_increment(node_id, address),
+    do: GenServer.call(__MODULE__, {:check, node_id, address})
+
+  @impl true
+  def init(opts) do
+    :ets.new(@table, [:named_table, :duplicate_bag, :protected])
+    schedule_sweep()
+
+    {:ok, @defaults |> Keyword.merge(opts) |> Map.new()}
+  end
+
+  @impl true
+  def handle_call({:check, node_id, address}, _from, limits) do
     now = now()
-    [{:limits, limits}] = :ets.lookup(@table, :limits)
 
     keys = [
       {{:node, node_id}, limits.max_requests_per_node},
@@ -37,33 +50,22 @@ defmodule Chat.Recovery.Gateway.RateLimiter do
 
     case Enum.find_value(keys, &retry_after(&1, now)) do
       nil ->
-        Enum.each(keys, fn {key, _limit} -> :ets.insert(@table, {key, now}) end)
+        :ets.insert(@table, for({key, _limit} <- keys, do: {key, now}))
+        {:reply, :ok, limits}
 
       seconds ->
-        {:error, :rate_limited, seconds}
+        {:reply, {:error, :rate_limited, seconds}, limits}
     end
   end
 
   @impl true
-  def init(opts) do
-    :ets.new(@table, [:named_table, :duplicate_bag, :public, write_concurrency: true])
-    :ets.insert(@table, {:limits, @defaults |> Keyword.merge(opts) |> Map.new()})
-    schedule_sweep()
-
-    {:ok, %{}}
-  end
-
-  @impl true
-  def handle_info(:sweep, state) do
+  def handle_info(:sweep, limits) do
     cutoff = now() - @window
 
-    :ets.select_delete(@table, [
-      {{:_, :"$1"}, [{:is_integer, :"$1"}, {:"=<", :"$1", cutoff}], [true]}
-    ])
-
+    :ets.select_delete(@table, [{{:_, :"$1"}, [{:"=<", :"$1", cutoff}], [true]}])
     schedule_sweep()
 
-    {:noreply, state}
+    {:noreply, limits}
   end
 
   defp retry_after({key, limit}, now) do

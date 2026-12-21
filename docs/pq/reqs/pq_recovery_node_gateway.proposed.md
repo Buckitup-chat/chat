@@ -226,7 +226,9 @@ Per gateway, in its configuration, enforced under either policy:
 - tunnels per client address (default 10; an IPv6 address counts by its /64),
   proven operators or not;
 - forwarded requests per node per minute (default 60) and per client address
-  per minute (default 30);
+  per minute (default 30). The per-node limit is shared by all client
+  addresses, so a few addresses can use it up and the node's other clients then
+  get `429`. This is accepted;
 - body size (default 64 KiB) and answer timeout (default 20 s).
 
 Counters live in memory and reset on restart: they are abuse limits, not

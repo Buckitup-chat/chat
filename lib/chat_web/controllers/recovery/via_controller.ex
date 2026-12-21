@@ -9,7 +9,7 @@ defmodule ChatWeb.Recovery.ViaController do
 
   | Status | When |
   |---|---|
-  | `404` | not a node route |
+  | `404` | not a node id, or not a node route |
   | `413` | a body over `Chat.Recovery.Gateway.max_body/0` |
   | `429` | over the requests per node or per client address, with `retry-after` |
   | `503` | no tunnel of the node is open here |
@@ -27,12 +27,14 @@ defmodule ChatWeb.Recovery.ViaController do
   alias Chat.Recovery.Gateway.Forwarding
   alias Chat.Recovery.Gateway.RateLimiter
   alias ChatWeb.Recovery.NotFoundController
+  alias Custodian.Id
 
   def forward(conn, %{"node_id" => node_id, "path" => segments} = params) do
-    if Gateway.running?() and Forwarding.node_route?(conn.method, segments) do
+    if Gateway.running?() and Id.valid?(node_id) and
+         Forwarding.node_route?(conn.method, segments) do
       request = %{
         method: conn.method,
-        path: "/" <> Enum.join(segments, "/"),
+        path: Forwarding.path(segments),
         query: conn.query_string,
         body: conn.body_params
       }

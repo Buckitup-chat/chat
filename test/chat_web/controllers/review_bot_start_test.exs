@@ -105,6 +105,44 @@ defmodule ChatWeb.ReviewBotStartTest do
     assert ctx |> start_bot(body) |> json_response(401)
   end
 
+  test "starts without an auth token", ctx do
+    assert %{"status" => "started"} =
+             ctx |> start_bot(body(ctx, token: nil)) |> json_response(200)
+
+    assert {:error, :no_auth_token_configured} = Worker.verify_auth(ctx.bot_hash, @token)
+  end
+
+  test "refuses half an auth token pair with 400", ctx do
+    body = ctx |> body() |> Map.delete("encrypted_auth_token_b64")
+
+    assert ctx |> start_bot(body) |> json_response(400)
+    refute Worker.running?(ctx.bot_hash)
+  end
+
+  test "refuses a sealed field that is not a string with 400", ctx do
+    body = %{body(ctx) | "secret_b64" => 42}
+
+    assert ctx |> start_bot(body) |> json_response(400)
+  end
+
+  test "refuses a request without the origin PoP with 401", ctx do
+    body = ctx |> body() |> Map.delete("auth")
+
+    assert %{"error" => "Missing user PoP auth"} = ctx |> start_bot(body) |> json_response(401)
+    refute Worker.running?(ctx.bot_hash)
+  end
+
+  test "limits bot/start per client IP with 429 and retry_after", ctx do
+    conn = %{ctx.conn | remote_ip: unique_ip()}
+    body = %{body(ctx) | "bot_hash" => "not-a-hash"}
+
+    for _ <- 1..10, do: assert(conn |> post_start(body) |> json_response(400))
+    limited = post_start(conn, body)
+
+    assert %{"retry_after" => after_s} = json_response(limited, 429)
+    assert get_resp_header(limited, "retry-after") == [Integer.to_string(after_s)]
+  end
+
   test "secret params are filtered from logs" do
     params = %{
       "secret_b64" => "s",
@@ -139,15 +177,16 @@ defmodule ChatWeb.ReviewBotStartTest do
     identity = Keyword.get(opts, :identity, ctx.bot_identity)
     signer = Keyword.get(opts, :signer, ctx.origin_identity)
     server_crypt_pkey = Keyword.get(opts, :server_crypt_pkey, ServerIdentity.get().crypt_pkey)
-    sealed = Identity.seal_for_server(identity, @token, server_crypt_pkey)
+    token = Keyword.get(opts, :token, @token)
+    sealed = Identity.seal_for_server(identity, token, server_crypt_pkey)
     {challenge_id, challenge} = Challenge.store()
 
     %{
       "bot_hash" => ctx.bot_hash,
       "secret_b64" => b64(sealed.secret),
       "encrypted_identity_b64" => b64(sealed.encrypted_identity),
-      "auth_token_secret_b64" => b64(sealed.auth_token_secret),
-      "encrypted_auth_token_b64" => b64(sealed.encrypted_auth_token),
+      "auth_token_secret_b64" => maybe_b64(sealed.auth_token_secret),
+      "encrypted_auth_token_b64" => maybe_b64(sealed.encrypted_auth_token),
       "auth" => %{
         "challenge_id" => challenge_id,
         "signature" => challenge |> EnigmaPq.sign(signer.sign_skey) |> b64()
@@ -155,8 +194,13 @@ defmodule ChatWeb.ReviewBotStartTest do
     }
   end
 
-  defp start_bot(ctx, body) do
-    ctx.conn
+  defp maybe_b64(nil), do: nil
+  defp maybe_b64(bin), do: b64(bin)
+
+  defp start_bot(ctx, body), do: post_start(%{ctx.conn | remote_ip: unique_ip()}, body)
+
+  defp post_start(conn, body) do
+    conn
     |> put_req_header("content-type", "application/json")
     |> post("/r/api/bot/start", Jason.encode!(body))
   end

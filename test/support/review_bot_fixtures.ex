@@ -247,7 +247,8 @@ defmodule Chat.Test.ReviewBotFixtures do
       |> VouchTokenData.upsert_vouch_token()
   end
 
-  defp unique_ip do
+  @doc "A fresh client address: per-IP rate limits are shared across the whole suite."
+  def unique_ip do
     n = System.unique_integer([:positive])
     {10, rem(div(n, 65_536), 256), rem(div(n, 256), 256), rem(n, 256)}
   end

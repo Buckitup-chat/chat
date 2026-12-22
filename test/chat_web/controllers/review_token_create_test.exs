@@ -39,8 +39,22 @@ defmodule ChatWeb.ReviewTokenCreateTest do
     def verify_auth(a1, a2), do: Process.get({:mock, :Worker}).verify_auth(a1, a2)
   end
 
+  defmodule WorkerOwnOrigin do
+    def running?(_bot_hash), do: true
+    def info(bot_hash), do: %{bot_hash: bot_hash, origin_hash: "origin_" <> bot_hash}
+    def verify_auth(_bot_hash, _bearer), do: :ok
+  end
+
   defmodule RunnerLive do
     def ensure_live(_bot_hash), do: :ok
+  end
+
+  defmodule RunnerDeleted do
+    def ensure_live(_bot_hash), do: {:error, :bot_deleted}
+  end
+
+  defmodule RunnerStub do
+    def ensure_live(a1), do: (Process.get({:mock, :Runner}) || RunnerLive).ensure_live(a1)
   end
 
   defmodule TokenCreatorStub do
@@ -52,7 +66,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
   rewire(ChatWeb.ReviewTokenController,
     Worker: WorkerStub,
     TokenCreator: TokenCreatorStub,
-    Runner: RunnerLive,
+    Runner: RunnerStub,
     as: Controller
   )
 
@@ -171,9 +185,39 @@ defmodule ChatWeb.ReviewTokenCreateTest do
 
       assert %{"error" => "No live vouch for this bot"} = json_response(conn, 403)
     end
+
+    test "returns 410 when the bot has been deleted", %{conn: conn} do
+      controller = with_mocks(Worker: WorkerOk, Runner: RunnerDeleted)
+
+      conn = create(conn, controller, "u_bot")
+
+      assert %{"error" => "Bot has been deleted"} = json_response(conn, 410)
+    end
+
+    test "returns 429 with retry_after when one origin creates too many tokens", %{conn: conn} do
+      controller = with_mocks(Worker: WorkerOwnOrigin, TokenCreator: CreatorOk)
+      bot_hash = "u_busy_#{System.unique_integer([:positive])}"
+
+      for _ <- 1..10, do: assert(conn |> create(controller, bot_hash) |> json_response(200))
+      limited = create(conn, controller, bot_hash)
+
+      assert %{"retry_after" => after_s} = json_response(limited, 429)
+      assert get_resp_header(limited, "retry-after") == [Integer.to_string(after_s)]
+    end
+  end
+
+  test "answers a CORS preflight with 204", %{conn: conn} do
+    assert conn |> options("/r/api/token/create") |> response(204)
   end
 
   # Helpers
+
+  defp create(conn, controller, bot_hash) do
+    conn
+    |> put_req_header("content-type", "application/json")
+    |> put_req_header("authorization", "Bearer valid-bearer")
+    |> controller.create(%{"bot_hash" => bot_hash, "origin_order_hash" => nil})
+  end
 
   defp with_mocks(mocks) do
     Enum.each(mocks, fn {dep, mock} -> Process.put({:mock, dep}, mock) end)

@@ -1,5 +1,6 @@
 defmodule ChatWeb.ReviewTokenBindTest do
   use ChatWeb.ConnCase, async: true
+  import ExUnit.CaptureLog
   import Support.Rewire
 
   defmodule PopOk do
@@ -52,6 +53,10 @@ defmodule ChatWeb.ReviewTokenBindTest do
 
   defmodule BinderNoDeviceVouch do
     def bind(_nonce, _user_hash, _pop), do: {:error, :no_bot_device_vouch}
+  end
+
+  defmodule BinderBroken do
+    def bind(_nonce, _user_hash, _pop), do: {:error, {:db_down, "internal detail"}}
   end
 
   defmodule IngestPopStub do
@@ -235,6 +240,19 @@ defmodule ChatWeb.ReviewTokenBindTest do
         |> controller.bind(bind_params())
 
       assert %{"error" => "Bot lacks device vouch"} = json_response(conn, 403)
+    end
+
+    test "answers an unexpected failure with 422 and keeps the reason in the log", %{conn: conn} do
+      controller = with_mocks(IngestPop: PopOk, TokenBinder: BinderBroken)
+
+      log =
+        capture_log(fn ->
+          conn = controller.bind(conn, bind_params())
+
+          assert json_response(conn, 422) == %{"error" => "Cannot bind the token"}
+        end)
+
+      assert log =~ "internal detail"
     end
   end
 

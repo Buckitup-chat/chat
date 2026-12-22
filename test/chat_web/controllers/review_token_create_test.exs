@@ -1,5 +1,6 @@
 defmodule ChatWeb.ReviewTokenCreateTest do
   use ChatWeb.ConnCase, async: true
+  import ExUnit.CaptureLog
   import Support.Rewire
 
   defmodule CreatorOk do
@@ -12,6 +13,10 @@ defmodule ChatWeb.ReviewTokenCreateTest do
 
   defmodule CreatorNoVouch do
     def create(_bot_hash, _origin_order_hash), do: {:error, :no_live_vouch}
+  end
+
+  defmodule CreatorBroken do
+    def create(_bot_hash, _origin_order_hash), do: {:error, {:db_down, "internal detail"}}
   end
 
   defmodule WorkerOk do
@@ -192,6 +197,19 @@ defmodule ChatWeb.ReviewTokenCreateTest do
       conn = create(conn, controller, "u_bot")
 
       assert %{"error" => "Bot has been deleted"} = json_response(conn, 410)
+    end
+
+    test "answers an unexpected failure with 422 and keeps the reason in the log", %{conn: conn} do
+      controller = with_mocks(Worker: WorkerOk, Runner: RunnerLive, TokenCreator: CreatorBroken)
+
+      log =
+        capture_log(fn ->
+          conn = create(conn, controller, "u_bot")
+
+          assert json_response(conn, 422) == %{"error" => "Cannot create the token"}
+        end)
+
+      assert log =~ "internal detail"
     end
 
     test "returns 429 with retry_after when one origin creates too many tokens", %{conn: conn} do

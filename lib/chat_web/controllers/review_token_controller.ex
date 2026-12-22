@@ -2,6 +2,7 @@ defmodule ChatWeb.ReviewTokenController do
   @moduledoc "Handles review write token routes: GET /r/:nonce, POST /r/api/token/create, POST /r/api/token/bind."
 
   use ChatWeb, :controller
+  use Toolbox.OriginLog
 
   alias Chat.Data.ReviewWriteToken
   alias Chat.Data.Types.OriginOrderHash
@@ -56,7 +57,7 @@ defmodule ChatWeb.ReviewTokenController do
         RateLimited.too_many_requests(conn, retry_after)
 
       {:error, reason} ->
-        conn |> put_status(:unprocessable_entity) |> json(%{error: inspect(reason)})
+        unexpected(conn, "create", reason)
     end
   end
 
@@ -115,9 +116,17 @@ defmodule ChatWeb.ReviewTokenController do
         conn |> put_status(:unauthorized) |> json(%{error: msg})
 
       {:error, reason} ->
-        {status, msg} = Map.get(@bind_errors, reason, {:unprocessable_entity, inspect(reason)})
-        conn |> put_status(status) |> json(%{error: msg})
+        case Map.fetch(@bind_errors, reason) do
+          {:ok, {status, msg}} -> conn |> put_status(status) |> json(%{error: msg})
+          :error -> unexpected(conn, "bind", reason)
+        end
     end
+  end
+
+  # Internal terms stay in the log, not in the response
+  defp unexpected(conn, action, reason) do
+    log("Review token #{action} failed: #{inspect(reason)}", :warning)
+    conn |> put_status(:unprocessable_entity) |> json(%{error: "Cannot #{action} the token"})
   end
 
   # A browser's CORS preflight: `:api`'s CORSPlug answers it before this runs.

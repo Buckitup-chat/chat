@@ -15,8 +15,8 @@ defmodule Chat.Application do
   alias Chat.Recovery.Config, as: RecoveryConfig
   alias Chat.Recovery.Gateway, as: RecoveryGateway
   alias Chat.Recovery.Indexer, as: RecoveryIndexer
-  alias Chat.Recovery.Notifications.Sender, as: RecoverySender
-  alias Chat.Recovery.Notifications.TelegramBot, as: RecoveryTelegramBot
+  alias Chat.Recovery.Notifications.Delivery.Sender, as: RecoverySender
+  alias Chat.Recovery.Notifications.Telegram.Bot, as: RecoveryTelegramBot
   alias Chat.Recovery.TunnelClients, as: RecoveryTunnels
   alias Chat.Turn.Config, as: TurnConfig
 

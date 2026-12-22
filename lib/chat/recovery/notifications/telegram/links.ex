@@ -1,19 +1,19 @@
-defmodule Chat.Recovery.Notifications.TelegramLinks do
+defmodule Chat.Recovery.Notifications.Telegram.Links do
   @moduledoc """
-  One-time Telegram deep links: two consents, each from the party it binds
-  (`backitup-recovery-backend` `528a73e`). The app signs for the wallet and
-  buys a link `https://t.me/<bot>?start=<code>`; the chat that opens it and
-  presses Start is subscribed for that wallet.
+  One-time Telegram deep links (`Telegram.Link`): two consents, each from the
+  party it binds. The app signs for the wallet and buys a link
+  `https://t.me/<bot>?start=<code>`; the chat that opens it and presses Start
+  (`Telegram.Bot`) is subscribed for that wallet.
 
-  A code is good for one chat, once, for ten minutes. One signed text
-  buys one code (keyed by wallet and `ts`, so a re-spelled signature buys
-  nothing), and a wallet holds at most 3 unused.
+  A code is good for one chat, once, for ten minutes. One signed text buys one
+  code (keyed by wallet and `ts`), and a wallet holds at most 3 unused
+  (`pq_recovery_services` § Subscribing and sending).
   """
 
   import Ecto.Query, only: [from: 2]
 
   alias Chat.Recovery.Notifications
-  alias Chat.Recovery.Notifications.TelegramLink
+  alias Chat.Recovery.Notifications.Telegram.Link
 
   @ttl 600
   @max_unused 3
@@ -26,14 +26,13 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
   @spec buy(String.t(), integer(), String.t(), integer()) ::
           {:ok, %{url: String.t(), expiresAt: String.t()}} | {:error, Notifications.refusal()}
   def buy(wallet, proof_ts, bot_username, now) do
-    repo = Notifications.repo()
-    wallet = String.downcase(wallet)
-    now |> expired() |> repo.delete_all()
+    wallet = Notifications.normalize_wallet(wallet)
+    delete_expired(now)
 
-    with {:unused, unused} when unused < @max_unused <- {:unused, unused(repo, wallet)},
-         {:full, false} <- {:full, full?(wallet)},
+    with {:unused, unused} when unused < @max_unused <- {:unused, count_unused(wallet)},
+         {:full, false} <- {:full, Notifications.full?(wallet)},
          code = new_code(),
-         {:ok, _} <- insert(repo, code, wallet, proof_ts, now + @ttl) do
+         {:ok, _} <- insert(code, wallet, proof_ts, now + @ttl) do
       {:ok,
        %{
          url: "https://t.me/#{bot_username}?start=#{code}",
@@ -41,33 +40,31 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
        }}
     else
       {:unused, _} -> {:error, {:conflict, "a wallet holds at most #{@max_unused} unused links"}}
-      {:full, true} -> {:error, {:conflict, full_message()}}
+      {:full, true} -> {:error, Notifications.full_refusal()}
       {:error, _} -> {:error, {:conflict, "this proof was already used"}}
     end
   end
 
-  defp expired(now), do: from(l in TelegramLink, where: l.expires_at <= ^now)
-
-  defp unused(repo, wallet) do
-    query = from(l in TelegramLink, where: l.wallet == ^wallet and is_nil(l.redeemed_at))
-    repo.aggregate(query, :count)
+  defp delete_expired(now) do
+    query = from(l in Link, where: l.expires_at <= ^now)
+    Notifications.repo().delete_all(query)
   end
 
-  defp full?(wallet), do: length(Notifications.list(wallet)) >= Notifications.max_per_wallet()
-
-  defp full_message,
-    do: "a wallet holds at most #{Notifications.max_per_wallet()} subscriptions; delete one first"
+  defp count_unused(wallet) do
+    query = from(l in Link, where: l.wallet == ^wallet and is_nil(l.redeemed_at))
+    Notifications.repo().aggregate(query, :count)
+  end
 
   # 24 random bytes: Telegram takes up to 64 characters of [A-Za-z0-9_-]
   defp new_code, do: 24 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
-  defp insert(repo, code, wallet, proof_ts, expires_at) do
-    %TelegramLink{code: code, wallet: wallet, proof_ts: proof_ts, expires_at: expires_at}
+  defp insert(code, wallet, proof_ts, expires_at) do
+    %Link{code: code, wallet: wallet, proof_ts: proof_ts, expires_at: expires_at}
     |> Ecto.Changeset.change()
     |> Ecto.Changeset.unique_constraint([:wallet, :proof_ts],
       name: :recovery_telegram_links_proof_idx
     )
-    |> repo.insert()
+    |> Notifications.repo().insert()
   end
 
   @doc """
@@ -78,16 +75,10 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
   @spec redeem(String.t(), String.t(), integer()) ::
           {:ok, String.t()} | {:error, :unknown_code | Notifications.refusal()}
   def redeem(code, chat_id, now) do
-    unused =
-      from(l in TelegramLink,
-        where: l.code == ^code and is_nil(l.redeemed_at) and l.expires_at > ^now,
-        select: l.wallet
-      )
-
     repo = Notifications.repo()
 
     repo.transaction(fn ->
-      with {1, [wallet]} <- repo.update_all(unused, set: [redeemed_at: now]),
+      with {1, [wallet]} <- spend(code, now),
            {:ok, _id} <- Notifications.subscribe_chat(wallet, chat_id) do
         wallet
       else
@@ -95,5 +86,15 @@ defmodule Chat.Recovery.Notifications.TelegramLinks do
         {:error, refusal} -> repo.rollback(refusal)
       end
     end)
+  end
+
+  defp spend(code, now) do
+    query =
+      from(l in Link,
+        where: l.code == ^code and is_nil(l.redeemed_at) and l.expires_at > ^now,
+        select: l.wallet
+      )
+
+    Notifications.repo().update_all(query, set: [redeemed_at: now])
   end
 end

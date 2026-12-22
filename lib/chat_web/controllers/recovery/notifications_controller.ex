@@ -14,8 +14,7 @@ defmodule ChatWeb.Recovery.NotificationsController do
 
   alias Chat.Recovery.Config
   alias Chat.Recovery.Notifications
-  alias Chat.Recovery.Notifications.TelegramBot
-  alias Chat.Recovery.Notifications.TelegramLinks
+  alias Chat.Recovery.Notifications.Telegram
   alias Chat.Recovery.OwnerProof
   alias Chat.TimeKeeper
   alias Plug.Conn.Status
@@ -58,9 +57,9 @@ defmodule ChatWeb.Recovery.NotificationsController do
 
   @doc "`{wallet, ts, sig}` → `201 {url, expiresAt}`: a one-time `t.me` link for the bot"
   def telegram_link(conn, params) do
-    with {:bot, "" <> bot} <- {:bot, TelegramBot.username()},
+    with {:bot, "" <> bot} <- {:bot, Telegram.Bot.username()},
          {:ok, wallet} <- prove(params, :link),
-         {:ok, link} <- TelegramLinks.buy(wallet, ts!(params), bot, TimeKeeper.now_unix()) do
+         {:ok, link} <- Telegram.Links.buy(wallet, ts!(params), bot, TimeKeeper.now_unix()) do
       conn |> put_status(201) |> json(link)
     else
       {:bot, nil} -> conn |> refuse(503, "Telegram is not configured on this server")

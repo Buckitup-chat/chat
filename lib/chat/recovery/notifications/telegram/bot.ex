@@ -1,9 +1,9 @@
-defmodule Chat.Recovery.Notifications.TelegramBot do
+defmodule Chat.Recovery.Notifications.Telegram.Bot do
   @moduledoc """
   The Telegram door to subscriptions: long-polls this server's bot for
   `/start <code>` and subscribes the chat that sent it for the wallet that
-  bought the code (`Chat.Recovery.Notifications.TelegramLinks`). The chat
-  consents by pressing Start, the wallet by the signature that bought the code.
+  bought the code (`Telegram.Links`). The chat consents by pressing Start, the
+  wallet by the signature that bought the code.
 
   Only a private chat may subscribe: in a group, a link pressed by anyone
   would send the owner's alerts to everybody in it. `/start` without a code
@@ -21,7 +21,8 @@ defmodule Chat.Recovery.Notifications.TelegramBot do
 
   alias Chat.Recovery.Config
   alias Chat.Recovery.Notifications.Telegram
-  alias Chat.Recovery.Notifications.TelegramLinks
+  alias Chat.Recovery.Notifications.Telegram.Api
+  alias Chat.Recovery.Notifications.Telegram.Links
   alias Chat.TimeKeeper
 
   @username {__MODULE__, :username}
@@ -80,7 +81,7 @@ defmodule Chat.Recovery.Notifications.TelegramBot do
   end
 
   defp fetch_username do
-    case Telegram.call("getMe", %{}) do
+    case Api.call("getMe", %{}) do
       {:ok, %{"username" => "" <> name}} -> :persistent_term.put(@username, name)
       {:ok, _} -> {:error, :no_username}
       error -> error
@@ -90,7 +91,7 @@ defmodule Chat.Recovery.Notifications.TelegramBot do
   defp updates(state) do
     timeout = state.opts.poll_timeout
 
-    Telegram.call(
+    Api.call(
       "getUpdates",
       %{offset: state.offset, timeout: timeout, allowed_updates: ["message"]},
       receive_timeout: :timer.seconds(timeout + 10)
@@ -136,7 +137,7 @@ defmodule Chat.Recovery.Notifications.TelegramBot do
         "Recovery alerts can only be connected in a private chat with me."
 
       {{:start, code}, _} ->
-        code |> TelegramLinks.redeem(chat_id, TimeKeeper.now_unix()) |> redeemed()
+        code |> Links.redeem(chat_id, TimeKeeper.now_unix()) |> redeemed()
 
       {_, _} ->
         "Open BuckitUp and connect Telegram from the recovery alerts settings."
@@ -152,7 +153,7 @@ defmodule Chat.Recovery.Notifications.TelegramBot do
   end
 
   defp reply(text, chat_id) do
-    with {:error, reason} <- Telegram.call("sendMessage", %{chat_id: chat_id, text: text}) do
+    with {:error, reason} <- Api.call("sendMessage", %{chat_id: chat_id, text: text}) do
       ["telegram reply failed: ", inspect(reason)] |> log(:warning)
     end
   end

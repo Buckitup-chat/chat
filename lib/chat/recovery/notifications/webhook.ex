@@ -1,24 +1,18 @@
 defmodule Chat.Recovery.Notifications.Webhook do
   @moduledoc """
-  A signed JSON `POST` to a URL the owner registered: the webhook contract of
-  the TypeScript backend (`README.md`, "The webhook contract"), so a receiver
+  The webhook channel (`Chat.Recovery.Notifications.Channel`): a signed JSON
+  `POST` to a URL the owner registered, by the TypeScript backend's webhook
+  contract (`pq_recovery_services` § Subscribing and sending), so a receiver
   written for either server works with both.
 
-      Content-Type: application/json
-      X-Backitup-Timestamp: <unix seconds>
-      X-Backitup-Signature: <hex HMAC-SHA256 of the raw body, keyed by the subscription secret>
-
-  `ts` is inside the signed body as well. A redirect is not followed: it would
-  bounce the request at a host `validate_target/1` refused. Only the status
-  matters; the answer's body is not read. Delivery is at least once: a receiver
-  drops repeats by the body's `eventId`.
-
-  The host is resolved at each delivery, and the request goes to the very
-  address found public (`Chat.Recovery.Notifications.Webhook.Address`).
+  Siblings: `Webhook.Address` judges hosts (public only, at subscribing and at
+  each delivery), `Webhook.Connection` posts to the very address found public.
 
   `config :chat, #{inspect(__MODULE__)}` takes `resolve:` and `post:` in place
   of `Address.resolve/1` and `Connection.post/5`, for tests.
   """
+
+  @behaviour Chat.Recovery.Notifications.Channel
 
   alias Chat.Recovery.Notifications.Webhook.Address
   alias Chat.Recovery.Notifications.Webhook.Connection
@@ -59,13 +53,19 @@ defmodule Chat.Recovery.Notifications.Webhook do
   def sign(secret, body),
     do: :hmac |> :crypto.mac(:sha256, secret, body) |> Base.encode16(case: :lower)
 
-  @doc "The longest `deliver/4` takes once the name is resolved, in ms"
-  @spec timeout() :: pos_integer()
-  def timeout, do: @timeout
+  @impl true
+  def kind, do: "webhook"
 
-  @doc "One attempt to deliver `payload` (a map) to `url`; any 2xx answer delivers"
-  @spec deliver(String.t(), map(), String.t(), integer()) :: :ok | {:error, term()}
-  def deliver(url, payload, secret, now) do
+  @impl true
+  def ready?, do: true
+
+  # A second on top of the answer's timeout, for the name lookup
+  @impl true
+  def limits, do: %{within: @timeout + :timer.seconds(1), per_wallet: 2}
+
+  @doc "Any 2xx answer delivers"
+  @impl true
+  def deliver(%{target: url, secret: secret}, payload, now) do
     body = payload |> Map.put(:ts, now) |> Jason.encode!()
     uri = url |> URI.parse() |> Map.update!(:host, &Address.normalize/1)
 

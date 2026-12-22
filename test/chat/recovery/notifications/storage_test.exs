@@ -12,9 +12,9 @@ defmodule Chat.Recovery.Notifications.StorageTest do
   import Chat.Test.RecoveryReleaseFixtures, only: [wallet: 0]
 
   alias Chat.Recovery.Notifications
-  alias Chat.Recovery.Notifications.SentLog
+  alias Chat.Recovery.Notifications.Delivery.SentLog
   alias Chat.Recovery.Notifications.Subscription
-  alias Chat.Recovery.Notifications.TelegramLinks
+  alias Chat.Recovery.Notifications.Telegram.Links
   alias Chat.Repo
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -39,7 +39,7 @@ defmodule Chat.Recovery.Notifications.StorageTest do
         next_attempt_at: 1
       })
 
-    {:ok, %{url: url}} = TelegramLinks.buy(owner.address, 1, "bot", 1_000)
+    {:ok, %{url: url}} = Links.buy(owner.address, 1, "bot", 1_000)
     [_, code] = String.split(url, "start=")
 
     :persistent_term.put(@default_key, unit)
@@ -47,7 +47,7 @@ defmodule Chat.Recovery.Notifications.StorageTest do
     assert [%{id: ^id}] = Notifications.list(owner.address)
     assert [%SentLog{key: key}] = Notifications.repo().all(SentLog)
     assert key == log.key
-    assert {:ok, _wallet} = TelegramLinks.redeem(code, "42", 1_001)
+    assert {:ok, _wallet} = Links.redeem(code, "42", 1_001)
     assert [_, _] = Repo.all(Subscription)
     assert [] == UnitARepo.all(Subscription)
   end

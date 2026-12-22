@@ -5,6 +5,7 @@ defmodule Chat.Recovery.Notifications.WebhookTest do
 
   import Chat.Test.RecoveryNotificationFixtures
 
+  alias Chat.Recovery.Notifications.Subscription
   alias Chat.Recovery.Notifications.Webhook
 
   test "a public https URL is a target" do
@@ -47,7 +48,8 @@ defmodule Chat.Recovery.Notifications.WebhookTest do
     stub_webhook()
     secret = Webhook.new_secret()
 
-    assert :ok == Webhook.deliver("https://hooks.example.com/a", %{type: "X"}, secret, 1_700)
+    assert :ok ==
+             Webhook.deliver(hook("https://hooks.example.com/a", secret), %{type: "X"}, 1_700)
 
     assert_received {:webhook, "https://hooks.example.com/a", headers, body}
     assert %{"type" => "X", "ts" => 1_700} == Jason.decode!(body)
@@ -65,7 +67,7 @@ defmodule Chat.Recovery.Notifications.WebhookTest do
       put_channel(Webhook, resolve: fn "10.0.0.5.nip.io" -> addresses end)
       stub_webhook()
 
-      assert {:error, reason} == Webhook.deliver("https://10.0.0.5.nip.io/a", %{}, "k", 1)
+      assert {:error, reason} == Webhook.deliver(hook("https://10.0.0.5.nip.io/a"), %{}, 1)
       refute_received {:webhook, _, _, _}
     end
   end
@@ -75,7 +77,7 @@ defmodule Chat.Recovery.Notifications.WebhookTest do
 
     for status <- [302, 404, 500] do
       stub_webhook(fn -> status end)
-      assert {:error, {:status, ^status}} = Webhook.deliver("https://h.example.com", %{}, "k", 1)
+      assert {:error, {:status, ^status}} = Webhook.deliver(hook("https://h.example.com"), %{}, 1)
     end
   end
 
@@ -83,4 +85,6 @@ defmodule Chat.Recovery.Notifications.WebhookTest do
     assert "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8" ==
              Webhook.sign("key", "The quick brown fox jumps over the lazy dog")
   end
+
+  defp hook(url, secret \\ "k"), do: %Subscription{kind: "webhook", target: url, secret: secret}
 end

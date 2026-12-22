@@ -1,4 +1,4 @@
-defmodule Chat.Recovery.Notifications.TelegramLink do
+defmodule Chat.Recovery.Notifications.Telegram.Link do
   @moduledoc """
   A one-time code of a Telegram deep link: the chat that presses Start on it is
   subscribed for `wallet`. `proof_ts` is the `ts` of the signed text that

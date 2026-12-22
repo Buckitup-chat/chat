@@ -1,4 +1,4 @@
-defmodule Chat.Recovery.Notifications.SenderTest do
+defmodule Chat.Recovery.Notifications.DeliveryTest do
   @moduledoc "Not async: the recovery config and the channels' stubs are one per VM."
 
   use ChatWeb.DataCase, async: false
@@ -10,8 +10,11 @@ defmodule Chat.Recovery.Notifications.SenderTest do
 
   alias Chat.Recovery.Indexer.IndexedEvent
   alias Chat.Recovery.Notifications
-  alias Chat.Recovery.Notifications.Sender
-  alias Chat.Recovery.Notifications.SentLog
+  alias Chat.Recovery.Notifications.Delivery
+  alias Chat.Recovery.Notifications.Delivery.Sender
+  alias Chat.Recovery.Notifications.Delivery.SentLog
+  alias Chat.Recovery.Notifications.Telegram
+  alias Chat.Recovery.Notifications.Webhook
   alias Chat.Repo
   alias Chat.TimeKeeper
 
@@ -150,9 +153,9 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     owner.address |> secret_events(secret_id(), [{1, :voting}]) |> index()
     for n <- 1..3, do: subscribe_webhook(owner, "https://hooks.example.com/#{n}")
 
-    assert 2 == Sender.run("webhook", now)
-    assert 1 == Sender.run("webhook", now + 5)
-    assert 0 == Sender.run("webhook", now + 10)
+    assert 2 == Delivery.pass(Webhook, now)
+    assert 1 == Delivery.pass(Webhook, now + 5)
+    assert 0 == Delivery.pass(Webhook, now + 10)
   end
 
   test "a delivery that exits counts as a failed attempt, and the pass finishes",
@@ -161,7 +164,7 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     stub_webhook(fn -> exit(:checkout_failed) end)
     subscribe_webhook(owner)
 
-    assert 0 == Sender.run("webhook", now)
+    assert 0 == Delivery.pass(Webhook, now)
     assert [%SentLog{attempts: 1, sent_at: nil}] = Repo.all(SentLog)
   end
 
@@ -174,7 +177,9 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     Req.Test.set_req_test_to_shared()
     on_exit(&Req.Test.set_req_test_to_private/0)
 
-    for kind <- ~W(webhook telegram), do: start_supervised!({Sender, kind: kind, tick_every: 20})
+    for channel <- [Webhook, Telegram],
+        do: start_supervised!({Sender, channel: channel, tick_every: 20})
+
     assert_receive {:webhook, _, _, _}, 1_000
 
     # Subscribed once the webhook hangs: the Telegram sender still passes
@@ -182,7 +187,7 @@ defmodule Chat.Recovery.Notifications.SenderTest do
     assert_receive {:telegram, "sendMessage", %{"chat_id" => "7"}}, 1_000
   end
 
-  defp run_all(now), do: Sender.run("telegram", now) + Sender.run("webhook", now)
+  defp run_all(now), do: Delivery.pass(Telegram, now) + Delivery.pass(Webhook, now)
 
   defp sent_types do
     sent_messages()

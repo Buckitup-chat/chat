@@ -1,7 +1,7 @@
 defmodule Chat.Test.RecoveryNotificationFixtures do
   @moduledoc """
   External notifications in tests: signed proofs, and the channels stubbed:
-  Telegram through `Req.Test` under its module name, webhooks by their config.
+  Telegram through `Req.Test` under `Telegram.Api`, webhooks by their config.
   """
 
   import Chat.Test.RecoveryReleaseFixtures, only: [personal_sign: 2]
@@ -26,7 +26,7 @@ defmodule Chat.Test.RecoveryNotificationFixtures do
   deliveries to `stub_webhook/1`'s, every host resolving to a public address
   """
   def stub_channels do
-    put_channel(Telegram, req_options: [plug: {Req.Test, Telegram}])
+    put_channel(Telegram.Api, req_options: [plug: {Req.Test, Telegram.Api}])
     put_channel(Webhook, resolve: fn _host -> [{93, 184, 216, 34}] end)
   end
 
@@ -63,7 +63,7 @@ defmodule Chat.Test.RecoveryNotificationFixtures do
   def stub_telegram(answer \\ fn _method, _params -> %{} end) do
     test = self()
 
-    Req.Test.stub(Telegram, fn conn ->
+    Req.Test.stub(Telegram.Api, fn conn ->
       method = conn.request_path |> String.split("/") |> List.last()
       {:ok, body, conn} = Plug.Conn.read_body(conn)
       params = Jason.decode!(body)

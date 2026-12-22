@@ -3,7 +3,7 @@ defmodule ChatWeb.ReviewTokenIngestTest do
   Review ingest gated by the exact bind vouch, end to end: real bot, real
   `/r/api/token/bind`, real Writer on `/electric/v1/ingest`.
 
-  Tokens are reusable roots: each bind mints a bound copy with its own nonce.
+  Tokens are single-use, created through `/r/api/token/create` as in production.
   """
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase

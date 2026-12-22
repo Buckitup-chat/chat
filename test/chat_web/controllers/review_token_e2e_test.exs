@@ -1,7 +1,8 @@
 defmodule ChatWeb.ReviewTokenE2eTest do
   @moduledoc """
   Review write token flow end to end over HTTP: create → `GET /r/:nonce` →
-  bind → review → GC, then no plaintext nonce in any public table.
+  bind → review → GC, then no plaintext nonce in any public table. Tokens are
+  single-use, created through `POST /r/api/token/create` as in production.
   """
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase
@@ -25,28 +26,30 @@ defmodule ChatWeb.ReviewTokenE2eTest do
   end
 
   test "create → /r/:nonce → bind → review → GC stores no plaintext nonce", ctx do
-    root = create_token!(ctx)
-    assert ctx.conn |> get("/r/#{root}") |> Map.get(:status) == 200
+    nonce = create_token!(ctx)
+    unused = create_token!(ctx)
+    assert ctx.conn |> get("/r/#{nonce}") |> Map.get(:status) == 200
 
-    bound = bind_token!(ctx, root)
-    {resp, review_hash} = post_review(ctx, bound)
+    # a single-use token binds in place: the reviewer gets the same nonce back
+    assert bind_token!(ctx, nonce) == nonce
+    {resp, review_hash} = post_review(ctx, nonce)
     assert %{"txid" => _} = json_response(resp, 200)
-    assert token(bound).review_hash == review_hash
+    assert token(nonce).review_hash == review_hash
 
     ctx.origin_hash
     |> TokenData.pending_expired_tokens(TimeKeeper.now_unix() + 1)
     |> GarbageCollector.soft_delete_tokens(ctx.bot_hash)
 
-    assert token(root).deleted_flag
-    refute token(bound).deleted_flag
+    assert token(unused).deleted_flag
+    refute token(nonce).deleted_flag
 
     dump = all_public_rows()
 
-    for nonce <- [root, bound], encoded <- [nonce, Base.encode16(nonce, case: :lower)] do
+    for plain <- [nonce, unused], encoded <- [plain, Base.encode16(plain, case: :lower)] do
       refute dump =~ encoded
     end
 
-    assert dump =~ ReviewWriteTokenNonceHash.from_nonce(bound)
+    assert dump =~ ReviewWriteTokenNonceHash.from_nonce(nonce)
   end
 
   defp token(nonce),

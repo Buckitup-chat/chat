@@ -86,6 +86,19 @@ defmodule ChatWeb.ReviewTokenCreateTest do
                json_response(conn, 400)
     end
 
+    test "returns 400 for a missing or blank origin_order_hash, before auth", %{conn: conn} do
+      controller = with_mocks(Worker: WorkerOk)
+
+      blank = for hash <- [nil, "", "  "], do: %{"origin_order_hash" => hash}
+
+      for extra <- [%{} | blank] do
+        params = Map.put(extra, "bot_hash", "u_bot")
+
+        assert %{"error" => "origin_order_hash is required"} =
+                 conn |> controller.create(params) |> json_response(400)
+      end
+    end
+
     test "passes the order hash on lowercased", %{conn: conn} do
       controller = with_mocks(Worker: WorkerOk, TokenCreator: CreatorEcho)
       hash = "org_ord_" <> String.duplicate("AB", 64)

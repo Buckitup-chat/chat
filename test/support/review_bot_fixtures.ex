@@ -2,7 +2,8 @@ defmodule Chat.Test.ReviewBotFixtures do
   @moduledoc """
   Origin + review bot setup for HTTP integration tests: origin bot row,
   origin→bot and owner→bot vouches, a running `Worker`, token create/bind
-  through `/r/api/token/*` (reusable roots via `TokenCreator`).
+  through `/r/api/token/*` (reusable roots, which the API no longer creates, via
+  `TokenCreator`).
   Call `start_bot_registry!/0` from `setup` first.
   """
 
@@ -33,6 +34,7 @@ defmodule Chat.Test.ReviewBotFixtures do
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias Chat.Test.ReviewFixtures
+  alias Chat.Test.TokenBinderHelpers
 
   @endpoint ChatWeb.Endpoint
   @auth_token "super-secret-token-1234"
@@ -139,28 +141,31 @@ defmodule Chat.Test.ReviewBotFixtures do
   end
 
   @doc """
-  A single-use token via `POST /r/api/token/create` when `:origin_order_hash` is
-  given. Without it, a reusable root straight from `TokenCreator`: the API no longer
-  creates those, but roots created earlier still bind.
+  A single-use token through `POST /r/api/token/create`, as production creates it.
+  `:origin_order_hash` defaults to a fresh random one.
   """
   def create_token!(ctx, opts \\ []) do
-    case Keyword.get(opts, :origin_order_hash) do
-      nil ->
-        {:ok, nonce} = TokenCreator.create(ctx.bot_hash)
-        nonce
+    order_hash = Keyword.get_lazy(opts, :origin_order_hash, &TokenBinderHelpers.order_hash/0)
+    body = %{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash}
 
-      order_hash ->
-        body = %{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash}
+    %{"nonce" => nonce} =
+      ctx.conn
+      |> put_req_header("authorization", "Bearer #{@auth_token}")
+      |> put_req_header("content-type", "application/json")
+      |> post("/r/api/token/create", Jason.encode!(body))
+      |> json_response(200)
 
-        %{"nonce" => nonce} =
-          ctx.conn
-          |> put_req_header("authorization", "Bearer #{@auth_token}")
-          |> put_req_header("content-type", "application/json")
-          |> post("/r/api/token/create", Jason.encode!(body))
-          |> json_response(200)
+    nonce
+  end
 
-        nonce
-    end
+  @doc """
+  A reusable root (no order hash) straight from `TokenCreator`. The API no longer
+  creates these; this stands in for roots created before creation was disabled,
+  which still bind (one copy per reviewer).
+  """
+  def create_reusable_root!(ctx) do
+    {:ok, nonce} = TokenCreator.create(ctx.bot_hash)
+    nonce
   end
 
   def bind_token!(ctx, nonce, reviewer \\ nil) do

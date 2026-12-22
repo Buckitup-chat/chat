@@ -65,16 +65,21 @@ defmodule ChatWeb.ReviewTokenController do
     end
   end
 
-  # Reusable links (no order hash) are not created for now, only single-use ones.
+  # Reusable links (no or blank order hash) are not created for now, only single-use ones.
   # Reusable roots created earlier still bind (`TokenBinder`).
-  defp check_order_hash(nil), do: {:error, :missing_origin_order_hash}
-
   defp check_order_hash(hash) do
-    case OriginOrderHash.cast(hash) do
-      {:ok, normalized} -> {:ok, normalized}
+    with false <- blank?(hash),
+         {:ok, normalized} <- OriginOrderHash.cast(hash) do
+      {:ok, normalized}
+    else
+      true -> {:error, :missing_origin_order_hash}
       :error -> {:error, :invalid_origin_order_hash}
     end
   end
+
+  defp blank?(nil), do: true
+  defp blank?(hash) when is_binary(hash), do: String.trim(hash) == ""
+  defp blank?(_hash), do: false
 
   defp extract_bearer(conn) do
     case get_req_header(conn, "authorization") do

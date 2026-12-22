@@ -17,13 +17,15 @@ defmodule ChatWeb.ElectricLive.WriteTokenLinks do
   alias Chat.Utils
 
   @doc """
-  The create form's order hash, or a fresh random one when the field is empty:
+  The create form's order hash, or a fresh random one when the field is blank:
   the server creates single-use (order-linked) tokens only.
   """
-  def order_hash_or_new(hash) when hash in [nil, ""],
-    do: 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
-
-  def order_hash_or_new(hash), do: hash
+  def order_hash_or_new(hash) do
+    case String.trim(hash || "") do
+      "" -> 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
+      trimmed -> trimmed
+    end
+  end
 
   def attach(tokens, bots, origin_crypt_skey, base_url) do
     keys = bot_crypt_keys(bots, origin_crypt_skey)

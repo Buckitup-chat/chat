@@ -85,8 +85,16 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
     end
 
     test "refuses a reusable token (no origin_order_hash) and writes nothing", ctx do
-      # no bot started: the order hash check runs before the bot lookup
-      for body <- [Jason.encode!(%{"bot_hash" => ctx.bot_hash}), create_body(ctx, nil)] do
+      # a live bot, so a reusable root could be written if the check (it runs first) let one by
+      start_bot!(ctx)
+
+      bodies = [
+        Jason.encode!(%{"bot_hash" => ctx.bot_hash}),
+        create_body(ctx, nil),
+        create_body(ctx, "")
+      ]
+
+      for body <- bodies do
         assert %{"error" => "origin_order_hash is required"} =
                  ctx.conn
                  |> put_req_header("authorization", "Bearer #{auth_token()}")
@@ -132,7 +140,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
   describe "POST /r/api/token/bind" do
     test "binds reviewer to reusable token and issues vouches", ctx do
       start_bot!(ctx)
-      parent_nonce = create_token!(ctx)
+      parent_nonce = create_reusable_root!(ctx)
 
       {challenge_id, challenge} = Challenge.store()
       signature = challenge |> EnigmaPq.sign(ctx.reviewer.sign_skey) |> b64()

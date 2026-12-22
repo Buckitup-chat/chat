@@ -9,8 +9,8 @@ defmodule ChatWeb.ReviewBotStartTest do
   alias Chat.Challenge
   alias Chat.Data.Schemas.OriginBot
   alias Chat.Data.User
-  alias Chat.Repo
   alias Chat.Pq.ServerIdentity
+  alias Chat.Repo
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.Worker

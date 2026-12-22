@@ -6,8 +6,8 @@ defmodule ChatWeb.ReviewTokenController do
   alias Chat.Data.ReviewWriteToken
   alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
-  alias Chat.ReviewBot.TokenBinder
   alias Chat.ReviewBot.Runner
+  alias Chat.ReviewBot.TokenBinder
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias ChatWeb.Utils.ClientIp

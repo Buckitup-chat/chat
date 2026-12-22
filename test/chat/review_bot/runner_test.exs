@@ -102,7 +102,7 @@ defmodule Chat.ReviewBot.RunnerTest do
   test "reconcile keeps the keys of a bot whose row is not here yet", ctx do
     start!(ctx)
     crash!(ctx)
-    Repo.delete_all(from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash))
+    from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash) |> Repo.delete_all()
 
     Runner.reconcile()
 

@@ -56,9 +56,10 @@ defmodule Chat.ReviewBot.SupervisionTest do
 
   test "a kept bot whose row arrives late is started once it does", ctx do
     start!(ctx)
-    bot_row = Repo.one(from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash))
+    bot_query = from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash)
+    bot_row = Repo.one(bot_query)
     Runner.stop(ctx.bot_hash)
-    Repo.delete_all(from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash))
+    Repo.delete_all(bot_query)
     keep_without_running(ctx)
 
     assert %{missing: 1} = Restorer.reconcile_now()

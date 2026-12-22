@@ -10,13 +10,6 @@ defmodule ChatWeb.ReviewTokenCreateTest do
     def create(_bot_hash, origin_order_hash), do: {:ok, origin_order_hash}
   end
 
-  defmodule CreatorRecord do
-    def create(_bot_hash, origin_order_hash) do
-      send(self(), {:token_created, origin_order_hash})
-      {:ok, "AAAABBBBCCCCDDDDEEEEFFFFGGGG1234"}
-    end
-  end
-
   defmodule CreatorNoVouch do
     def create(_bot_hash, _origin_order_hash), do: {:error, :no_live_vouch}
   end
@@ -103,26 +96,6 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => hash})
 
       assert json_response(conn, 200)["nonce"] == String.downcase(hash)
-    end
-
-    test "returns 400 and creates nothing without origin_order_hash (no reusable links)",
-         %{conn: conn} do
-      controller = with_mocks(Worker: WorkerOk, TokenCreator: CreatorRecord)
-
-      for params <- [
-            %{"bot_hash" => "u_bot"},
-            %{"bot_hash" => "u_bot", "origin_order_hash" => nil}
-          ] do
-        resp =
-          conn
-          |> put_req_header("content-type", "application/json")
-          |> put_req_header("authorization", "Bearer valid-bearer")
-          |> controller.create(params)
-
-        assert %{"error" => "origin_order_hash is required"} = json_response(resp, 400)
-      end
-
-      refute_received {:token_created, _origin_order_hash}
     end
 
     test "returns 401 when bearer is missing", %{conn: conn} do

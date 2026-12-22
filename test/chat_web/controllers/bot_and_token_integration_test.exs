@@ -17,12 +17,12 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
     only: [put_gate: 2, open_read_session!: 4, with_bearer: 2]
 
   import Chat.Test.ReviewBotFixtures
+  import Chat.Test.TokenBinderHelpers, only: [order_hash: 0]
   import ChatWeb.LiveTestHelpers, only: [wait_until: 3]
 
   alias Chat.Challenge
   alias Chat.Data.Schemas.ReviewWriteToken
   alias Chat.Data.Schemas.VouchToken
-  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.Data.VouchToken, as: VouchTokenData
   alias Chat.DeviceId
@@ -85,8 +85,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
     end
 
     test "refuses a reusable token (no origin_order_hash) and writes nothing", ctx do
-      start_bot!(ctx)
-
+      # no bot started: the order hash check runs before the bot lookup
       for body <- [Jason.encode!(%{"bot_hash" => ctx.bot_hash}), create_body(ctx, nil)] do
         assert %{"error" => "origin_order_hash is required"} =
                  ctx.conn
@@ -274,6 +273,4 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
 
   defp create_body(ctx, order_hash \\ order_hash()),
     do: Jason.encode!(%{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash})
-
-  defp order_hash, do: 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
 end

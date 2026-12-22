@@ -3,13 +3,12 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.WriteToken do
 
   use Phoenix.Component
 
-  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Proto.Shortcode
   alias ChatWeb.ElectricLive.ModerationSandboxLive.WriteTokenClient
   alias ChatWeb.ElectricLive.WriteTokenLinks
 
   def handle_create(%{"bot_hash" => bot_hash} = params, base_url, socket) do
-    order_hash = order_hash_or_new(params["origin_order_hash"])
+    order_hash = WriteTokenLinks.order_hash_or_new(params["origin_order_hash"])
     auth_token = params["auth_token"]
     auth_token = if auth_token in [nil, ""], do: nil, else: auth_token
 
@@ -43,12 +42,6 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.WriteToken do
       {:error, _reason, _logs} -> []
     end
   end
-
-  # Reusable links are not created for now: an empty field gets a fresh order hash
-  defp order_hash_or_new(hash) when hash in [nil, ""],
-    do: 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
-
-  defp order_hash_or_new(hash), do: hash
 
   defp append_logs(socket, logs), do: update(socket, :request_log, &(logs ++ &1))
 

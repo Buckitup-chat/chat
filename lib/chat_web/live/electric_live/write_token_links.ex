@@ -6,14 +6,24 @@ defmodule ChatWeb.ElectricLive.WriteTokenLinks do
   frontend, the sandbox decrypts client-side: the origin's `crypt_skey` unwraps each
   bot identity from its `origin_bots` row, whose `crypt_skey` decrypts the nonce.
   Only live, unbound tokens get a link — a reviewer's bound copy stays hidden.
-  Shared by the origin and moderation sandboxes.
+  Also fills the create form's order hash. Shared by the origin and moderation sandboxes.
   """
 
   use Phoenix.Component
 
+  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.ReviewBot.Identity
   alias Chat.Utils
+
+  @doc """
+  The create form's order hash, or a fresh random one when the field is empty:
+  the server creates single-use (order-linked) tokens only.
+  """
+  def order_hash_or_new(hash) when hash in [nil, ""],
+    do: 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
+
+  def order_hash_or_new(hash), do: hash
 
   def attach(tokens, bots, origin_crypt_skey, base_url) do
     keys = bot_crypt_keys(bots, origin_crypt_skey)

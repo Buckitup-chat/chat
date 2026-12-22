@@ -330,8 +330,10 @@ server {
 	# Device-link relay (WebSocket).
 	location /webrtc-socket/ {
 		proxy_pass http://127.0.0.1:4000;
-		# Its own proxy_set_header lines drop the server-level ones: set it again.
+		# Its own proxy_set_header lines drop the server-level ones: set them again.
+		proxy_set_header Host $host;
 		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto https;
 		proxy_set_header Upgrade $http_upgrade;
 		proxy_set_header Connection "upgrade";
 		proxy_read_timeout 3600s;
@@ -341,6 +343,9 @@ server {
 	# (/trusted), with the LiveView socket (/live) and its static files.
 	location ~ ^/(trusted|live|assets|fonts|images|get/(file|image|zip)|upload_chunk)(/|$) {
 		proxy_pass http://127.0.0.1:4000;
+		proxy_set_header Host $host;
+		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto https;
 		proxy_set_header Upgrade $http_upgrade;
 		proxy_set_header Connection $connection_upgrade;
 		proxy_read_timeout 3600s;

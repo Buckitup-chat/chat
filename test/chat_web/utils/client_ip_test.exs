@@ -52,6 +52,10 @@ defmodule ChatWeb.Utils.ClientIpTest do
     assert ClientIp.of_peer({127, 0, 0, 1}, [], @proxies) == {127, 0, 0, 1}
   end
 
+  test "an IPv4 peer on a dual-stack socket comes out as IPv4, as a forwarded one does" do
+    assert ClientIp.of_peer({0, 0, 0, 0, 0, 0xFFFF, 0x0102, 0x0304}, [], @proxies) == {1, 2, 3, 4}
+  end
+
   test "malformed proxy addresses are skipped" do
     assert ClientIp.parse(["10.0.0.1", "nope", " 10.0.0.2 "]) == [{10, 0, 0, 1}, {10, 0, 0, 2}]
   end

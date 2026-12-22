@@ -25,7 +25,7 @@ defmodule ChatWeb.Utils.ClientIp do
          {:ok, ip} <- :inet.parse_strict_address(String.to_charlist(last)) do
       normalize(ip)
     else
-      _ -> peer
+      _ -> normalize(peer)
     end
   end
 

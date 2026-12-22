@@ -3,6 +3,7 @@ defmodule ChatWeb.ReviewTokenBindRateLimitTest do
   # Sets :trusted_proxies in the application env
   use ChatWeb.ConnCase, async: false
   import Support.Rewire
+  import Chat.Test.TrustedProxies
 
   defmodule PopOk do
     def context(_params), do: {:ok, %{challenge: "test_challenge", signature: "test_sig"}}
@@ -33,9 +34,7 @@ defmodule ChatWeb.ReviewTokenBindRateLimitTest do
   @proxy {172, 18, 0, 2}
 
   setup %{conn: conn} do
-    previous = Application.get_env(:chat, :trusted_proxies)
-    Application.put_env(:chat, :trusted_proxies, ["172.18.0.2"])
-    on_exit(fn -> restore_env(previous) end)
+    trust_proxies(["172.18.0.2"])
 
     %{
       conn: %{conn | remote_ip: unique_ip()},
@@ -131,9 +130,6 @@ defmodule ChatWeb.ReviewTokenBindRateLimitTest do
       overrides
     )
   end
-
-  defp restore_env(nil), do: Application.delete_env(:chat, :trusted_proxies)
-  defp restore_env(value), do: Application.put_env(:chat, :trusted_proxies, value)
 
   defp with_mocks(mocks) do
     Enum.each(mocks, fn {dep, mock} -> Process.put({:mock, dep}, mock) end)

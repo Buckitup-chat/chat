@@ -3,12 +3,13 @@ defmodule ChatWeb.ElectricLive.OriginSandboxLive.WriteToken do
 
   use Phoenix.Component
 
+  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Proto.Shortcode
   alias ChatWeb.ElectricLive.OriginSandboxLive.WriteTokenClient
   alias ChatWeb.ElectricLive.WriteTokenLinks
 
   def handle_create(%{"bot_hash" => bot_hash} = params, base_url, socket) do
-    order_hash = params["origin_order_hash"]
+    order_hash = order_hash_or_new(params["origin_order_hash"])
     auth_token = params["auth_token"]
     auth_token = if auth_token in [nil, ""], do: nil, else: auth_token
 
@@ -42,6 +43,12 @@ defmodule ChatWeb.ElectricLive.OriginSandboxLive.WriteToken do
       {:error, _reason, _logs} -> []
     end
   end
+
+  # Reusable links are not created for now: an empty field gets a fresh order hash
+  defp order_hash_or_new(hash) when hash in [nil, ""],
+    do: 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
+
+  defp order_hash_or_new(hash), do: hash
 
   defp append_logs(socket, logs), do: update(socket, :request_log, &(logs ++ &1))
 
@@ -94,12 +101,12 @@ defmodule ChatWeb.ElectricLive.OriginSandboxLive.WriteToken do
         </div>
         <div class="flex-1">
           <label class="block text-xs font-medium text-gray-700 mb-1">
-            Order hash <span class="text-gray-400">(optional)</span>
+            Order hash <span class="text-gray-400">(single-use link)</span>
           </label>
           <input
             type="text"
             name="origin_order_hash"
-            placeholder="Leave empty for reusable link"
+            placeholder="Leave empty for a random order hash"
             class="w-full px-3 py-2 border rounded-lg text-sm"
           />
         </div>

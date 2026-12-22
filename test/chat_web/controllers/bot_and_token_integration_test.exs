@@ -22,6 +22,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
   alias Chat.Challenge
   alias Chat.Data.Schemas.ReviewWriteToken
   alias Chat.Data.Schemas.VouchToken
+  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.Data.VouchToken, as: VouchTokenData
   alias Chat.DeviceId
@@ -67,16 +68,35 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
   describe "POST /r/api/token/create" do
     test "creates token with valid auth", ctx do
       start_bot!(ctx)
+      order_hash = order_hash()
 
       assert %{"nonce" => nonce, "url" => url} =
                ctx.conn
                |> put_req_header("authorization", "Bearer #{auth_token()}")
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx, order_hash))
                |> json_response(200)
 
       assert is_binary(nonce)
       assert url =~ "/r/#{nonce}"
+
+      assert %ReviewWriteToken{origin_order_hash: ^order_hash} =
+               Chat.Repo.get(ReviewWriteToken, ReviewWriteTokenNonceHash.from_nonce(nonce))
+    end
+
+    test "refuses a reusable token (no origin_order_hash) and writes nothing", ctx do
+      start_bot!(ctx)
+
+      for body <- [Jason.encode!(%{"bot_hash" => ctx.bot_hash}), create_body(ctx, nil)] do
+        assert %{"error" => "origin_order_hash is required"} =
+                 ctx.conn
+                 |> put_req_header("authorization", "Bearer #{auth_token()}")
+                 |> put_req_header("content-type", "application/json")
+                 |> post("/r/api/token/create", body)
+                 |> json_response(400)
+      end
+
+      assert Chat.Repo.all(ReviewWriteToken) == []
     end
 
     test "rejects without auth header", ctx do
@@ -85,7 +105,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
       assert %{"error" => "Missing Authorization header"} =
                ctx.conn
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx))
                |> json_response(401)
     end
 
@@ -96,7 +116,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
                ctx.conn
                |> put_req_header("authorization", "Bearer wrong-token")
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx))
                |> json_response(403)
     end
 
@@ -105,7 +125,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
                ctx.conn
                |> put_req_header("authorization", "Bearer #{auth_token()}")
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx))
                |> json_response(404)
     end
   end
@@ -251,4 +271,9 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
 
   defp get_shape(conn, table),
     do: get(conn, "/electric/v1/shapes", %{"table" => table, "offset" => "-1"})
+
+  defp create_body(ctx, order_hash \\ order_hash()),
+    do: Jason.encode!(%{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash})
+
+  defp order_hash, do: 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
 end

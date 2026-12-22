@@ -18,15 +18,7 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.WriteTokenClient do
         end
       end)
 
-    body =
-      %{"bot_hash" => bot_hash}
-      |> then(fn b ->
-        case origin_order_hash do
-          nil -> b
-          "" -> b
-          hash -> Map.put(b, "origin_order_hash", hash)
-        end
-      end)
+    body = %{"bot_hash" => bot_hash, "origin_order_hash" => origin_order_hash}
 
     body_json = Jason.encode!(body, pretty: true)
 

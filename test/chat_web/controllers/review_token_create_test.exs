@@ -10,6 +10,13 @@ defmodule ChatWeb.ReviewTokenCreateTest do
     def create(_bot_hash, origin_order_hash), do: {:ok, origin_order_hash}
   end
 
+  defmodule CreatorRecord do
+    def create(_bot_hash, origin_order_hash) do
+      send(self(), {:token_created, origin_order_hash})
+      {:ok, "AAAABBBBCCCCDDDDEEEEFFFFGGGG1234"}
+    end
+  end
+
   defmodule CreatorNoVouch do
     def create(_bot_hash, _origin_order_hash), do: {:error, :no_live_vouch}
   end
@@ -47,6 +54,8 @@ defmodule ChatWeb.ReviewTokenCreateTest do
     def create(a1, a2), do: Process.get({:mock, :TokenCreator}).create(a1, a2)
   end
 
+  @order_hash "org_ord_" <> String.duplicate("ab", 64)
+
   # One rewire per file: Rewire names each rewired module <Target>.R<random 0..10_000>
   # at compile time, so many rewires of one target collide and overwrite each other.
   rewire(ChatWeb.ReviewTokenController,
@@ -65,10 +74,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         conn
         |> put_req_header("content-type", "application/json")
         |> put_req_header("authorization", "Bearer valid-bearer")
-        |> controller.create(%{
-          "bot_hash" => "u_bot",
-          "origin_order_hash" => "org_ord_" <> String.duplicate("ab", 64)
-        })
+        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => @order_hash})
 
       assert %{"nonce" => nonce, "url" => url} = json_response(conn, 200)
       assert nonce == "AAAABBBBCCCCDDDDEEEEFFFFGGGG1234"
@@ -99,17 +105,24 @@ defmodule ChatWeb.ReviewTokenCreateTest do
       assert json_response(conn, 200)["nonce"] == String.downcase(hash)
     end
 
-    test "returns nonce for reusable token (no origin_order_hash)", %{conn: conn} do
-      controller =
-        with_mocks(Worker: WorkerOk, TokenCreator: CreatorOk)
+    test "returns 400 and creates nothing without origin_order_hash (no reusable links)",
+         %{conn: conn} do
+      controller = with_mocks(Worker: WorkerOk, TokenCreator: CreatorRecord)
 
-      conn =
-        conn
-        |> put_req_header("content-type", "application/json")
-        |> put_req_header("authorization", "Bearer valid-bearer")
-        |> controller.create(%{"bot_hash" => "u_bot"})
+      for params <- [
+            %{"bot_hash" => "u_bot"},
+            %{"bot_hash" => "u_bot", "origin_order_hash" => nil}
+          ] do
+        resp =
+          conn
+          |> put_req_header("content-type", "application/json")
+          |> put_req_header("authorization", "Bearer valid-bearer")
+          |> controller.create(params)
 
-      assert %{"nonce" => _nonce, "url" => _url} = json_response(conn, 200)
+        assert %{"error" => "origin_order_hash is required"} = json_response(resp, 400)
+      end
+
+      refute_received {:token_created, _origin_order_hash}
     end
 
     test "returns 401 when bearer is missing", %{conn: conn} do
@@ -118,7 +131,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
       conn =
         conn
         |> put_req_header("content-type", "application/json")
-        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => nil})
+        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => @order_hash})
 
       assert %{"error" => "Missing Authorization header"} = json_response(conn, 401)
     end
@@ -130,7 +143,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         conn
         |> put_req_header("content-type", "application/json")
         |> put_req_header("authorization", "Bearer wrong-bearer")
-        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => nil})
+        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => @order_hash})
 
       assert %{"error" => "Invalid auth token"} = json_response(conn, 403)
     end
@@ -142,7 +155,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         conn
         |> put_req_header("content-type", "application/json")
         |> put_req_header("authorization", "Bearer anything")
-        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => nil})
+        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => @order_hash})
 
       assert %{"error" => "No auth token configured for this origin"} = json_response(conn, 403)
     end
@@ -154,7 +167,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         conn
         |> put_req_header("content-type", "application/json")
         |> put_req_header("authorization", "Bearer anything")
-        |> controller.create(%{"bot_hash" => "u_ghost", "origin_order_hash" => nil})
+        |> controller.create(%{"bot_hash" => "u_ghost", "origin_order_hash" => @order_hash})
 
       assert %{"error" => "Bot not running"} = json_response(conn, 404)
     end
@@ -167,7 +180,7 @@ defmodule ChatWeb.ReviewTokenCreateTest do
         conn
         |> put_req_header("content-type", "application/json")
         |> put_req_header("authorization", "Bearer valid-bearer")
-        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => nil})
+        |> controller.create(%{"bot_hash" => "u_bot", "origin_order_hash" => @order_hash})
 
       assert %{"error" => "No live vouch for this bot"} = json_response(conn, 403)
     end

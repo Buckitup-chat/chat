@@ -2,7 +2,8 @@ defmodule Chat.Test.ReviewBotFixtures do
   @moduledoc """
   Origin + review bot setup for HTTP integration tests: origin bot row,
   origin→bot and owner→bot vouches, a running `Worker`, token create/bind
-  through `/r/api/token/*`. Call `start_bot_registry!/0` from `setup` first.
+  through `/r/api/token/*` (reusable roots via `TokenCreator`).
+  Call `start_bot_registry!/0` from `setup` first.
   """
 
   import ExUnit.Callbacks, only: [start_supervised!: 1]
@@ -29,6 +30,7 @@ defmodule Chat.Test.ReviewBotFixtures do
   alias Chat.Pq.ServerIdentity
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.RowBuilder
+  alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias Chat.Test.ReviewFixtures
 
@@ -136,21 +138,29 @@ defmodule Chat.Test.ReviewBotFixtures do
     DynamicSupervisor.terminate_child(Chat.ReviewBot.WorkerSupervisor, pid)
   end
 
+  @doc """
+  A single-use token via `POST /r/api/token/create` when `:origin_order_hash` is
+  given. Without it, a reusable root straight from `TokenCreator`: the API no longer
+  creates those, but roots created earlier still bind.
+  """
   def create_token!(ctx, opts \\ []) do
-    body =
-      case Keyword.get(opts, :origin_order_hash) do
-        nil -> %{"bot_hash" => ctx.bot_hash}
-        order_hash -> %{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash}
-      end
+    case Keyword.get(opts, :origin_order_hash) do
+      nil ->
+        {:ok, nonce} = TokenCreator.create(ctx.bot_hash)
+        nonce
 
-    %{"nonce" => nonce} =
-      ctx.conn
-      |> put_req_header("authorization", "Bearer #{@auth_token}")
-      |> put_req_header("content-type", "application/json")
-      |> post("/r/api/token/create", Jason.encode!(body))
-      |> json_response(200)
+      order_hash ->
+        body = %{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash}
 
-    nonce
+        %{"nonce" => nonce} =
+          ctx.conn
+          |> put_req_header("authorization", "Bearer #{@auth_token}")
+          |> put_req_header("content-type", "application/json")
+          |> post("/r/api/token/create", Jason.encode!(body))
+          |> json_response(200)
+
+        nonce
+    end
   end
 
   def bind_token!(ctx, nonce, reviewer \\ nil) do

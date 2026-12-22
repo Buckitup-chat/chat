@@ -5,6 +5,8 @@ defmodule Chat.ReviewBot.RunnerReconcileTest do
   import Chat.Test.ReviewBotFixtures,
     only: [auth_token: 0, seal: 2, setup_origin_with_bot: 0, start_bot_registry!: 0]
 
+  import Chat.Test.TokenBinderHelpers, only: [pop: 1]
+
   alias Chat.AdminDb
   alias Chat.Pq.ServerIdentity
   alias Chat.ReviewBot.Identity
@@ -41,7 +43,10 @@ defmodule Chat.ReviewBot.RunnerReconcileTest do
 
   test "a running kept bot is counted as running, not started again", ctx do
     {:ok, bot} = Runner.fetch_live_bot(ctx.bot_hash)
-    {:ok, :started} = Runner.start_by_origin(bot, seal(ctx.bot_identity, auth_token()), pop(ctx))
+
+    {:ok, :started} =
+      Runner.start_by_origin(bot, seal(ctx.bot_identity, auth_token()), pop(ctx.origin_identity))
+
     pid = Worker.whereis(ctx.bot_hash)
 
     assert %{running: 1} = Runner.reconcile()
@@ -53,7 +58,9 @@ defmodule Chat.ReviewBot.RunnerReconcileTest do
     broken = %{ctx.bot_identity | sign_skey: "not a key"}
     sealed = Identity.seal_for_server(broken, auth_token(), ServerIdentity.get().crypt_pkey)
 
-    assert {:error, :identity_mismatch} = Runner.start_by_origin(bot, sealed, pop(ctx))
+    assert {:error, :identity_mismatch} =
+             Runner.start_by_origin(bot, sealed, pop(ctx.origin_identity))
+
     refute Worker.running?(ctx.bot_hash)
   end
 
@@ -67,9 +74,4 @@ defmodule Chat.ReviewBot.RunnerReconcileTest do
   # Like a reboot: kept keys, no Worker
   defp keep_without_running(bot_hash, sealed),
     do: AdminDb.put({:review_bot, bot_hash}, %{bot_hash: bot_hash, sealed: sealed})
-
-  defp pop(ctx) do
-    challenge = :crypto.strong_rand_bytes(32)
-    %{challenge: challenge, signature: EnigmaPq.sign(challenge, ctx.origin_identity.sign_skey)}
-  end
 end

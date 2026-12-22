@@ -2,6 +2,7 @@ defmodule ChatWeb.ReviewTokenBindRateLimitTest do
   @moduledoc "POST /r/api/token/bind: per-IP and per-user limits, and who counts as the client."
   # Sets :trusted_proxies in the application env
   use ChatWeb.ConnCase, async: false
+  import Chat.Test.ReviewBotFixtures, only: [unique_ip: 0]
   import Support.Rewire
 
   defmodule PopOk do
@@ -110,11 +111,6 @@ defmodule ChatWeb.ReviewTokenBindRateLimitTest do
 
   defp forwarded_for(conn, {a, b, c, d}),
     do: put_req_header(conn, "x-forwarded-for", "#{a}.#{b}.#{c}.#{d}")
-
-  defp unique_ip do
-    n = System.unique_integer([:positive])
-    {10, rem(div(n, 65_536), 256), rem(div(n, 256), 256), rem(n, 256)}
-  end
 
   defp unique_public_ip do
     {_, b, c, d} = unique_ip()

@@ -16,7 +16,7 @@ defmodule Chat.ReviewBot.Supervisor do
     children = [
       {Registry, keys: :unique, name: Chat.ReviewBot.Registry},
       {DynamicSupervisor, name: Chat.ReviewBot.WorkerSupervisor, strategy: :one_for_one},
-      {Chat.ReviewBot.Restorer, Keyword.get(List.wrap(init_arg), :restorer, [])},
+      {Chat.ReviewBot.Restorer, Keyword.get(init_arg, :restorer, [])},
       Chat.ReviewBot.GcServer
     ]
 

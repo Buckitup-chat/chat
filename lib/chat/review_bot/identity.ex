@@ -1,8 +1,6 @@
 defmodule Chat.ReviewBot.Identity do
   @moduledoc "Pure functions for encoding, encrypting, and verifying bot identities."
 
-  alias EnigmaPq
-
   @origin_salt "buckitup/origin-bot/v1"
   @auth_token_salt "buckitup/origin-bot-auth/v1"
   @nonce_salt "buckitup/review-token-nonce/v1"

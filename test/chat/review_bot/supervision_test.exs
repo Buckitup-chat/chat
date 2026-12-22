@@ -3,6 +3,7 @@ defmodule Chat.ReviewBot.SupervisionTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.ReviewBotFixtures, only: [auth_token: 0, seal: 2, setup_origin_with_bot: 0]
+  import Chat.Test.TokenBinderHelpers, only: [pop: 1]
   import ChatWeb.LiveTestHelpers, only: [wait_until: 3]
   import Ecto.Query
 
@@ -77,7 +78,11 @@ defmodule Chat.ReviewBot.SupervisionTest do
       1..20
       |> Enum.map(fn i ->
         Task.async(fn ->
-          Runner.start_by_origin(bot, seal(ctx.bot_identity, "token-#{rem(i, 2)}"), pop(ctx))
+          Runner.start_by_origin(
+            bot,
+            seal(ctx.bot_identity, "token-#{rem(i, 2)}"),
+            pop(ctx.origin_identity)
+          )
         end)
       end)
       |> Task.await_many(30_000)
@@ -102,7 +107,9 @@ defmodule Chat.ReviewBot.SupervisionTest do
 
   defp start!(ctx) do
     {:ok, bot} = Runner.fetch_live_bot(ctx.bot_hash)
-    {:ok, :started} = Runner.start_by_origin(bot, seal(ctx.bot_identity, auth_token()), pop(ctx))
+
+    {:ok, :started} =
+      Runner.start_by_origin(bot, seal(ctx.bot_identity, auth_token()), pop(ctx.origin_identity))
   end
 
   # Like a reboot before the main drive is up: kept keys, no Worker
@@ -111,11 +118,6 @@ defmodule Chat.ReviewBot.SupervisionTest do
       {:review_bot, ctx.bot_hash},
       %{bot_hash: ctx.bot_hash, sealed: seal(ctx.bot_identity, auth_token())}
     )
-  end
-
-  defp pop(ctx) do
-    challenge = :crypto.strong_rand_bytes(32)
-    %{challenge: challenge, signature: EnigmaPq.sign(challenge, ctx.origin_identity.sign_skey)}
   end
 
   # The Registry drops a dead pid asynchronously

@@ -6,6 +6,7 @@ defmodule Chat.ReviewBot.RunnerTest do
     only: [auth_token: 0, seal: 2, setup_origin_with_bot: 0, start_bot_registry!: 0, stop_bot!: 1]
 
   import Chat.Test.ReviewFixtures, only: [sign_with_hash: 3]
+  import Chat.Test.TokenBinderHelpers, only: [pop: 1]
   import ChatWeb.LiveTestHelpers, only: [wait_until: 3]
   import Ecto.Query
 
@@ -85,7 +86,7 @@ defmodule Chat.ReviewBot.RunnerTest do
     assert {:error, :bot_deleted} =
              TokenBinder.bind(nonce, ctx.reviewer_card.user_hash, pop(ctx.reviewer))
 
-    assert_stopped(ctx)
+    wait_stopped!(ctx)
     assert kept(ctx) == nil
   end
 
@@ -95,7 +96,7 @@ defmodule Chat.ReviewBot.RunnerTest do
     assert {:ok, _} = ShapeWriter.write(:origin_bot, :update, signed_tombstone(ctx))
 
     assert {:error, :bot_deleted} = Runner.ensure_live(ctx.bot_hash)
-    assert_stopped(ctx)
+    wait_stopped!(ctx)
     assert kept(ctx) == nil
   end
 
@@ -131,21 +132,15 @@ defmodule Chat.ReviewBot.RunnerTest do
       Runner.start_by_origin(bot, seal(ctx.bot_identity, auth_token()), pop(ctx.origin_identity))
   end
 
-  defp pop(identity) do
-    challenge = :crypto.strong_rand_bytes(32)
-    %{challenge: challenge, signature: EnigmaPq.sign(challenge, identity.sign_skey)}
-  end
-
   # Like a server restart: the Worker is gone, its kept keys are not
   # (`Runner.stop/1` would drop them)
   defp crash!(ctx) do
     stop_bot!(ctx.bot_hash)
-    :ok = wait_until(fn -> not Worker.running?(ctx.bot_hash) end, "bot stopped", interval: 10)
+    wait_stopped!(ctx)
   end
 
-  defp assert_stopped(ctx) do
+  defp wait_stopped!(ctx) do
     :ok = wait_until(fn -> not Worker.running?(ctx.bot_hash) end, "bot stopped", interval: 10)
-    assert kept(ctx) == nil
   end
 
   defp kept(ctx), do: AdminDb.get({:review_bot, ctx.bot_hash})

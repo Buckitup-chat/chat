@@ -12,7 +12,6 @@ defmodule Chat.ReviewBot.RowBuilder do
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Worker
   alias Chat.TimeKeeper
-  alias EnigmaPq
 
   def generate_identity(origin_name) do
     User.generate_pq_identity("ReviewBot_#{origin_name}")

@@ -79,23 +79,23 @@ defmodule Chat.Data.UserStorageVersioningPreApplyTest do
 
   defp run_pre_apply(changeset) do
     Ecto.Multi.new()
-    |> Validation.user_storage_pre_apply_versioning(changeset, writer_context(changeset))
+    |> Validation.user_storage_pre_apply_versioning(changeset, writer_context(:insert))
     |> Repo.transaction()
   end
 
   defp run_pre_apply_with_update(changeset) do
     Ecto.Multi.new()
-    |> Validation.user_storage_pre_apply_versioning(changeset, writer_context(changeset))
+    |> Validation.user_storage_pre_apply_versioning(changeset, writer_context(:update))
     |> Ecto.Multi.update(:update_main, changeset)
     |> Repo.transaction()
   end
 
   # pre_apply names its Multi steps after the Writer operation it belongs to
-  defp writer_context(changeset) do
+  defp writer_context(operation) do
     %Writer.Context{
       index: 0,
       schema: UserStorage,
-      operation: %Writer.Operation{operation: changeset.action || :insert}
+      operation: %Writer.Operation{operation: operation}
     }
   end
 end

@@ -41,6 +41,7 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.ReviewReader do
           review_hash: review["review_hash"],
           origin_hash: review["origin_hash"],
           author_hash: review["author_hash"],
+          contacts_only: review["contacts_only_flag"] in [true, "true", "t"],
           rating: rating,
           text: text,
           owner_timestamp: review["owner_timestamp"]

@@ -188,17 +188,20 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.Render do
   defp source_label("own", user), do: "#{user.name} (own)"
   defp source_label(hash, _user), do: Shortcode.short_code(hash)
 
+  defp review_visibility(%{contacts_only: true}, _public_passwords), do: :contacts_only
+
   defp review_visibility(review, public_passwords) do
     case Map.get(public_passwords, review.review_hash) do
       true -> :public
       false -> :hidden
-      nil -> :contacts_only
+      nil -> :pending
     end
   end
 
   defp review_card_class(:public), do: "bg-white shadow"
   defp review_card_class(:hidden), do: "bg-amber-50 border border-amber-200"
   defp review_card_class(:contacts_only), do: "bg-purple-50 border border-purple-200"
+  defp review_card_class(:pending), do: "bg-gray-50 border border-gray-200"
 
   attr :status, :atom, required: true
 
@@ -208,6 +211,7 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.Render do
         :public -> {"public", "bg-green-100 text-green-800"}
         :hidden -> {"hidden", "bg-amber-100 text-amber-800"}
         :contacts_only -> {"contacts only", "bg-purple-100 text-purple-800"}
+        :pending -> {"awaiting moderation", "bg-gray-100 text-gray-700"}
       end
 
     assigns = assign(assigns, text: text, color: color)

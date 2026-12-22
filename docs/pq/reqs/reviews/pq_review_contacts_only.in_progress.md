@@ -25,6 +25,9 @@ the review itself.
   ([02 § Canonical serialization](../../invariants/02_integrity.md#canonical-serialization)).
 - **Archived versions carry it** (`review_versions.contacts_only_flag`), since each version's
   signature covers it.
+- **Updates don't carry it.** An update's signature covers the stored flag, so a client signs an
+  edit over the flag it read from the stored row; a client that leaves it out of the payload gets
+  a signature error, not a `cannot change`.
 
 ## What the server enforces
 
@@ -39,8 +42,12 @@ These rejections are an error on `review_hash`: `review is for contacts only`.
 
 Such a review is not pending moderation: it does not block origin updates
 (`Origin.Validation.has_pending_reviews?/1`) and the moderation sandbox does not queue it.
-The flag is also part of the review upsert's conflict condition, so two concurrent inserts of one
-`review_hash` with different flags cannot leave a row whose signature covers the other flag.
+The write refuses the other flag too, for an insert that passed validation while a concurrent row
+of the other tier landed: the review upsert's conflict condition includes the flag, and a newer or
+older insert of a known `review_hash` (`conflict_same_fields` in `Chat.Data.Versioning`) is refused
+before anything is archived. Either way the writer gets an error (`contacts_only_flag: cannot
+change`), so peer sync logs and skips the row, and no row, live or archived, carries a signature
+over the other flag.
 
 Admission is unchanged: a contacts-only review passes the same origin gate (`review_access`, write
 tokens) as any other review.
@@ -60,6 +67,19 @@ The server keeps no contact list, so rotation is the author's client: make a new
 (the rows take updates), put it into User Storage and send it to the remaining contacts. A removed
 contact keeps what it has already read.
 
+## Rollout
+
+Peer sync requests the columns of the local schema. While a peer has not run the migration:
+
+- an upgraded node's `review` shape against that peer fails on the unknown column, for every
+  review, until the peer upgrades;
+- an old node drops contacts-only reviews it receives (their signature covers a flag it does not
+  store) with a warning, and its sync offset moves past them. After it upgrades it does not get
+  them back from that peer without a resync of the `review` shape.
+
+Upgrade nodes that sync with each other together, or resync `review` on a node that synced
+contacts-only reviews before its upgrade.
+
 ## Content
 
 A client may append its own elements to the [content array](pq_review_moderation.done.md#content-model),
@@ -71,4 +91,5 @@ for example a reference to the place it reviewed; decoders read the first three 
 - [`Chat.Data.Review.Validation`](../../../../lib/chat/data/review/validation.ex) — the flag cannot change
 - [`Chat.Data.ReviewList.Validation`](../../../../lib/chat/data/review_list/validation.ex) — no proofs
 - [`ReviewPasswordCandidate.Validation`](../../../../lib/chat/data/review_password_candidate/validation.ex), [`ReviewPublicPassword.Validation`](../../../../lib/chat/data/review_public_password/validation.ex), [`ReviewRight.Validation`](../../../../lib/chat/data/review_right/validation.ex) — never published
-- Tests: [`review_contacts_only_test.exs`](../../../../test/chat/data/review_contacts_only_test.exs), [`electric_controller_review_contacts_only_test.exs`](../../../../test/chat_web/controllers/electric_controller_review_contacts_only_test.exs)
+- [`Chat.Data.Versioning`](../../../../lib/chat/data/versioning.ex), [`Chat.Data.Review`](../../../../lib/chat/data/review.ex) — the write refuses the other flag
+- Tests: [`review_contacts_only_test.exs`](../../../../test/chat/data/review_contacts_only_test.exs), [`review_contacts_only_tier_test.exs`](../../../../test/chat/data/review_contacts_only_tier_test.exs), [`electric_controller_review_contacts_only_test.exs`](../../../../test/chat_web/controllers/electric_controller_review_contacts_only_test.exs)

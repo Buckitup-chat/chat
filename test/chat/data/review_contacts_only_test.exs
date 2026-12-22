@@ -81,30 +81,6 @@ defmodule Chat.Data.ReviewContactsOnlyTest do
       assert OriginValidation.has_pending_reviews?(ctx.origin_hash)
     end
 
-    # Past validation (a concurrent insert): the write itself must not mix the tiers
-    test "neither upsert replaces a row of the other tier", ctx do
-      review = insert_review(ctx.author, ctx.origin_hash, contacts_only: true)
-      existing = ReviewData.get_review(review.review_hash)
-
-      public =
-        build_review(ctx.author, ctx.origin_hash,
-          review_hash: review.review_hash,
-          ts: review.owner_timestamp + 1
-        )
-
-      {:ok, _} =
-        %Review{}
-        |> Review.create_changeset(Map.from_struct(public))
-        |> ReviewData.upsert_review()
-
-      {:ok, _} = ReviewData.insert_review_with_conflict(existing, public)
-
-      assert %{contacts_only_flag: true, sign_hash: sign_hash} =
-               ReviewData.get_review(review.review_hash)
-
-      assert sign_hash == existing.sign_hash
-    end
-
     test "flipping the flag of a signed review breaks its signature", ctx do
       flipped = %{
         build_review(ctx.author, ctx.origin_hash, contacts_only: true)
@@ -115,30 +91,6 @@ defmodule Chat.Data.ReviewContactsOnlyTest do
 
       refute cs.valid?
       assert error_on?(cs, :sign_b64)
-    end
-
-    test "a newer insert of the same review_hash cannot change the tier", ctx do
-      review = insert_review(ctx.author, ctx.origin_hash, contacts_only: true)
-
-      public =
-        build_review(ctx.author, ctx.origin_hash,
-          review_hash: review.review_hash,
-          ts: review.owner_timestamp + 1
-        )
-
-      cs = ReviewValidation.validate_review_insert(public)
-      refute cs.valid?
-      assert error_on?(cs, :contacts_only_flag)
-
-      http =
-        ReviewValidation.review_validate_with_versioning(
-          %Review{},
-          Map.from_struct(public),
-          :insert
-        )
-
-      refute http.valid?
-      assert error_on?(http, :contacts_only_flag)
     end
 
     test "an update keeps the flag, and its signature has to cover it", ctx do

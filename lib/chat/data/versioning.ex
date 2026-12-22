@@ -13,7 +13,8 @@ defmodule Chat.Data.Versioning do
         version_conflict_target: [:message_id, :sign_hash],
         fields: [:message_id, :dialog_hash, ...],
         mutable_fields: [:content_b64, :deleted_flag, ...],
-        # optional: a newer insert of a known key replaces nothing unless these match
+        # optional: fields a later insert of a known key may not change; such an
+        # insert is refused with an error, and nothing is archived or replaced
         conflict_same_fields: [...]
 
   ## Generated functions
@@ -88,8 +89,18 @@ defmodule Chat.Data.Versioning do
 
       @versioning_fields unquote(fields)
       @versioning_mutable_fields unquote(mutable_fields)
+      @versioning_same_fields unquote(conflict_same_fields)
 
+      # conflict_same_fields never change once the row exists, so comparing with `existing`
+      # refuses the other value in both branches, before anything is archived
       def handle_insert_with_conflict(repo, existing, new_record) do
+        case changed_same_fields(existing, new_record) do
+          [] -> insert_or_archive(repo, existing, new_record)
+          changed -> {:error, same_fields_error(new_record, changed)}
+        end
+      end
+
+      defp insert_or_archive(repo, existing, new_record) do
         if new_record.owner_timestamp > existing.owner_timestamp do
           archive_and_insert(repo, existing, new_record)
         else
@@ -99,6 +110,16 @@ defmodule Chat.Data.Versioning do
             conflict_target: unquote(version_conflict_target)
           )
         end
+      end
+
+      defp changed_same_fields(existing, new_record) do
+        Enum.reject(@versioning_same_fields, &(Map.get(existing, &1) == Map.get(new_record, &1)))
+      end
+
+      defp same_fields_error(new_record, changed) do
+        Enum.reduce(changed, Ecto.Changeset.change(new_record), fn field, changeset ->
+          Ecto.Changeset.add_error(changeset, field, "cannot change")
+        end)
       end
 
       def handle_update_with_versioning(repo, existing, new_record) do

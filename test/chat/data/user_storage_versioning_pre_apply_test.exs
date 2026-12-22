@@ -6,6 +6,7 @@ defmodule Chat.Data.UserStorageVersioningPreApplyTest do
   alias Chat.Data.Schemas.UserStorage
   alias Chat.Data.User.Validation
   alias Chat.Repo
+  alias Phoenix.Sync.Writer
 
   describe "user_storage_pre_apply_versioning (report_422)" do
     setup :user_with_card
@@ -78,14 +79,23 @@ defmodule Chat.Data.UserStorageVersioningPreApplyTest do
 
   defp run_pre_apply(changeset) do
     Ecto.Multi.new()
-    |> Validation.user_storage_pre_apply_versioning(changeset, %{})
+    |> Validation.user_storage_pre_apply_versioning(changeset, writer_context(changeset))
     |> Repo.transaction()
   end
 
   defp run_pre_apply_with_update(changeset) do
     Ecto.Multi.new()
-    |> Validation.user_storage_pre_apply_versioning(changeset, %{})
+    |> Validation.user_storage_pre_apply_versioning(changeset, writer_context(changeset))
     |> Ecto.Multi.update(:update_main, changeset)
     |> Repo.transaction()
+  end
+
+  # pre_apply names its Multi steps after the Writer operation it belongs to
+  defp writer_context(changeset) do
+    %Writer.Context{
+      index: 0,
+      schema: UserStorage,
+      operation: %Writer.Operation{operation: changeset.action || :insert}
+    }
   end
 end

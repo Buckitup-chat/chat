@@ -9,6 +9,7 @@ defmodule Chat.Data.File.Validation do
   alias Chat.Data.User.Validation, as: UserValidation
   alias Chat.Storage.Default
   alias EnigmaPq
+  alias Phoenix.Sync.Writer
   alias Phoenix.Sync.Writer.Operation
 
   import Chat.Db, only: [repo: 0]
@@ -48,18 +49,18 @@ defmodule Chat.Data.File.Validation do
     end
   end
 
-  def file_pre_apply_insert(multi, changeset, _context) do
+  def file_pre_apply_insert(multi, changeset, context) do
     case Ecto.Changeset.apply_action(changeset, :insert) do
       {:ok, file} ->
         multi
-        |> Ecto.Multi.run(:verify_chunks, fn _repo, _changes ->
+        |> Ecto.Multi.run(Writer.operation_name(context, :verify_chunks), fn _repo, _changes ->
           verify_file_chunks(file)
         end)
-        |> Ecto.Multi.run(:sync_chunks, fn _repo, _changes ->
+        |> Ecto.Multi.run(Writer.operation_name(context, :sync_chunks), fn _repo, _changes ->
           ChunkStore.sync_dir(Default.unit(), file.file_id)
           {:ok, :synced}
         end)
-        |> Ecto.Multi.run(:cleanup_upload_chunks, fn _repo, _changes ->
+        |> Ecto.Multi.run(Writer.operation_name(context, :cleanup_upload_chunks), fn _repo, _ ->
           FileData.delete_upload_chunks_for_file(file.file_id)
           {:ok, :cleaned}
         end)

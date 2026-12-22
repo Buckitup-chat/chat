@@ -17,6 +17,6 @@ defmodule ChatWeb.Utils.RateLimited do
     conn
     |> put_resp_header("retry-after", Integer.to_string(retry_after))
     |> put_status(:too_many_requests)
-    |> json(%{error: "Too many requests"})
+    |> json(%{error: "Too many requests", retry_after: retry_after})
   end
 end

@@ -16,7 +16,8 @@ defmodule ChatWeb.Router do
   end
 
   pipeline :api do
-    plug CORSPlug, origin: "*"
+    # retry-after: the 429 backoff of the review API, unreadable cross-origin unless exposed
+    plug CORSPlug, origin: "*", expose: ["retry-after"]
 
     plug Plug.Parsers,
       parsers: [:urlencoded, :multipart, :json],

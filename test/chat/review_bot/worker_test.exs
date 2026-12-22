@@ -2,6 +2,8 @@ defmodule Chat.ReviewBot.WorkerTest do
   use ExUnit.Case, async: true
 
   alias Chat.Data.User
+  alias Chat.Pq.ServerIdentity
+  alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Worker
 
   setup do
@@ -71,6 +73,18 @@ defmodule Chat.ReviewBot.WorkerTest do
     end
   end
 
+  describe "init/1" do
+    test "refuses an identity not sealed for this server", ctx do
+      other = EnigmaPq.generate_identity()
+      sealed = Identity.seal_for_server(ctx.identity, nil, other.crypt_pkey)
+
+      assert {:error, {:invalid_identity, _}} =
+               start_supervised({Worker, init_arg(ctx, sealed)})
+
+      refute Worker.running?(ctx.bot_card.user_hash)
+    end
+  end
+
   describe "format_status/1" do
     test "redacts identity from status", ctx do
       start_worker!(ctx)
@@ -86,14 +100,20 @@ defmodule Chat.ReviewBot.WorkerTest do
   end
 
   defp start_worker!(ctx, opts \\ []) do
-    start_supervised!(
-      {Worker,
-       %{
-         bot_hash: ctx.bot_card.user_hash,
-         origin_hash: ctx.origin_card.user_hash,
-         identity: ctx.identity,
-         auth_token: Keyword.get(opts, :auth_token)
-       }}
-    )
+    sealed =
+      Identity.seal_for_server(
+        ctx.identity,
+        Keyword.get(opts, :auth_token),
+        ServerIdentity.get().crypt_pkey
+      )
+
+    start_supervised!({Worker, init_arg(ctx, sealed)})
   end
+
+  defp init_arg(ctx, sealed),
+    do: %{
+      bot_hash: ctx.bot_card.user_hash,
+      origin_hash: ctx.origin_card.user_hash,
+      sealed: sealed
+    }
 end

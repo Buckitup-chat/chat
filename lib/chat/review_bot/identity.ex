@@ -6,10 +6,14 @@ defmodule Chat.ReviewBot.Identity do
   @origin_salt "buckitup/origin-bot/v1"
   @auth_token_salt "buckitup/origin-bot-auth/v1"
   @nonce_salt "buckitup/review-token-nonce/v1"
+  @server_salt "buckitup/origin-bot-server/v1"
+  @server_auth_token_salt "buckitup/origin-bot-server-auth/v1"
   @version 1
 
   def origin_salt, do: @origin_salt
   def auth_token_salt, do: @auth_token_salt
+  def server_salt, do: @server_salt
+  def server_auth_token_salt, do: @server_auth_token_salt
 
   def encode(%{sign_skey: sign_skey, crypt_skey: crypt_skey}) do
     %{
@@ -59,6 +63,55 @@ defmodule Chat.ReviewBot.Identity do
       plaintext when is_binary(plaintext) -> {:ok, plaintext}
       _ -> {:error, :decryption_failed}
     end
+  end
+
+  @doc """
+  Seals a bot's identity and auth token for the server's PQ identity, as its origin
+  sends them to `POST /r/api/bot/start` and as `AdminDb` keeps them.
+  """
+  def seal_for_server(identity, auth_token, server_crypt_pkey) do
+    {secret, encrypted} =
+      identity |> encode() |> EnigmaPq.kem_encrypt(server_crypt_pkey, @server_salt)
+
+    {token_secret, encrypted_token} =
+      case auth_token do
+        nil -> {nil, nil}
+        token -> EnigmaPq.kem_encrypt(token, server_crypt_pkey, @server_auth_token_salt)
+      end
+
+    %{
+      secret: secret,
+      encrypted_identity: encrypted,
+      auth_token_secret: token_secret,
+      encrypted_auth_token: encrypted_token
+    }
+  end
+
+  @doc "Opens `seal_for_server/3`: `{:ok, identity, auth_token}` or `{:error, :invalid_identity}`."
+  def open_sealed(%{secret: secret, encrypted_identity: encrypted} = sealed, server_crypt_skey) do
+    with {:ok, plaintext} <- kem_open(secret, encrypted, server_crypt_skey, @server_salt),
+         {:ok, identity} <- decode(plaintext),
+         {:ok, auth_token} <- open_sealed_token(sealed, server_crypt_skey) do
+      {:ok, identity, auth_token}
+    else
+      _ -> {:error, :invalid_identity}
+    end
+  end
+
+  defp open_sealed_token(%{auth_token_secret: nil, encrypted_auth_token: nil}, _skey),
+    do: {:ok, nil}
+
+  defp open_sealed_token(%{auth_token_secret: secret, encrypted_auth_token: encrypted}, skey),
+    do: kem_open(secret, encrypted, skey, @server_auth_token_salt)
+
+  # Malformed ciphertext (sent by a client) makes the KEM raise
+  defp kem_open(secret, encrypted, skey, salt) do
+    case EnigmaPq.kem_decrypt(secret, encrypted, skey, salt) do
+      plaintext when is_binary(plaintext) -> {:ok, plaintext}
+      _ -> :error
+    end
+  rescue
+    _ -> :error
   end
 
   def re_wrap_token(auth_token, existing_secret, crypt_skey) do

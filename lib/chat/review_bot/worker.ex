@@ -1,11 +1,19 @@
 defmodule Chat.ReviewBot.Worker do
-  @moduledoc "GenServer for a running review bot. Holds decrypted identity, never exposes secret keys."
+  @moduledoc """
+  GenServer for a running review bot. Holds decrypted identity, never exposes secret keys.
 
-  use GenServer, restart: :transient
+  Started with the identity sealed for the server (`Identity.seal_for_server/3`) and
+  opens it in `init/1`, so the `WorkerSupervisor` never holds plain keys. Temporary:
+  a crashed bot is started again by `Restorer`, at most once per its tick, so one
+  crash-looping bot cannot exhaust the supervisor's restart intensity.
+  """
+
+  use GenServer, restart: :temporary
 
   import Tools.GenServerHelpers
 
   alias Chat.Pq.Ingest
+  alias Chat.Pq.ServerIdentity
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.TokenBinder
   alias EnigmaPq
@@ -57,16 +65,22 @@ defmodule Chat.ReviewBot.Worker do
   # --- Callbacks ---
 
   @impl true
-  def init(%{bot_hash: bot_hash, origin_hash: origin_hash, identity: identity} = init_arg) do
+  def init(%{bot_hash: bot_hash, origin_hash: origin_hash, sealed: sealed}) do
     Process.flag(:sensitive, true)
 
-    %{
-      bot_hash: bot_hash,
-      origin_hash: origin_hash,
-      identity: identity,
-      auth_token: Map.get(init_arg, :auth_token)
-    }
-    |> ok()
+    case Identity.open_sealed(sealed, ServerIdentity.get().crypt_skey) do
+      {:ok, identity, auth_token} ->
+        %{
+          bot_hash: bot_hash,
+          origin_hash: origin_hash,
+          identity: identity,
+          auth_token: auth_token
+        }
+        |> ok()
+
+      {:error, reason} ->
+        {:stop, reason}
+    end
   end
 
   @impl true

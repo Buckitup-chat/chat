@@ -1,5 +1,5 @@
 defmodule ChatWeb.ReviewBotStartTest do
-  @moduledoc "POST /r/api/bot/start: the origin starts its bot with the bot's identity."
+  @moduledoc "POST /r/api/bot/start: the origin starts its bot with the bot's identity sealed for the server."
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase
 
@@ -10,6 +10,7 @@ defmodule ChatWeb.ReviewBotStartTest do
   alias Chat.Data.Schemas.OriginBot
   alias Chat.Data.User
   alias Chat.Repo
+  alias Chat.Pq.ServerIdentity
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.Worker
@@ -72,15 +73,81 @@ defmodule ChatWeb.ReviewBotStartTest do
     refute Worker.running?(ctx.bot_hash)
   end
 
+  test "refuses a malformed bot_hash with 400", ctx do
+    assert %{"error" => _} =
+             ctx |> start_bot(%{body(ctx) | "bot_hash" => "not-a-hash"}) |> json_response(400)
+  end
+
+  test "refuses a plain identity: the sealed fields are required", ctx do
+    body =
+      ctx
+      |> body()
+      |> Map.drop(["secret_b64", "encrypted_identity_b64"])
+      |> Map.put("identity_b64", ctx.bot_identity |> Identity.encode() |> Base.encode64())
+
+    assert ctx |> start_bot(body) |> json_response(400)
+    refute Worker.running?(ctx.bot_hash)
+  end
+
+  test "refuses an identity not sealed for this server", ctx do
+    other = EnigmaPq.generate_identity()
+    body = body(ctx, server_crypt_pkey: other.crypt_pkey)
+
+    assert %{"error" => "Invalid bot identity"} = ctx |> start_bot(body) |> json_response(422)
+    refute Worker.running?(ctx.bot_hash)
+  end
+
+  # The origin's PoP is checked before the identity is opened
+  test "a bad PoP is refused before a bad identity", ctx do
+    other = EnigmaPq.generate_identity()
+    body = body(ctx, signer: ctx.bot_identity, server_crypt_pkey: other.crypt_pkey)
+
+    assert ctx |> start_bot(body) |> json_response(401)
+  end
+
+  test "secret params are filtered from logs" do
+    params = %{
+      "secret_b64" => "s",
+      "encrypted_identity_b64" => "i",
+      "auth_token_secret_b64" => "t",
+      "encrypted_auth_token_b64" => "e",
+      "identity_b64" => "p",
+      "auth_token" => "b"
+    }
+
+    assert params |> Phoenix.Logger.filter_values() |> Map.values() |> Enum.uniq() == [
+             "[FILTERED]"
+           ]
+  end
+
+  test "device_identity publishes the server's crypt_pkey, signed by its sign_pkey", ctx do
+    %{"sync_bot" => bot} = ctx.conn |> get("/electric/v1/device_identity") |> json_response(200)
+
+    crypt_pkey = Base.decode64!(bot["crypt_pkey"], padding: false)
+    sign_pkey = Base.decode64!(bot["sign_pkey"], padding: false)
+
+    assert crypt_pkey == ServerIdentity.get().crypt_pkey
+
+    assert EnigmaPq.verify(
+             crypt_pkey,
+             Base.decode64!(bot["crypt_pkey_sign_b64"], padding: false),
+             sign_pkey
+           )
+  end
+
   defp body(ctx, opts \\ []) do
     identity = Keyword.get(opts, :identity, ctx.bot_identity)
     signer = Keyword.get(opts, :signer, ctx.origin_identity)
+    server_crypt_pkey = Keyword.get(opts, :server_crypt_pkey, ServerIdentity.get().crypt_pkey)
+    sealed = Identity.seal_for_server(identity, @token, server_crypt_pkey)
     {challenge_id, challenge} = Challenge.store()
 
     %{
       "bot_hash" => ctx.bot_hash,
-      "identity_b64" => identity |> Identity.encode() |> Base.encode64(),
-      "auth_token" => @token,
+      "secret_b64" => b64(sealed.secret),
+      "encrypted_identity_b64" => b64(sealed.encrypted_identity),
+      "auth_token_secret_b64" => b64(sealed.auth_token_secret),
+      "encrypted_auth_token_b64" => b64(sealed.encrypted_auth_token),
       "auth" => %{
         "challenge_id" => challenge_id,
         "signature" => challenge |> EnigmaPq.sign(signer.sign_skey) |> b64()

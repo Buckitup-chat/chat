@@ -32,7 +32,13 @@ defmodule Chat.ReviewBot.GcServerTest do
   end
 
   defmodule FakeWorker do
+    def info("u_bot_gone"), do: exit(:noproc)
     def info(_bot_hash), do: %{origin_hash: "u_origin"}
+  end
+
+  defmodule FakeRunner do
+    def ensure_live("u_bot_deleted"), do: {:error, :bot_deleted}
+    def ensure_live(_bot_hash), do: :ok
   end
 
   setup do
@@ -65,10 +71,12 @@ defmodule Chat.ReviewBot.GcServerTest do
     GenServer.stop(pid)
   end
 
-  test "runs GC for all registered bots on :gc_tick" do
+  # A soft-deleted bot is stopped, not collected; one stopped meanwhile is skipped
+  test "runs GC for the live registered bots on :gc_tick" do
     start_supervised!({Registry, keys: :unique, name: Chat.ReviewBot.Registry})
 
-    Registry.register(Chat.ReviewBot.Registry, "u_bot1", nil)
+    for bot <- ~w(u_bot1 u_bot_deleted u_bot_gone),
+        do: Registry.register(Chat.ReviewBot.Registry, bot, nil)
 
     server =
       rewire(Chat.ReviewBot.GcServer,
@@ -76,7 +84,8 @@ defmodule Chat.ReviewBot.GcServerTest do
         ReviewWriteToken: FakeReviewWriteToken,
         OriginSetting: FakeOriginSetting,
         GarbageCollector: FakeGC,
-        Worker: FakeWorker
+        Worker: FakeWorker,
+        Runner: FakeRunner
       )
 
     {:ok, pid} = server.start_link([])
@@ -84,6 +93,8 @@ defmodule Chat.ReviewBot.GcServerTest do
 
     assert_receive {:queried_pending, "u_origin", _threshold}, 500
     assert_receive {:gc_ran, "u_bot1", 0}, 500
+    refute_receive {:gc_ran, _other, _}, 100
+    assert Process.alive?(pid)
 
     GenServer.stop(pid)
   end

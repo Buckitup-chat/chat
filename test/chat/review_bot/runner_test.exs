@@ -1,9 +1,9 @@
 defmodule Chat.ReviewBot.RunnerTest do
-  @moduledoc "A started bot's keys are kept in AdminDb; `restore/0` starts it again at boot."
+  @moduledoc "A started bot's keys are kept in AdminDb sealed for the server; `reconcile/0` starts it again."
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.ReviewBotFixtures,
-    only: [auth_token: 0, setup_origin_with_bot: 0, start_bot_registry!: 0, stop_bot!: 1]
+    only: [auth_token: 0, seal: 2, setup_origin_with_bot: 0, start_bot_registry!: 0, stop_bot!: 1]
 
   import Chat.Test.ReviewFixtures, only: [sign_with_hash: 3]
   import ChatWeb.LiveTestHelpers, only: [wait_until: 3]
@@ -14,7 +14,9 @@ defmodule Chat.ReviewBot.RunnerTest do
   alias Chat.Data.Types.OriginBotSignHash
   alias Chat.NetworkSynchronization.Electric.ShapeWriter
   alias Chat.Pq.Ingest
+  alias Chat.Pq.ServerIdentity
   alias Chat.Repo
+  alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.TokenBinder
   alias Chat.ReviewBot.TokenCreator
@@ -28,33 +30,38 @@ defmodule Chat.ReviewBot.RunnerTest do
     ctx
   end
 
-  test "a started bot's keys are kept", ctx do
+  test "a started bot's keys are kept sealed for the server, never plain", ctx do
     start!(ctx)
 
-    assert %{bot_hash: bot_hash, identity: identity, auth_token: token} = kept(ctx)
+    assert %{bot_hash: bot_hash, sealed: sealed} = kept = kept(ctx)
     assert bot_hash == ctx.bot_hash
+
+    refute inspect(kept, limit: :infinity) =~
+             inspect(ctx.bot_identity.sign_skey, limit: :infinity)
+
+    assert {:ok, identity, token} = Identity.open_sealed(sealed, ServerIdentity.get().crypt_skey)
     assert identity.sign_skey == ctx.bot_identity.sign_skey
     assert token == auth_token()
   end
 
-  test "restore starts a kept bot again", ctx do
+  test "reconcile starts a kept bot again", ctx do
     start!(ctx)
     crash!(ctx)
 
-    Runner.restore()
+    Runner.reconcile()
 
     assert Worker.running?(ctx.bot_hash)
     assert :ok = Worker.verify_auth(ctx.bot_hash, auth_token())
   end
 
-  test "restore drops a deleted bot and does not start it", ctx do
+  test "reconcile drops a deleted bot and does not start it", ctx do
     start!(ctx)
     crash!(ctx)
 
     from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash)
     |> Repo.update_all(set: [deleted_flag: true])
 
-    Runner.restore()
+    Runner.reconcile()
 
     refute Worker.running?(ctx.bot_hash)
     assert kept(ctx) == nil
@@ -92,12 +99,12 @@ defmodule Chat.ReviewBot.RunnerTest do
     assert kept(ctx) == nil
   end
 
-  test "restore keeps the keys of a bot whose row is not here yet", ctx do
+  test "reconcile keeps the keys of a bot whose row is not here yet", ctx do
     start!(ctx)
     crash!(ctx)
     Repo.delete_all(from(b in OriginBot, where: b.bot_hash == ^ctx.bot_hash))
 
-    Runner.restore()
+    Runner.reconcile()
 
     refute Worker.running?(ctx.bot_hash)
     assert %{bot_hash: _} = kept(ctx)
@@ -107,21 +114,21 @@ defmodule Chat.ReviewBot.RunnerTest do
     start!(ctx)
     {:ok, bot} = Runner.fetch_live_bot(ctx.bot_hash)
 
-    assert {:ok, :restarted} =
-             Runner.start_by_origin(bot, ctx.bot_identity, "rotated", pop(ctx.origin_identity))
+    rotated = seal(ctx.bot_identity, "rotated")
 
+    assert {:ok, :restarted} = Runner.start_by_origin(bot, rotated, pop(ctx.origin_identity))
     assert :ok = Worker.verify_auth(ctx.bot_hash, "rotated")
-    assert %{auth_token: "rotated"} = kept(ctx)
+    assert %{sealed: ^rotated} = kept(ctx)
 
     assert {:ok, :already_running} =
-             Runner.start_by_origin(bot, ctx.bot_identity, "rotated", pop(ctx.origin_identity))
+             Runner.start_by_origin(bot, rotated, pop(ctx.origin_identity))
   end
 
   defp start!(ctx) do
     {:ok, bot} = Runner.fetch_live_bot(ctx.bot_hash)
 
     {:ok, :started} =
-      Runner.start_by_origin(bot, ctx.bot_identity, auth_token(), pop(ctx.origin_identity))
+      Runner.start_by_origin(bot, seal(ctx.bot_identity, auth_token()), pop(ctx.origin_identity))
   end
 
   defp pop(identity) do

@@ -1,17 +1,19 @@
 defmodule Chat.ReviewBot.Runner do
   @moduledoc """
   Starts and stops bot `Worker`s: with the origin's key (sandbox pages) or with
-  the bot's identity sent by its origin (`POST /r/api/bot/start`).
+  the bot's identity its origin sealed for this server (`POST /r/api/bot/start`).
 
   A started bot's identity and auth token are kept in `AdminDb` (node-local, never
-  synced), so `restore/0` starts it again after a server restart. Kept as is, like
-  `:pq_server_identity`: the server holds a running bot's keys either way.
+  synced) sealed for the server's PQ identity (`Identity.seal_for_server/3`), and
+  `reconcile/0` (run by `Restorer`) starts it again after a crash or a restart.
+  Plain keys exist only inside the running `Worker`.
   """
 
   use Toolbox.OriginLog
 
   alias Chat.AdminDb
   alias Chat.Data.OriginBot
+  alias Chat.Pq.ServerIdentity
   alias Chat.ReviewBot.BinderQueries
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Worker
@@ -31,37 +33,46 @@ defmodule Chat.ReviewBot.Runner do
   end
 
   @doc """
-  Starts `bot` with `identity` sent by its origin, which proves its key with
-  `pop_context`. The stored auth token is encrypted to the origin, so the server
-  takes the one given: the origin's PoP is what authorizes. Running already is ok.
+  Starts `bot` with the identity and auth token its origin sealed for this server
+  (`sealed`), once the origin proves its key with `pop_context`. The stored auth
+  token is encrypted to the origin, so the server takes the one given: the origin's
+  PoP is what authorizes. Running already is ok; another token restarts the bot.
+  Calls for one bot run one at a time.
   """
-  def start_by_origin(bot, identity, auth_token, pop_context) do
+  def start_by_origin(bot, sealed, pop_context) do
     with :ok <- verify_origin_pop(bot.origin_hash, pop_context),
+         {:ok, identity, auth_token} <- open(sealed),
          :ok <- verify_identity(bot.bot_hash, identity) do
-      case start(bot, identity, auth_token) do
-        {:ok, _pid} -> {:ok, :started}
-        {:error, {:already_started, _pid}} -> restart_on_new_token(bot, identity, auth_token)
-        error -> error
-      end
+      serialized(bot.bot_hash, fn -> start_or_restart(bot, sealed, auth_token) end)
     end
   end
 
-  # Running with another auth token: the origin rotated it
-  defp restart_on_new_token(bot, identity, auth_token) do
-    if same_token?(bot.bot_hash, auth_token) do
-      {:ok, :already_running}
-    else
-      stop(bot.bot_hash)
+  defp start_or_restart(bot, sealed, auth_token) do
+    cond do
+      not Worker.running?(bot.bot_hash) ->
+        with {:ok, _pid} <- start(bot, sealed), do: {:ok, :started}
 
-      with {:ok, _pid} <- start(bot, identity, auth_token), do: {:ok, :restarted}
+      same_token?(bot.bot_hash, auth_token) ->
+        {:ok, :already_running}
+
+      true ->
+        stop(bot.bot_hash)
+        with {:ok, _pid} <- start(bot, sealed), do: {:ok, :restarted}
     end
   end
 
   # A Worker without a token answers any bearer with `:no_auth_token_configured`
-  defp same_token?(bot_hash, nil),
-    do: Worker.verify_auth(bot_hash, "") == {:error, :no_auth_token_configured}
+  defp same_token?(bot_hash, auth_token) do
+    expected = if auth_token, do: :ok, else: {:error, :no_auth_token_configured}
+    verify_auth_if_running(bot_hash, auth_token || "") == expected
+  end
 
-  defp same_token?(bot_hash, auth_token), do: Worker.verify_auth(bot_hash, auth_token) == :ok
+  # One that stops meanwhile holds no token at all
+  defp verify_auth_if_running(bot_hash, bearer) do
+    Worker.verify_auth(bot_hash, bearer)
+  catch
+    :exit, _ -> {:error, :not_running}
+  end
 
   @doc "Decrypts the bot's identity and auth token with the origin's `crypt_skey`, then starts it."
   def decrypt_and_start(bot, origin_crypt_skey) do
@@ -69,7 +80,8 @@ defmodule Chat.ReviewBot.Runner do
            Identity.unwrap(bot.secret_b64, bot.encrypted_identity_b64, origin_crypt_skey),
          {:ok, auth_token} <-
            Identity.unwrap_token(bot.secret_b64, bot.encrypted_auth_token_b64, origin_crypt_skey) do
-      start(bot, identity, auth_token)
+      sealed = Identity.seal_for_server(identity, auth_token, ServerIdentity.get().crypt_pkey)
+      serialized(bot.bot_hash, fn -> start(bot, sealed) end)
     end
   end
 
@@ -102,49 +114,75 @@ defmodule Chat.ReviewBot.Runner do
   def forget(bot_hash), do: AdminDb.delete(kept_key(bot_hash))
 
   @doc """
-  At boot: starts every kept bot whose `origin_bots` row is live, drops the keys of
-  soft-deleted ones; a row not here yet keeps its keys. Logs counts only.
+  Starts every kept bot that is not running and whose `origin_bots` row is live,
+  drops the keys of soft-deleted ones; a row not here yet keeps its keys and is
+  tried again next time. One bot failing does not stop the others.
+  Returns the counts per outcome.
   """
-  def restore do
+  def reconcile do
     @kept_from
     |> AdminDb.values(@kept_to)
-    |> Enum.map(&restore_kept/1)
+    |> Enum.map(&reconcile_kept/1)
     |> Enum.frequencies()
-    |> then(&log("Review bots restored: #{inspect(&1)}", :info))
   end
 
-  defp restore_kept(%{bot_hash: bot_hash} = kept) do
-    with {:ok, bot} <- fetch_live_bot(bot_hash),
-         {:ok, _pid} <- start_worker(%{kept | origin_hash: bot.origin_hash}) do
-      :started
-    else
+  defp reconcile_kept(%{bot_hash: bot_hash} = kept) do
+    if Worker.running?(bot_hash), do: :running, else: restore_isolated(kept)
+  end
+
+  # A raising query or a stuck call fails this bot only
+  defp restore_isolated(kept) do
+    restore_kept(kept)
+  rescue
+    error ->
+      log("Review bot restore failed: #{inspect(error.__struct__)}", :warning)
+      :failed
+  catch
+    :exit, _ -> :failed
+  end
+
+  defp restore_kept(%{bot_hash: bot_hash, sealed: sealed}) do
+    case fetch_live_bot(bot_hash) do
+      {:ok, bot} ->
+        serialized(bot_hash, fn -> start_kept(bot, sealed) end)
+
       {:error, :bot_deleted} ->
         forget(bot_hash)
         :dropped
 
       {:error, :bot_not_found} ->
         :missing
-
-      _ ->
-        :failed
     end
   end
 
-  defp start(bot, identity, auth_token) do
-    init_arg = %{
-      bot_hash: bot.bot_hash,
-      origin_hash: bot.origin_hash,
-      identity: identity,
-      auth_token: auth_token
-    }
+  # Kept still (not stopped meanwhile) and not started by a concurrent call
+  defp start_kept(bot, sealed) do
+    with {:kept, true} <- {:kept, AdminDb.get(kept_key(bot.bot_hash)) != nil},
+         {:running, false} <- {:running, Worker.running?(bot.bot_hash)},
+         {:ok, _pid} <- start_worker(bot, sealed) do
+      :started
+    else
+      {:kept, false} -> :dropped
+      {:running, true} -> :running
+      _ -> :failed
+    end
+  end
 
-    with {:ok, _pid} = started <- start_worker(init_arg) do
-      AdminDb.put(kept_key(bot.bot_hash), init_arg)
+  defp start(bot, sealed) do
+    with {:ok, _pid} = started <- start_worker(bot, sealed) do
+      AdminDb.put(kept_key(bot.bot_hash), %{bot_hash: bot.bot_hash, sealed: sealed})
       started
     end
   end
 
-  defp start_worker(init_arg), do: DynamicSupervisor.start_child(@supervisor, {Worker, init_arg})
+  defp start_worker(bot, sealed) do
+    init_arg = %{bot_hash: bot.bot_hash, origin_hash: bot.origin_hash, sealed: sealed}
+    DynamicSupervisor.start_child(@supervisor, {Worker, init_arg})
+  end
+
+  defp open(sealed), do: Identity.open_sealed(sealed, ServerIdentity.get().crypt_skey)
+
+  defp serialized(bot_hash, fun), do: :global.trans({{__MODULE__, bot_hash}, self()}, fun)
 
   defp kept_key(bot_hash), do: {:review_bot, bot_hash}
 

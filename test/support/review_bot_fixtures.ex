@@ -22,6 +22,7 @@ defmodule Chat.Test.ReviewBotFixtures do
   alias Chat.Data.Schemas.Review
   alias Chat.Data.Schemas.VouchToken
   alias Chat.Data.Types.OriginBotSignHash
+  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewHash
   alias Chat.Data.Types.ReviewSignHash
   alias Chat.Data.User
@@ -34,7 +35,6 @@ defmodule Chat.Test.ReviewBotFixtures do
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias Chat.Test.ReviewFixtures
-  alias Chat.Test.TokenBinderHelpers
 
   @endpoint ChatWeb.Endpoint
   @auth_token "super-secret-token-1234"
@@ -141,11 +141,11 @@ defmodule Chat.Test.ReviewBotFixtures do
   end
 
   @doc """
-  A single-use token through `POST /r/api/token/create`, as production creates it.
-  `:origin_order_hash` defaults to a fresh random one.
+  A single-use token through `POST /r/api/token/create`, as production creates it,
+  for a fresh random order.
   """
-  def create_token!(ctx, opts \\ []) do
-    order_hash = Keyword.get_lazy(opts, :origin_order_hash, &TokenBinderHelpers.order_hash/0)
+  def create_token!(ctx) do
+    order_hash = 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
     body = %{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash}
 
     %{"nonce" => nonce} =

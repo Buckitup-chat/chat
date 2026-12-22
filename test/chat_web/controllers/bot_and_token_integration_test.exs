@@ -214,7 +214,8 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
     test "no /shapes response and no stored row holds a plaintext nonce", ctx do
       start_bot!(ctx)
       put_gate(:open, ctx.owner_card)
-      parent_nonce = create_token!(ctx)
+      # A reusable root: binding it writes a copy with a nonce of its own
+      parent_nonce = create_reusable_root!(ctx)
       bound_nonce = bind_token!(ctx, parent_nonce)
       nonces = [parent_nonce, bound_nonce]
 

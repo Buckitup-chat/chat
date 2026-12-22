@@ -3,13 +3,6 @@ defmodule ChatWeb.ElectricLive.ReviewContentTest do
 
   alias ChatWeb.ElectricLive.ReviewContent
 
-  defp encrypted(content, password) do
-    content
-    |> Jason.encode!()
-    |> EnigmaPq.aes_gcm_encrypt(password)
-    |> Base.encode64()
-  end
-
   test "decodes rating and text" do
     password = :crypto.strong_rand_bytes(32)
 
@@ -24,5 +17,14 @@ defmodule ChatWeb.ElectricLive.ReviewContentTest do
 
     assert {:ok, %{rating: 5, text: "Good"}} =
              ReviewContent.decode(encrypted(content, password), password)
+  end
+
+  # Helpers
+
+  defp encrypted(content, password) do
+    content
+    |> Jason.encode!()
+    |> EnigmaPq.aes_gcm_encrypt(password)
+    |> Base.encode64()
   end
 end

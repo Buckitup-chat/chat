@@ -83,14 +83,14 @@ defmodule Chat.Data.ReviewContactsOnlyTierTest do
     assert archived_flags(review_hash) == []
   end
 
-  # --- Helpers ---
-
   test "an upsert that fails on its own changeset returns that error as is" do
     invalid = Review.create_changeset(%Review{}, %{})
 
     assert {:error, %Ecto.Changeset{valid?: false} = cs} = ReviewData.upsert_review(invalid)
     refute error_on?(cs, :contacts_only_flag)
   end
+
+  # --- Helpers ---
 
   defp contacts_only_and_newer_public(ctx) do
     review = insert_review(ctx.author, ctx.origin_hash, contacts_only: true)

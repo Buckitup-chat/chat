@@ -34,6 +34,20 @@ defmodule Chat.Data.ReviewContactsOnlyTest do
     @origin "u_" <> String.duplicate("b", 128)
     @review_hash "rv_" <> String.duplicate("c", 128)
 
+    # Sorted by field name: author_hash, [contacts_only_flag,] content_b64, deleted_flag,
+    # origin_hash, owner_timestamp, parent_sign_hash, review_hash
+    test "an unset flag is left out, so reviews signed before it existed still verify" do
+      expected = frames([@author, "Y3Q=", "false", @origin, "1", "null", @review_hash])
+
+      assert Integrity.signature_payload(golden_review(false)) == expected
+    end
+
+    test "a set flag is signed" do
+      expected = frames([@author, "true", "Y3Q=", "false", @origin, "1", "null", @review_hash])
+
+      assert Integrity.signature_payload(golden_review(true)) == expected
+    end
+
     defp golden_review(flag) do
       %Review{
         review_hash: @review_hash,
@@ -48,20 +62,6 @@ defmodule Chat.Data.ReviewContactsOnlyTest do
     end
 
     defp frames(values), do: Enum.map_join(values, &(<<byte_size(&1)::32>> <> &1))
-
-    # Sorted by field name: author_hash, [contacts_only_flag,] content_b64, deleted_flag,
-    # origin_hash, owner_timestamp, parent_sign_hash, review_hash
-    test "an unset flag is left out, so reviews signed before it existed still verify" do
-      expected = frames([@author, "Y3Q=", "false", @origin, "1", "null", @review_hash])
-
-      assert Integrity.signature_payload(golden_review(false)) == expected
-    end
-
-    test "a set flag is signed" do
-      expected = frames([@author, "true", "Y3Q=", "false", @origin, "1", "null", @review_hash])
-
-      assert Integrity.signature_payload(golden_review(true)) == expected
-    end
   end
 
   describe "review" do
@@ -123,6 +123,27 @@ defmodule Chat.Data.ReviewContactsOnlyTest do
 
       assert [%{contacts_only_flag: true, sign_hash: archived}] = Chat.Db.repo().all(versions)
       assert archived == existing.sign_hash
+    end
+
+    defp none_origin(ctx) do
+      insert_origin(ctx.origin_identity, ctx.owner, :none)
+      :ok
+    end
+
+    # A stored contacts-only review and a signed edit of it
+    defp edited_review(ctx) do
+      review = insert_review(ctx.author, ctx.origin_hash, contacts_only: true)
+      existing = ReviewData.get_review(review.review_hash)
+
+      edit =
+        build_review(ctx.author, ctx.origin_hash,
+          review_hash: existing.review_hash,
+          contacts_only: true,
+          parent_sign_hash: existing.sign_hash,
+          ts: existing.owner_timestamp + 1
+        )
+
+      {existing, edit}
     end
   end
 
@@ -238,39 +259,18 @@ defmodule Chat.Data.ReviewContactsOnlyTest do
         assert error_on?(cs, :review_hash)
       end
     end
+
+    defp public_password(ctx) do
+      build_public_password(ctx.author, ctx.review, ctx.origin_hash,
+        password_b64: ctx.review.review_password
+      )
+    end
   end
 
   # --- Helpers ---
 
-  defp none_origin(ctx) do
-    insert_origin(ctx.origin_identity, ctx.owner, :none)
-    :ok
-  end
-
   defp contacts_only_review(ctx, mode) do
     insert_origin(ctx.origin_identity, ctx.owner, mode)
     Map.put(ctx, :review, insert_review(ctx.author, ctx.origin_hash, contacts_only: true))
-  end
-
-  # A stored contacts-only review and a signed edit of it
-  defp edited_review(ctx) do
-    review = insert_review(ctx.author, ctx.origin_hash, contacts_only: true)
-    existing = ReviewData.get_review(review.review_hash)
-
-    edit =
-      build_review(ctx.author, ctx.origin_hash,
-        review_hash: existing.review_hash,
-        contacts_only: true,
-        parent_sign_hash: existing.sign_hash,
-        ts: existing.owner_timestamp + 1
-      )
-
-    {existing, edit}
-  end
-
-  defp public_password(ctx) do
-    build_public_password(ctx.author, ctx.review, ctx.origin_hash,
-      password_b64: ctx.review.review_password
-    )
   end
 end

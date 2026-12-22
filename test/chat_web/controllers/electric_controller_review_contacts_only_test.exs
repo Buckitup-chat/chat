@@ -25,12 +25,7 @@ defmodule ChatWeb.ElectricControllerReviewContactsOnlyTest do
     assert conn.status == 200, conn.resp_body
     assert %{contacts_only_flag: true} = ReviewData.get_review(review_hash)
 
-    conn =
-      post_ingest(
-        ctx.conn,
-        %{"mutations" => [review_list_mutation(ctx, review_hash)]},
-        ctx.author.sign_skey
-      )
+    conn = post_review_list(ctx, review_hash)
 
     assert conn.status == 200, conn.resp_body
     assert ReviewListData.get_review_list_entry(ctx.author_hash, review_hash) != nil
@@ -43,15 +38,18 @@ defmodule ChatWeb.ElectricControllerReviewContactsOnlyTest do
     assert conn.status == 200, conn.resp_body
     assert %{contacts_only_flag: false} = ReviewData.get_review(review_hash)
 
-    conn =
-      post_ingest(
-        ctx.conn,
-        %{"mutations" => [review_list_mutation(ctx, review_hash)]},
-        ctx.author.sign_skey
-      )
+    conn = post_review_list(ctx, review_hash)
 
     assert conn.status in [400, 422], conn.resp_body
     assert ReviewListData.get_review_list_entry(ctx.author_hash, review_hash) == nil
+  end
+
+  defp post_review_list(ctx, review_hash) do
+    post_ingest(
+      ctx.conn,
+      %{"mutations" => [review_list_mutation(ctx, review_hash)]},
+      ctx.author.sign_skey
+    )
   end
 
   defp review_list_mutation(ctx, review_hash) do

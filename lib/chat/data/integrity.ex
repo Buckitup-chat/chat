@@ -49,9 +49,9 @@ defmodule Chat.Data.Integrity do
   to a table that already holds signed rows, which were signed without it and keep verifying.
   """
   def drop_unless_true(fields, field_names) do
-    Enum.reduce(field_names, fields, fn name, acc ->
-      if Map.get(acc, name) == true, do: acc, else: Map.delete(acc, name)
-    end)
+    field_names
+    |> Enum.reject(&(Map.get(fields, &1) == true))
+    |> then(&Map.drop(fields, &1))
   end
 
   defp length_frame_field(field) do

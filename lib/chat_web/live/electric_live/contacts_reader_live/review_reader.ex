@@ -1,6 +1,7 @@
 defmodule ChatWeb.ElectricLive.ContactsReaderLive.ReviewReader do
   @moduledoc """
-  Reads a user's review_list, decrypts review passwords, fetches and decrypts reviews.
+  Reads a user's review_list and contact_review_list, decrypts review passwords, fetches and
+  decrypts reviews.
 
   Uses trimmed columns on the review_list shape to drop the ~4.6 KB `sign_b64` per row.
   Entries with `deleted_flag` set are retracted and excluded.
@@ -18,16 +19,21 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.ReviewReader do
   target `user_hash`).
   """
   def read(user_hash, list_password, base_url, auth) do
-    entries = fetch_review_list(user_hash, base_url, auth)
-    passwords = decrypt_list_entries(entries, list_password)
-    origin_hashes = entries |> Enum.map(& &1["origin_hash"]) |> Enum.uniq()
-    reviews = fetch_active_rows(origin_hashes, base_url, "review", auth)
-    pub_passwords = fetch_active_rows(origin_hashes, base_url, "review_public_passwords", auth)
+    entries = fetch_list("review_list", user_hash, base_url, auth)
+    contact_entries = fetch_list("contact_review_list", user_hash, base_url, auth)
+    pub_passwords = fetch_active_rows(entries, base_url, "review_public_passwords", auth)
+
+    reviews = read_reviews(entries, "review", list_password, base_url, auth)
+
+    contact_reviews =
+      contact_entries
+      |> read_reviews("contact_review", list_password, base_url, auth)
+      |> Enum.map(&Map.put(&1, :contacts_only, true))
 
     {:ok,
      %{
-       entries: entries,
-       reviews: decrypt_reviews(reviews, passwords),
+       entries: entries ++ contact_entries,
+       reviews: Enum.sort_by(reviews ++ contact_reviews, &parse_int(&1.owner_timestamp), :desc),
        public_passwords: build_public_password_map(pub_passwords),
        log_entries: []
      }}
@@ -41,7 +47,7 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.ReviewReader do
           review_hash: review["review_hash"],
           origin_hash: review["origin_hash"],
           author_hash: review["author_hash"],
-          contacts_only: review["contacts_only_flag"] in [true, "true", "t"],
+          contacts_only: false,
           rating: rating,
           text: text,
           owner_timestamp: review["owner_timestamp"]
@@ -62,8 +68,16 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.ReviewReader do
     end)
   end
 
-  defp fetch_review_list(user_hash, base_url, auth) do
-    case SandboxHttp.fetch_shape_gated(base_url, "review_list", "user_hash='#{user_hash}'", auth) do
+  defp read_reviews(entries, table, list_password, base_url, auth) do
+    passwords = decrypt_list_entries(entries, list_password)
+
+    entries
+    |> fetch_active_rows(base_url, table, auth)
+    |> decrypt_reviews(passwords)
+  end
+
+  defp fetch_list(table, user_hash, base_url, auth) do
+    case SandboxHttp.fetch_shape_gated(base_url, table, "user_hash='#{user_hash}'", auth) do
       {:ok, rows, _logs} -> Enum.reject(rows, &deleted?/1)
       {:error, _reason, _logs} -> []
     end
@@ -93,8 +107,12 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.ReviewReader do
     end
   end
 
-  defp fetch_active_rows(origin_hashes, base_url, table, auth) do
-    Enum.flat_map(origin_hashes, fn origin_hash ->
+  # Rows of `table` for every origin the list entries name
+  defp fetch_active_rows(entries, base_url, table, auth) do
+    entries
+    |> Enum.map(& &1["origin_hash"])
+    |> Enum.uniq()
+    |> Enum.flat_map(fn origin_hash ->
       case SandboxHttp.fetch_shape_gated(
              base_url,
              table,
@@ -108,14 +126,12 @@ defmodule ChatWeb.ElectricLive.ContactsReaderLive.ReviewReader do
   end
 
   defp decrypt_reviews(reviews, passwords) do
-    reviews
-    |> Enum.flat_map(fn review ->
+    Enum.flat_map(reviews, fn review ->
       case Map.get(passwords, review["review_hash"]) do
         nil -> []
         password -> List.wrap(decrypt_review_content(review, password))
       end
     end)
-    |> Enum.sort_by(& &1.owner_timestamp, :desc)
   end
 
   defp deleted?(row), do: row["deleted_flag"] in [true, "true", "t"]

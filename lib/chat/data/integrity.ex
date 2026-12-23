@@ -44,16 +44,6 @@ defmodule Chat.Data.Integrity do
     |> IO.iodata_to_binary()
   end
 
-  @doc """
-  Leaves each of `field_names` out of `fields` unless it is `true`: for a boolean column added
-  to a table that already holds signed rows, which were signed without it and keep verifying.
-  """
-  def drop_unless_true(fields, field_names) do
-    field_names
-    |> Enum.reject(&(Map.get(fields, &1) == true))
-    |> then(&Map.drop(fields, &1))
-  end
-
   defp length_frame_field(field) do
     encoded = encode_field(field)
     [<<byte_size(encoded)::unsigned-big-32>>, encoded]

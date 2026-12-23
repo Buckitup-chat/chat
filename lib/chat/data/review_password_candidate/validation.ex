@@ -35,7 +35,7 @@ defmodule Chat.Data.ReviewPasswordCandidate.Validation do
     candidate
     |> ReviewPasswordCandidate.create_changeset(changes)
     |> UserValidation.validate_signature()
-    |> validate_review_and_author(changes)
+    |> validate_review_and_author()
     |> validate_candidate_signature()
   end
 
@@ -95,16 +95,15 @@ defmodule Chat.Data.ReviewPasswordCandidate.Validation do
     end
   end
 
-  defp validate_review_and_author(changeset, changes) do
-    review_hash = changes["review_hash"] || changes[:review_hash]
-    author_hash = changes["author_hash"] || changes[:author_hash]
+  # An invalid changeset may hold no castable review_hash (a contact review's, say) to look up
+  defp validate_review_and_author(%{valid?: false} = changeset), do: changeset
 
-    case ReviewData.get_review(review_hash) do
+  defp validate_review_and_author(changeset) do
+    author_hash = Ecto.Changeset.get_field(changeset, :author_hash)
+
+    case changeset |> Ecto.Changeset.get_field(:review_hash) |> ReviewData.get_review() do
       nil ->
         Ecto.Changeset.add_error(changeset, :review_hash, "review does not exist")
-
-      %{contacts_only_flag: true} ->
-        Ecto.Changeset.add_error(changeset, :review_hash, "review is for contacts only")
 
       %{author_hash: ^author_hash} ->
         changeset

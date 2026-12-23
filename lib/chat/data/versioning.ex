@@ -12,10 +12,7 @@ defmodule Chat.Data.Versioning do
         main_conflict_target: :message_id,
         version_conflict_target: [:message_id, :sign_hash],
         fields: [:message_id, :dialog_hash, ...],
-        mutable_fields: [:content_b64, :deleted_flag, ...],
-        # optional: fields a later insert of a known key may not change; such an
-        # insert is refused with an error, and nothing is archived or replaced
-        conflict_same_fields: [...]
+        mutable_fields: [:content_b64, :deleted_flag, ...]
 
   ## Generated functions
 
@@ -53,19 +50,11 @@ defmodule Chat.Data.Versioning do
     version_conflict_target = Keyword.fetch!(opts, :version_conflict_target)
     fields = Keyword.fetch!(opts, :fields)
     mutable_fields = Keyword.fetch!(opts, :mutable_fields)
-    conflict_same_fields = Keyword.get(opts, :conflict_same_fields, [])
 
     set_ast =
       for field <- mutable_fields do
         {field, quote(do: fragment(unquote("EXCLUDED.#{field}")))}
       end
-
-    same_fields_ast =
-      Enum.reduce(conflict_same_fields, true, fn field, acc ->
-        quote(
-          do: unquote(acc) and field(m, unquote(field)) == fragment(unquote("EXCLUDED.#{field}"))
-        )
-      end)
 
     fetch_body =
       if is_atom(main_conflict_target) do
@@ -89,18 +78,8 @@ defmodule Chat.Data.Versioning do
 
       @versioning_fields unquote(fields)
       @versioning_mutable_fields unquote(mutable_fields)
-      @versioning_same_fields unquote(conflict_same_fields)
 
-      # conflict_same_fields never change once the row exists, so comparing with `existing`
-      # refuses the other value in both branches, before anything is archived
       def handle_insert_with_conflict(repo, existing, new_record) do
-        case changed_same_fields(existing, new_record) do
-          [] -> insert_or_archive(repo, existing, new_record)
-          changed -> {:error, same_fields_error(new_record, changed)}
-        end
-      end
-
-      defp insert_or_archive(repo, existing, new_record) do
         if new_record.owner_timestamp > existing.owner_timestamp do
           archive_and_insert(repo, existing, new_record)
         else
@@ -110,16 +89,6 @@ defmodule Chat.Data.Versioning do
             conflict_target: unquote(version_conflict_target)
           )
         end
-      end
-
-      defp changed_same_fields(existing, new_record) do
-        Enum.reject(@versioning_same_fields, &(Map.get(existing, &1) == Map.get(new_record, &1)))
-      end
-
-      defp same_fields_error(new_record, changed) do
-        Enum.reduce(changed, Ecto.Changeset.change(new_record), fn field, changeset ->
-          Ecto.Changeset.add_error(changeset, field, "cannot change")
-        end)
       end
 
       def handle_update_with_versioning(repo, existing, new_record) do
@@ -183,9 +152,8 @@ defmodule Chat.Data.Versioning do
             set: unquote(set_ast)
           ],
           where:
-            (is_nil(m.owner_timestamp) or
-               m.owner_timestamp < fragment("EXCLUDED.owner_timestamp")) and
-              unquote(same_fields_ast)
+            is_nil(m.owner_timestamp) or
+              m.owner_timestamp < fragment("EXCLUDED.owner_timestamp")
         )
       end
 

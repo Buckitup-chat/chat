@@ -22,7 +22,6 @@ defmodule Chat.Data.Review.Validation do
     |> Review.create_changeset(Map.from_struct(review_struct))
     |> UserValidation.validate_signature()
     |> validate_origin_exists(review_struct.origin_hash)
-    |> validate_tier_unchanged()
   end
 
   def validate_review_update(existing, review_struct) do
@@ -88,7 +87,6 @@ defmodule Chat.Data.Review.Validation do
           |> Review.create_changeset(changes)
           |> UserValidation.validate_signature()
           |> validate_origin_exists(origin_hash)
-          |> validate_tier_unchanged()
 
         :update ->
           review
@@ -181,20 +179,4 @@ defmodule Chat.Data.Review.Validation do
   end
 
   defp validate_origin_exists(changeset, _origin_hash), do: changeset
-
-  # A newer insert of a known review_hash only replaces the mutable fields, so a
-  # different contacts_only_flag would be signed over but never stored
-  defp validate_tier_unchanged(%{valid?: false} = changeset), do: changeset
-
-  defp validate_tier_unchanged(changeset) do
-    contacts_only = Ecto.Changeset.get_field(changeset, :contacts_only_flag)
-
-    case ReviewData.get_review(Ecto.Changeset.get_field(changeset, :review_hash)) do
-      %{contacts_only_flag: existing} when existing != contacts_only ->
-        Ecto.Changeset.add_error(changeset, :contacts_only_flag, "cannot change")
-
-      _ ->
-        changeset
-    end
-  end
 end

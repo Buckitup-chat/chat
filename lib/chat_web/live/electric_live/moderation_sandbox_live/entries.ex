@@ -19,7 +19,7 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.Entries do
     revoke_by_review = Map.new(revoke_rights, &{&1["review_hash"], &1})
 
     reviews
-    |> Enum.reject(&(deleted?(&1) or contacts_only?(&1)))
+    |> Enum.reject(&deleted?/1)
     |> Enum.map(fn review ->
       build_entry(
         review,
@@ -138,9 +138,6 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.Entries do
   end
 
   defp deleted?(row), do: row["deleted_flag"] in [true, "true", "t"]
-
-  # Never moderated, so never in the queue
-  defp contacts_only?(row), do: row["contacts_only_flag"] in [true, "true", "t"]
 
   defp parse_int(v) when is_integer(v), do: v
   defp parse_int(v) when is_binary(v), do: String.to_integer(v)

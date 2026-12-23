@@ -57,8 +57,6 @@ Per-type encoding (applied before length-framing):
 
 See `Chat.Data.Integrity.signature_payload/1` for the reference implementation.
 
-**Booleans added later are signed only when `true`.** A boolean column added to a table that already holds signed rows (`review.contacts_only_flag`) is left out of the payload unless it is `true`, so the old rows, signed without it, keep verifying. The schema's `Signable` impl names such columns in `Integrity.drop_unless_true/2`; a client building the payload leaves them out the same way.
-
 The `_hash` encoding is enforced, not just conventional: every `_hash`-suffixed signable field must hold an already-prefixed string. The custom `Chat.Data.Types.PrefixedHash`-based Ecto types produce this on `cast`/`load`, and `Chat.Data.Integrity`'s `_hash` branch raises at signing time if a field holds anything else — a raw `:binary` `_hash` field can no longer silently sign unprefixed bytes.
 
 Trust bootstrap:

@@ -20,10 +20,14 @@ defmodule Chat.Data.ReviewRight.Validation do
       alias Chat.Data.User.Validation, as: UserValidation
 
       def unquote(:"validate_#{kind}_right_insert")(right_struct) do
-        struct(unquote(schema_module))
-        |> unquote(schema_module).create_changeset(Map.from_struct(right_struct))
-        |> validate_matches_review(
-          right_struct.review_hash,
+        changeset =
+          struct(unquote(schema_module))
+          |> unquote(schema_module).create_changeset(Map.from_struct(right_struct))
+
+        # Cast values: a hash of another kind (a contact review's, say) is nil here, with its error
+        validate_matches_review(
+          changeset,
+          Ecto.Changeset.get_field(changeset, :review_hash),
           right_struct.author_hash,
           right_struct.origin_hash
         )
@@ -47,9 +51,6 @@ defmodule Chat.Data.ReviewRight.Validation do
         case ReviewData.get_review(review_hash) do
           nil ->
             Ecto.Changeset.add_error(changeset, :review_hash, "review does not exist")
-
-          %{contacts_only_flag: true} ->
-            Ecto.Changeset.add_error(changeset, :review_hash, "review is for contacts only")
 
           review ->
             changeset

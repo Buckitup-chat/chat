@@ -59,7 +59,7 @@ defmodule Chat.Test.ReviewFixtures do
 
   @doc """
   A signed review, not written. Options: `review_hash`, `review_password`, `content_b64`, `ts`,
-  `contacts_only`, `parent_sign_hash`. Carries its `review_password`.
+  `parent_sign_hash`. Carries its `review_password`.
   """
   def build_review(author, origin_hash, opts \\ []) do
     review_hash = Keyword.get_lazy(opts, :review_hash, fn -> random_review_hash() end)
@@ -80,7 +80,6 @@ defmodule Chat.Test.ReviewFixtures do
       origin_hash: origin_hash,
       author_hash: author_hash,
       content_b64: content_b64,
-      contacts_only_flag: Keyword.get(opts, :contacts_only, false),
       deleted_flag: false,
       parent_sign_hash: Keyword.get(opts, :parent_sign_hash),
       owner_timestamp: ts

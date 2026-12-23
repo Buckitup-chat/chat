@@ -124,19 +124,13 @@ defmodule Chat.Data.ReviewList.Validation do
 
   defp validate_moderation_proof_fields(changeset, review_hash, pwd_sh, post_sh, revoke_sh) do
     with true <- changeset.valid?,
-         %{author_hash: author_hash, origin_hash: origin_hash, contacts_only_flag: contacts_only} <-
+         %{author_hash: author_hash, origin_hash: origin_hash} <-
            ReviewData.get_review(review_hash),
          %{moderation_mode: mode} <- OriginData.get_origin(origin_hash) do
       changeset
       |> validate_author_binding(author_hash)
       |> validate_origin_binding(origin_hash)
-      |> verify_proof_by_mode(
-        proof_tier(contacts_only, mode),
-        review_hash,
-        pwd_sh,
-        post_sh,
-        revoke_sh
-      )
+      |> verify_proof_by_mode(mode, review_hash, pwd_sh, post_sh, revoke_sh)
     else
       false ->
         # Changeset already invalid (bad signature / stale timestamp); leave as-is.
@@ -173,22 +167,9 @@ defmodule Chat.Data.ReviewList.Validation do
     end
   end
 
-  @contacts_only_proof "must be null: the review is for contacts only"
-
-  # A contacts-only review is never moderated, whatever the origin's mode
-  defp proof_tier(true, _mode), do: :contacts_only
-  defp proof_tier(_contacts_only, mode), do: mode
-
   # Proof requirements per docs "Moderation proof requirements by mode": each
   # cell is either `required` (proof row must exist and its sign_hash must
   # match) or `null` (the field must be absent for this mode).
-  defp verify_proof_by_mode(cs, :contacts_only, _review_hash, pwd_sh, post_sh, revoke_sh) do
-    cs
-    |> require_null(:review_password_sign_hash, pwd_sh, @contacts_only_proof)
-    |> require_null(:post_right_sign_hash, post_sh, @contacts_only_proof)
-    |> require_null(:revoke_right_sign_hash, revoke_sh, @contacts_only_proof)
-  end
-
   defp verify_proof_by_mode(cs, :none, review_hash, pwd_sh, post_sh, revoke_sh) do
     cs
     |> require_password_proof(review_hash, pwd_sh)
@@ -210,10 +191,10 @@ defmodule Chat.Data.ReviewList.Validation do
     |> require_revoke_right_proof(review_hash, revoke_sh)
   end
 
-  defp require_null(cs, field, value, message \\ "must be null for this moderation mode")
+  defp require_null(cs, _field, nil), do: cs
 
-  defp require_null(cs, _field, nil, _message), do: cs
-  defp require_null(cs, field, _value, message), do: Ecto.Changeset.add_error(cs, field, message)
+  defp require_null(cs, field, _value),
+    do: Ecto.Changeset.add_error(cs, field, "must be null for this moderation mode")
 
   defp require_password_proof(cs, _review_hash, nil),
     do:

@@ -140,7 +140,7 @@ defmodule Chat.Data.ReviewShapesTest do
   end
 
   describe "shape registry" do
-    test "all eight review shapes are registered" do
+    test "all review shapes are registered" do
       names = Shapes.shape_names()
 
       for name <- [
@@ -151,7 +151,9 @@ defmodule Chat.Data.ReviewShapesTest do
             :review_password_candidate,
             :review_post_right_candidate,
             :review_revoke_right_candidate,
-            :review_list
+            :review_list,
+            :contact_review,
+            :contact_review_list
           ] do
         assert name in names
       end

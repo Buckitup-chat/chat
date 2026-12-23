@@ -12,13 +12,11 @@ defmodule Chat.Data.Review do
   end
 
   def upsert_review(changeset) do
-    changeset
-    |> repo().insert(
+    repo().insert(changeset,
       on_conflict: review_upsert_query(),
       conflict_target: :review_hash,
       allow_stale: true
     )
-    |> confirm_tier(changeset)
   end
 
   def insert_review_with_conflict(existing, new_review) do
@@ -28,18 +26,6 @@ defmodule Chat.Data.Review do
   def update_review_with_versioning(existing, new_review) do
     Versioning.handle_update_with_versioning(repo(), existing, new_review)
   end
-
-  # a concurrent row of the other tier turns the upsert into a no-op that allow_stale hides
-  defp confirm_tier({:ok, _} = result, changeset) do
-    flag = Ecto.Changeset.get_field(changeset, :contacts_only_flag)
-
-    case get_review(Ecto.Changeset.get_field(changeset, :review_hash)) do
-      %{contacts_only_flag: ^flag} -> result
-      _ -> {:error, Ecto.Changeset.add_error(changeset, :contacts_only_flag, "cannot change")}
-    end
-  end
-
-  defp confirm_tier(error, _changeset), do: error
 
   defp review_upsert_query do
     from(r in Review,
@@ -54,9 +40,8 @@ defmodule Chat.Data.Review do
         ]
       ],
       where:
-        (is_nil(r.owner_timestamp) or
-           r.owner_timestamp < fragment("EXCLUDED.owner_timestamp")) and
-          r.contacts_only_flag == fragment("EXCLUDED.contacts_only_flag")
+        is_nil(r.owner_timestamp) or
+          r.owner_timestamp < fragment("EXCLUDED.owner_timestamp")
     )
   end
 end

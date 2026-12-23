@@ -39,6 +39,9 @@ All tables listed here are accessible through the `/electric/v1/shapes` endpoint
 - **review_post_right_candidate** - Server-internal staging for unsigned post rights (not synced)
 - **review_revoke_right_candidate** - Server-internal staging for unsigned revoke rights (not synced)
 - **review_list** - Per-user encrypted list of review passwords for contacts
+- **contact_review** - Reviews for the author's contacts only, never moderated or published
+- **contact_review_versions** - Archived versions of contact reviews
+- **contact_review_list** - Per-author encrypted list of contact review passwords
 
 ---
 
@@ -632,6 +635,57 @@ Per-user encrypted list of review passwords for contacts. Each row links a user 
 
 ---
 
+## contact_review
+
+> **Requirement:** [pq_review_contacts_only.in_progress.md](../reqs/reviews/pq_review_contacts_only.in_progress.md)
+
+Reviews for the author's contacts only. The columns are those of [`review`](#review); the hash types differ, which keeps a signature over one from passing for the other. Replaced versions go to `contact_review_versions` (`Chat.Data.Schemas.ContactReviewVersion`), keyed by `(review_hash, sign_hash)`.
+
+### Schema
+
+| Column | Type | Constraints | Description |
+|--------|------|-------------|-------------|
+| `review_hash` | `Chat.Data.Types.ContactReviewHash` | PRIMARY KEY | Unique contact review identifier |
+| `origin_hash` | `Chat.Data.Types.UserHash` | NOT NULL | Origin being reviewed; immutable |
+| `author_hash` | `Chat.Data.Types.UserHash` | NOT NULL | Review author; immutable |
+| `content_b64` | `binary` | NOT NULL | Encrypted review content |
+| `deleted_flag` | `boolean` | NOT NULL | Soft delete flag |
+| `parent_sign_hash` | `Chat.Data.Types.ContactReviewSignHash` | | FK to previous version; NULL for first |
+| `owner_timestamp` | `integer` | NOT NULL | Monotonic counter for versioning |
+| `sign_b64` | `binary` | NOT NULL | Signature by `author_hash` |
+| `sign_hash` | `Chat.Data.Types.ContactReviewSignHash` | NOT NULL | Hash of the signature |
+
+### Module
+
+`Chat.Data.Schemas.ContactReview`
+
+---
+
+## contact_review_list
+
+> **Requirement:** [pq_review_contacts_only.in_progress.md](../reqs/reviews/pq_review_contacts_only.in_progress.md)
+
+The author's contact review passwords, encrypted for contacts. Like [`review_list`](#review_list), without the moderation proofs.
+
+### Schema
+
+| Column | Type | Constraints | Description |
+|--------|------|-------------|-------------|
+| `user_hash` | `Chat.Data.Types.UserHash` | PRIMARY KEY | The review's author |
+| `review_hash` | `Chat.Data.Types.ContactReviewHash` | PRIMARY KEY | Contact review this entry refers to |
+| `origin_hash` | `Chat.Data.Types.UserHash` | NOT NULL | Origin the review targets |
+| `password_b64` | `binary` | NOT NULL | Encrypted review password |
+| `deleted_flag` | `boolean` | NOT NULL | Soft delete flag |
+| `owner_timestamp` | `integer` | NOT NULL | Monotonic counter for versioning |
+| `sign_b64` | `binary` | NOT NULL | Signature by `user_hash` |
+| `sign_hash` | `Chat.Data.Types.ContactReviewListSignHash` | NOT NULL | Hash of the signature |
+
+### Module
+
+`Chat.Data.Schemas.ContactReviewList`
+
+---
+
 ## Custom Types
 
 The schemas use custom Ecto types defined in `Chat.Data.Types`:
@@ -652,6 +706,10 @@ The schemas use custom Ecto types defined in `Chat.Data.Types`:
 - **`Chat.Data.Types.ReviewPostRightSignHash`** - Post-right signature hash
 - **`Chat.Data.Types.ReviewRevokeRightSignHash`** - Revoke-right signature hash
 - **`Chat.Data.Types.ReviewListSignHash`** - Review list entry signature hash
+- **`Chat.Data.Types.ContactReviewHash`** - Contact review identifier; `crv_` prefix
+- **`Chat.Data.Types.ContactReviewSignHash`** - Contact review signature hash; `crvs_` prefix
+- **`Chat.Data.Types.ContactReviewListSignHash`** - Contact review list entry signature hash; `crvls_` prefix
+- **`Chat.Data.Types.AnyReviewHash`** - `ReviewHash` or `ContactReviewHash`; what a write token was spent on
 
 ---
 
@@ -677,6 +735,8 @@ All shapes are registered in `Chat.Data.Shapes` (`lib/chat/data/shapes.ex`). The
 | `review_post_right` | `ReviewPostRight` | — |
 | `review_revoke_right` | `ReviewRevokeRight` | — |
 | `review_list` | `ReviewList` | — |
+| `contact_review` | `ContactReview` | `ContactReviewVersion` |
+| `contact_review_list` | `ContactReviewList` | — |
 
 **Not syncable** (server-internal only, in the registry but excluded from Electric sync):
 

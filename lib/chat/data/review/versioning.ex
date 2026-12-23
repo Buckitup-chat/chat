@@ -11,7 +11,6 @@ defmodule Chat.Data.Review.Versioning do
       :origin_hash,
       :author_hash,
       :content_b64,
-      :contacts_only_flag,
       :deleted_flag,
       :parent_sign_hash,
       :owner_timestamp,
@@ -25,6 +24,5 @@ defmodule Chat.Data.Review.Versioning do
       :owner_timestamp,
       :sign_b64,
       :sign_hash
-    ],
-    conflict_same_fields: [:contacts_only_flag]
+    ]
 end

@@ -124,7 +124,7 @@ defmodule Chat.Data.VouchToken do
   end
 
   @doc "Kinds of live vouches `subject_hash` holds of `scope_prefix` itself or under it."
-  def held_scope_kinds(subject_hash, scope_prefix) do
+  def my_vouch_prefixes(subject_hash, scope_prefix) do
     from(vt in VouchToken,
       where:
         vt.subject_hash == ^subject_hash and vt.deleted_flag == false and
@@ -135,7 +135,7 @@ defmodule Chat.Data.VouchToken do
   end
 
   @doc "Which of `kinds` `issuer_hash` holds live vouches of for `subject_hash`."
-  def live_vouch_kinds(issuer_hash, subject_hash, kinds) do
+  def exact_vouches(issuer_hash, subject_hash, kinds) do
     from(vt in VouchToken,
       where:
         vt.issuer_hash == ^issuer_hash and vt.subject_hash == ^subject_hash and

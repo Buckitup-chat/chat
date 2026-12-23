@@ -87,7 +87,7 @@ defmodule Chat.ReviewBot.TokenBinder do
   # review shapes at least.
   defp passable_shapes(bot_hash) do
     prefix = "device.#{DeviceId.id()}.storage.write"
-    held = bot_hash |> BinderQueries.held_scope_kinds(prefix) |> MapSet.new()
+    held = bot_hash |> BinderQueries.my_vouch_prefixes(prefix) |> MapSet.new()
 
     shapes =
       Enum.filter(RowBuilder.guest_shapes(), fn shape ->
@@ -186,7 +186,7 @@ defmodule Chat.ReviewBot.TokenBinder do
       | Enum.map(bot.shapes, &"device.#{device_id}.storage.write.#{&1}")
     ]
 
-    held = bot.bot_hash |> BinderQueries.live_vouch_kinds(reviewer_hash, kinds) |> MapSet.new()
+    held = bot.bot_hash |> BinderQueries.exact_vouches(reviewer_hash, kinds) |> MapSet.new()
 
     for kind <- kinds, not MapSet.member?(held, kind), do: build_vouch(bot, reviewer_hash, kind)
   end

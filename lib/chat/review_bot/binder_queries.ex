@@ -10,6 +10,6 @@ defmodule Chat.ReviewBot.BinderQueries do
   defdelegate get_card(user_hash), to: User
   defdelegate valid_card?(card), to: User
   defdelegate get_vouch_token(kind, issuer_hash, subject_hash), to: VouchToken
-  defdelegate held_scope_kinds(subject_hash, scope_prefix), to: VouchToken
-  defdelegate live_vouch_kinds(issuer_hash, subject_hash, kinds), to: VouchToken
+  defdelegate my_vouch_prefixes(subject_hash, scope_prefix), to: VouchToken
+  defdelegate exact_vouches(issuer_hash, subject_hash, kinds), to: VouchToken
 end

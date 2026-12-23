@@ -4,7 +4,6 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.ReviewBot do
   use Phoenix.Component
 
   alias Chat.Proto.Shortcode
-  alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Worker
 
   def render_bot_section(assigns) do
@@ -121,31 +120,6 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.ReviewBot do
       </div>
     <% end %>
     """
-  end
-
-  def decrypt_and_start(bot, origin_crypt_skey) do
-    with {:ok, identity} <-
-           Identity.unwrap(bot.secret_b64, bot.encrypted_identity_b64, origin_crypt_skey),
-         {:ok, auth_token} <-
-           Identity.unwrap_token(bot.secret_b64, bot.encrypted_auth_token_b64, origin_crypt_skey) do
-      DynamicSupervisor.start_child(
-        Chat.ReviewBot.WorkerSupervisor,
-        {Worker,
-         %{
-           bot_hash: bot.bot_hash,
-           origin_hash: bot.origin_hash,
-           identity: identity,
-           auth_token: auth_token
-         }}
-      )
-    end
-  end
-
-  def stop(bot_hash) do
-    case Worker.whereis(bot_hash) do
-      nil -> {:error, :not_running}
-      pid -> DynamicSupervisor.terminate_child(Chat.ReviewBot.WorkerSupervisor, pid)
-    end
   end
 
   defp bot_status_label(bot) do

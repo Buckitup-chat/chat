@@ -89,6 +89,28 @@ origin_bots
 
 The bot runs **on the origin identity's device** (or Nerves hardware), not on the server. Startup is explicit — the origin identity must decrypt and start each bot from the admin UI. Token creation and vouch issuance happen device-side, hitting `/ingest` the same way all other PQ rows do.
 
+**Starting from a client — `POST /r/api/bot/start`** (`ReviewBotController`, `Runner.start_by_origin/3`). For an origin with no admin page on the server (an integration with its own app): the origin's client decrypts the bot identity itself and sends it **sealed for the server's PQ identity**, so nothing secret travels in the clear (a plain-HTTP hop, a proxy or a request log shows nothing):
+
+```
+{bot_hash, secret_b64, encrypted_identity_b64,
+ auth_token_secret_b64?, encrypted_auth_token_b64?, auth: {challenge_id, signature}}
+```
+
+- The server's key: `GET /electric/v1/device_identity` → `sync_bot.crypt_pkey`, with `sync_bot.crypt_pkey_sign_b64` (signed by `sync_bot.sign_pkey`, whose hash is `sync_bot.user_hash`), so the client can check it belongs to the server
+- `secret_b64` + `encrypted_identity_b64` — `EnigmaPq.kem_encrypt(Identity.encode(identity), server_crypt_pkey, "buckitup/origin-bot-server/v1")` (`Identity.seal_for_server/3`); `Identity.encode/1` is `{"v":1,"sign_skey","crypt_skey"}`
+- `auth_token_secret_b64` + `encrypted_auth_token_b64` — the bearer token, the same way with salt `"buckitup/origin-bot-server-auth/v1"`; both or neither
+- `auth` — PoP by the **origin** (`origin_hash` of the bot's `origin_bots` row), as in `IngestPop`
+- Checks, in order: rate limit per client `{:bot_start_ip, ip}` (429, `retry_after` in the body too), before anything else; `bot_hash` well-formed and the sealed fields base64 (400); the `origin_bots` row exists (404) and is not soft-deleted (410); origin PoP against the origin's self-consistent card (401); the sealed identity opens with the server's `crypt_skey` (422 "Invalid bot identity"); the identity's `sign_skey` signs for and its `crypt_skey` opens a KEM to the bot's `user_cards` keys, whose hash is `bot_hash` (422). Other failures answer 422 "Cannot start the bot" and are logged, never echoed
+- The auth token is taken as given: the stored `encrypted_auth_token_b64` is encrypted to the origin, so the server cannot compare. The origin's PoP is what authorizes. Absent → `token/create` refuses (no token configured)
+- Already running with the same auth token → 200 `{status: "already_running"}`; with another one (the origin rotated it) the Worker is restarted with it → 200 `{status: "restarted"}`; else 200 `{status: "started"}`. Calls for one bot run one at a time
+- `filter_parameters` covers `auth_token`, `identity_b64` and `secret_b64` (substring match), so none of these reach a request log
+
+Such a bot runs **inside the server's BEAM**: the server holds its secret keys in memory while it runs (as the sandbox start path always did).
+
+**After a crash or a server restart.** A bot started on the server (either path, `Runner`) has its identity and auth token kept in the node-local `AdminDb` under `{:review_bot, bot_hash}` — **sealed for the server's PQ identity** (the received pair as is; the sandbox path seals on start), never synced. The `Worker` is started with that sealed pair and opens it in `init/1`, so plain keys live only in the running `Worker` (`:sensitive`, redacted status), never in the `WorkerSupervisor`'s child specs or crash reports. On a stolen disk the stored copy is as safe as `:pq_server_identity` in the same `AdminDb`: N bot keys become one key to protect, and a dump of the `{:review_bot, _}` range shows none.
+
+`Chat.ReviewBot.Supervisor` (`:rest_for_one`): `Registry`, `WorkerSupervisor`, `Restorer`, `GcServer`. Workers are `:temporary`, so a crash-looping bot costs the supervisor no restart intensity. The permanent `Restorer` runs `Runner.reconcile/0` on start and every 10 s: it starts every kept bot that is not running and whose `origin_bots` row is live, drops the keys of soft-deleted ones and keeps those whose row is not here yet (tried again next tick); one bot failing does not stop the others. A crash of the `Registry` or `WorkerSupervisor` restarts the `Restorer`, which brings the bots back. While the repo is not ready it waits; it logs only when the counts change. Stopping a bot (`Runner.stop/1`: the sandbox's Stop and Revoke) drops its kept keys. A bot whose row was soft-deleted (by ingest or peer sync) is stopped and its keys dropped the next time it is asked to act (`Runner.ensure_live/1` before `token/create`, `token/bind` and each GC run).
+
 ### Vouch chain
 
 The origin identity vouches the review bot in both trees — origin scope for review authorization, device scope for write access to the shapes the reviewer will need:
@@ -135,6 +157,8 @@ Vouch 2 (device gate):
 ```
 
 Attenuation holds in both trees: `reviews.write.<nonce_hash>` is prefix-contained by `reviews.write`; `storage.write.<review_shapes>` is prefix-contained by the bot's own device write scope (see [Scope Attenuation](../pq_vouch_tokens.in_progress.md#scope-attenuation)). The bot cannot delegate wider than what it was granted.
+
+`<review_shapes>` at bind (`RowBuilder.guest_shapes/0`): `review`, `review_password_candidate`, `review_post_right_candidate`, `review_revoke_right_candidate`, `review_list`, and a guest's shapes `dialog_keys`, `dialog_messages`, `dialog_message_receipts`, `dialog_message_reactions`, `file`, `file_chunk`, `user_storage` (messaging the origin with attachments, keeping a vault: what a guest needs on a server whose write gate is on, `gate_mode` not `:open`). The bot holds all of them from the device owner (`RowBuilder.device_vouches/4`), or a broad `device.<sn>.storage.write`.
 
 The full verifiable chain: origin vouched review bot → review bot delegated to reviewer → reviewer wrote the review (ML-DSA-87 signed). Any peer can walk this chain using only public keys from `user_cards` and the vouch token rows.
 
@@ -233,6 +257,7 @@ Indexes: `origin_hash` (list tokens per origin), `origin_order_hash` (lookup by 
 |----------|------|---------|
 | `POST /r/api/token/create` | AuthToken (origin → bot) | Create token (with or without order), returns nonce + URL |
 | `POST /r/api/token/bind` | Reviewer (PoP) | Bind user to token → bot issues vouches → redirect to review nonce page |
+| `POST /r/api/bot/start` | Origin (PoP) | Start the origin's bot on the server with its identity (see [Origin bot storage](#origin-bot-storage--origin_bots-table)) |
 
 Token listing and deletion flow through Electric shapes + ingest (no REST endpoints).
 
@@ -288,12 +313,12 @@ Binding is a multi-step browser flow, not a single API call:
 
 `POST /r/api/token/bind` (step 3) — needs the running bot:
 
-1. **Rate limit** before anything else — per remote IP (`{:token_bind_ip, ip}`) and per claimed `user_hash` (`{:token_bind_user, user_hash}`), default 10/minute each. Over the limit → 429 with `retry-after`. Bounds nonce guessing and bind spam; checked before PoP so it is cheap to refuse.
+1. **Rate limit** before anything else — per client IP (`{:token_bind_ip, ip}`: the peer address, or the last `X-Forwarded-For` entry when the peer is a configured trusted proxy, `TRUSTED_PROXIES`; none by default, since on a device or LAN server every client is a private peer) and per claimed `user_hash` (`{:token_bind_user, user_hash}`), default 10/minute each. Over the limit → 429 with `retry-after` (exposed to cross-origin clients) and `retry_after` in the body. Bounds nonce guessing and bind spam; checked before PoP so it is cheap to refuse.
 2. Hash the nonce, look up the token by `nonce_hash`; not found or soft-deleted → reject
 3. Verify the caller's identity: `user_cards` row exists with valid self-signature (PoP)
-4. Verify the origin's review bot holds live vouches: `origins.<origin_hash>.reviews.write` (origin gate) and per-shape device gate vouches (`device.<sn>.storage.write.<shape>` for each of: `review`, `review_password_candidate`, `review_post_right_candidate`, `review_revoke_right_candidate`)
+4. Verify the origin's review bot holds live vouches: `origins.<origin_hash>.reviews.write` (origin gate) and device gate vouches. The bot passes on only the guest shapes it holds — a live per-shape `device.<sn>.storage.write.<shape>` or the broad `device.<sn>.storage.write` — and, when the gate is on (`gate_mode` not `:open`), that the device owner's chain reaches it for (`WriteGate.check_access/2`): a bot cannot hand on what its own writes would be refused. It must hold the review shapes (`review`, the three candidates, `review_list`) at least, else 403 `no_bot_device_vouch`; a bot vouched before more shapes joined the guest set still binds, passing on what it holds, until the owner vouches it for the rest
 5. Apply the bind rules (below)
-6. Review bot creates per-shape vouch tokens for the reviewer: `origins.<origin_hash>.reviews.write.<nonce_hash>` (origin gate, `nonce_hash` of the token the reviewer ends up bound to) and `device.<sn>.storage.write.<shape>` for each required shape (device gate)
+6. Review bot creates per-shape vouch tokens for the reviewer: `origins.<origin_hash>.reviews.write.<nonce_hash>` (origin gate, `nonce_hash` of the token the reviewer ends up bound to) and `device.<sn>.storage.write.<shape>` for each shape the bot passes on (device gate); vouches the reviewer already holds live are not re-issued. Binding again (the same user on its order-linked token, or on a reusable root it already has a copy of) signs the vouches it lacks, e.g. for shapes added after its first bind
 7. **Order-linked token** (`origin_order_hash` set): bot updates the token row — sets `user_hash`, `owner_timestamp = bot_clock`, re-signs, ingests. Token is now one-time bound.
 8. **Reusable token** (`origin_order_hash` null): bot creates a NEW token row with a fresh nonce — `nonce_hash = H(new_nonce)`, `nonce_enc_b64 = wrap_nonce(new_nonce)`, `parent_nonce_hash = original nonce_hash`, `user_hash = reviewer_hash`, `origin_order_hash = null` — signs and ingests. The original pending token stays untouched for more binds.
 9. Respond with the nonce of the bound token (the new copy's nonce for a reusable parent) → redirect to the origin review create/edit page
@@ -524,7 +549,7 @@ The `review_token_ttl_days` setting (also in `origin_settings`) controls the sof
 
 6. **Bot PoP (Proof of Possession) for ingest.** Every ingest requires `GET /electric/v1/challenge` → sign challenge with `sign_skey` → include `auth: {challenge_id, signature}` in the ingest body (see `IngestPop`). The spec should state that the bot fetches a challenge, signs it with `bot_sign_skey`, and includes it in each ingest call. The shape's `check` function verifies the bot's PoP against its `user_cards` `sign_pkey`.
 
-7. ~~**`<review_shapes>` scope enumeration.**~~ — resolved. Per-shape vouches (narrow, explicit). The bot creates individual vouches for each shape the reviewer needs: `review`, `review_password_candidate`, `review_post_right_candidate`, `review_revoke_right_candidate`. No broad `storage.write` delegation.
+7. ~~**`<review_shapes>` scope enumeration.**~~ — resolved. Per-shape vouches (narrow, explicit). The bot creates individual vouches for each shape the reviewer needs: `review`, `review_password_candidate`, `review_post_right_candidate`, `review_revoke_right_candidate`, `review_list`, and for a guest `dialog_keys`, `dialog_messages`, `user_storage`. No broad `storage.write` delegation.
 
 8. ~~**Multi-device scope for device gate vouch.**~~ — resolved. The bot gets device scope for the device it runs on. If the origin identity wants multi-device support, they explicitly allow the bot on other devices as well (separate device-scoped vouches per device). No wildcards.
 
@@ -540,7 +565,7 @@ The `review_token_ttl_days` setting (also in `origin_settings`) controls the sof
 
     Soft-delete span is configurable per origin via `origin_settings` key `review_token_ttl_days` (default: 7).
 
-12. ~~**Bot runtime location.**~~ — resolved. The bot runs on the device. The origin stores the bot's secret keys in `origin_bots` — `secret_b64` (KEM ciphertext) + `encrypted_identity_b64` (AES-GCM blob), decryptable only with the origin's `crypt_skey`. On device startup, the origin decapsulates, derives the wrap key, and decrypts the bot identity to start `ReviewBotWorker`. The bot keeps keys in memory while running. The server never sees secret keys in cleartext.
+12. ~~**Bot runtime location.**~~ — resolved. The bot runs on the device. The origin stores the bot's secret keys in `origin_bots` — `secret_b64` (KEM ciphertext) + `encrypted_identity_b64` (AES-GCM blob), decryptable only with the origin's `crypt_skey`. On device startup, the origin decapsulates, derives the wrap key, and decrypts the bot identity to start `ReviewBotWorker`. The bot keeps keys in memory while running. The server never sees secret keys in cleartext. *Amended:* on a hosted server the origin may start its bot there (`POST /r/api/bot/start`); that bot runs in the server's BEAM and the server holds its keys while it runs, and keeps them in `AdminDb`, sealed for the server's PQ identity, to start it again after a crash or restart. The origin sends them sealed for the server too, never in the clear.
 
 13. ~~**Where the nonce lives.**~~ — resolved. Key rows by `nonce_hash = H(nonce)` and keep the nonce encrypted for the bot in `nonce_enc_b64` (see [Nonce secrecy](#nonce-secrecy)). Rejected alternatives:
     - **Plain hash only** — rejected: links are not recoverable after issue. If the create response never reaches a client (crash, restart), the token is lost; the admin UI cannot re-show a QR.

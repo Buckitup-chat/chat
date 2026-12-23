@@ -2,8 +2,8 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.Manage do
   @moduledoc false
 
   alias Chat.ReviewBot.Identity
+  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.Worker
-  alias ChatWeb.ElectricLive.ModerationSandboxLive.ReviewBot
   alias ChatWeb.ElectricLive.ModerationSandboxLive.ReviewBotClient
   alias ChatWeb.ElectricLive.ModerationSandboxLive.Settings
   alias ChatWeb.ElectricLive.ModerationSandboxLive.WriteToken
@@ -56,7 +56,7 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.Manage do
         {:noreply, Phoenix.Component.assign(socket, error_message: "Bot not found")}
 
       bot ->
-        case ReviewBot.decrypt_and_start(bot, identity[:crypt_skey]) do
+        case Runner.decrypt_and_start(bot, identity[:crypt_skey]) do
           {:ok, _pid} ->
             {:noreply, Phoenix.Component.assign(socket, origin_bots: socket.assigns.origin_bots)}
 
@@ -70,7 +70,7 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.Manage do
   end
 
   def handle_event("stop_review_bot", %{"hash" => bot_hash}, socket, _base_url) do
-    case ReviewBot.stop(bot_hash) do
+    case Runner.stop(bot_hash) do
       :ok ->
         {:noreply, Phoenix.Component.assign(socket, origin_bots: socket.assigns.origin_bots)}
 
@@ -83,7 +83,7 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.Manage do
     identity = socket.assigns.identity
     auth = origin_auth(identity)
 
-    ReviewBot.stop(bot_hash)
+    Runner.stop(bot_hash)
 
     case Enum.find(socket.assigns.origin_bots, &(&1.bot_hash == bot_hash)) do
       nil ->
@@ -173,10 +173,10 @@ defmodule ChatWeb.ElectricLive.ModerationSandboxLive.Manage do
 
   defp restart_if_running(bot, encrypted, crypt_skey) do
     if Worker.running?(bot.bot_hash) do
-      ReviewBot.stop(bot.bot_hash)
+      Runner.stop(bot.bot_hash)
 
       %{bot | encrypted_auth_token_b64: encrypted, owner_timestamp: bot.owner_timestamp + 1}
-      |> ReviewBot.decrypt_and_start(crypt_skey)
+      |> Runner.decrypt_and_start(crypt_skey)
     end
   end
 

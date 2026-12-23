@@ -125,4 +125,31 @@ defmodule Chat.ReviewBot.IdentityTest do
       refute Identity.matches_card?(ctx.bot, other_card)
     end
   end
+
+  describe "seal_for_server/open_sealed" do
+    setup do
+      {:ok, server: EnigmaPq.generate_identity()}
+    end
+
+    test "opens what was sealed for the server", ctx do
+      sealed = Identity.seal_for_server(ctx.bot, "token", ctx.server.crypt_pkey)
+
+      assert {:ok, identity, "token"} = Identity.open_sealed(sealed, ctx.server.crypt_skey)
+      assert identity.sign_skey == ctx.bot.sign_skey
+    end
+
+    test "truncated ciphertext is an invalid identity, not a crash", ctx do
+      sealed = Identity.seal_for_server(ctx.bot, "token", ctx.server.crypt_pkey)
+      truncated = %{sealed | secret: binary_part(sealed.secret, 0, 10)}
+
+      assert {:error, :invalid_identity} = Identity.open_sealed(truncated, ctx.server.crypt_skey)
+    end
+
+    test "a tampered auth token makes the whole seal invalid", ctx do
+      sealed = Identity.seal_for_server(ctx.bot, "token", ctx.server.crypt_pkey)
+      tampered = %{sealed | encrypted_auth_token: :crypto.strong_rand_bytes(48)}
+
+      assert {:error, :invalid_identity} = Identity.open_sealed(tampered, ctx.server.crypt_skey)
+    end
+  end
 end

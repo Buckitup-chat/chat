@@ -6,6 +6,7 @@ defmodule Chat.ReviewBot.GcServer do
   alias Chat.Data.OriginSetting
   alias Chat.Data.ReviewWriteToken
   alias Chat.ReviewBot.GarbageCollector
+  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.Worker
   alias Chat.TimeKeeper
 
@@ -42,15 +43,30 @@ defmodule Chat.ReviewBot.GcServer do
   defp run_gc_for_all_bots do
     Chat.ReviewBot.Registry
     |> Registry.select([{{:"$1", :_, :_}, [], [:"$1"]}])
-    |> Enum.each(fn bot_hash ->
-      %{origin_hash: origin_hash} = Worker.info(bot_hash)
-      ttl_days = OriginSetting.get_review_token_ttl_days(origin_hash)
-      threshold_ts = TimeKeeper.now_unix() - ttl_days * @seconds_per_day
+    |> Enum.filter(&(Runner.ensure_live(&1) == :ok))
+    |> Enum.each(&gc_bot/1)
+  end
 
-      origin_hash
-      |> ReviewWriteToken.pending_expired_tokens(threshold_ts)
-      |> GarbageCollector.soft_delete_tokens(bot_hash)
-    end)
+  defp gc_bot(bot_hash) do
+    case running_origin(bot_hash) do
+      nil ->
+        :skipped
+
+      origin_hash ->
+        ttl_days = OriginSetting.get_review_token_ttl_days(origin_hash)
+        threshold_ts = TimeKeeper.now_unix() - ttl_days * @seconds_per_day
+
+        origin_hash
+        |> ReviewWriteToken.pending_expired_tokens(threshold_ts)
+        |> GarbageCollector.soft_delete_tokens(bot_hash)
+    end
+  end
+
+  # nil for a bot stopped since the select
+  defp running_origin(bot_hash) do
+    Worker.info(bot_hash).origin_hash
+  catch
+    :exit, _ -> nil
   end
 
   defp schedule_gc, do: Process.send_after(self(), :gc_tick, @gc_interval)

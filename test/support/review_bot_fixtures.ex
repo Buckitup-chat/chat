@@ -26,7 +26,9 @@ defmodule Chat.Test.ReviewBotFixtures do
   alias Chat.Data.VouchToken, as: VouchTokenData
   alias Chat.DeviceId
   alias Chat.NetworkSynchronization.Electric.ShapeWriter
+  alias Chat.Pq.ServerIdentity
   alias Chat.ReviewBot.Identity
+  alias Chat.ReviewBot.RowBuilder
   alias Chat.ReviewBot.Worker
   alias Chat.Test.ReviewFixtures
 
@@ -76,12 +78,14 @@ defmodule Chat.Test.ReviewBotFixtures do
 
     upsert_vouch!(origin_identity, origin_hash, bot_hash, "origins.#{origin_hash}.reviews.write")
 
-    upsert_vouch!(
-      owner,
-      owner_card.user_hash,
-      bot_hash,
-      "device.#{DeviceId.id()}.storage.write.review_write_token"
-    )
+    for shape <- [:review_write_token | RowBuilder.guest_shapes()] do
+      upsert_vouch!(
+        owner,
+        owner_card.user_hash,
+        bot_hash,
+        "device.#{DeviceId.id()}.storage.write.#{shape}"
+      )
+    end
 
     %{
       owner: owner,
@@ -119,15 +123,13 @@ defmodule Chat.Test.ReviewBotFixtures do
     {:ok, _pid} =
       DynamicSupervisor.start_child(
         Chat.ReviewBot.WorkerSupervisor,
-        {Worker,
-         %{
-           bot_hash: ctx.bot_hash,
-           origin_hash: ctx.origin_hash,
-           identity: identity,
-           auth_token: @auth_token
-         }}
+        {Worker, %{bot_hash: ctx.bot_hash, origin_hash: ctx.origin_hash, sealed: seal(identity)}}
       )
   end
+
+  @doc "Seals `identity` and `token` for this server, as an origin does for bot/start."
+  def seal(identity, token \\ @auth_token),
+    do: Identity.seal_for_server(identity, token, ServerIdentity.get().crypt_pkey)
 
   def stop_bot!(bot_hash) do
     pid = Worker.whereis(bot_hash)
@@ -230,7 +232,7 @@ defmodule Chat.Test.ReviewBotFixtures do
 
   def b64(bin), do: Base.encode64(bin, padding: false)
 
-  defp upsert_vouch!(issuer_identity, issuer_hash, subject_hash, kind) do
+  def upsert_vouch!(issuer_identity, issuer_hash, subject_hash, kind) do
     {:ok, _} =
       %VouchToken{
         kind: kind,
@@ -245,7 +247,8 @@ defmodule Chat.Test.ReviewBotFixtures do
       |> VouchTokenData.upsert_vouch_token()
   end
 
-  defp unique_ip do
+  @doc "A fresh client address: per-IP rate limits are shared across the whole suite."
+  def unique_ip do
     n = System.unique_integer([:positive])
     {10, rem(div(n, 65_536), 256), rem(div(n, 256), 256), rem(n, 256)}
   end

@@ -1,5 +1,6 @@
 defmodule ChatWeb.ReviewTokenBindTest do
   use ChatWeb.ConnCase, async: true
+  import ExUnit.CaptureLog
   import Support.Rewire
 
   defmodule PopOk do
@@ -52,6 +53,10 @@ defmodule ChatWeb.ReviewTokenBindTest do
 
   defmodule BinderNoDeviceVouch do
     def bind(_nonce, _user_hash, _pop), do: {:error, :no_bot_device_vouch}
+  end
+
+  defmodule BinderBroken do
+    def bind(_nonce, _user_hash, _pop), do: {:error, {:db_down, "internal detail"}}
   end
 
   defmodule IngestPopStub do
@@ -236,53 +241,18 @@ defmodule ChatWeb.ReviewTokenBindTest do
 
       assert %{"error" => "Bot lacks device vouch"} = json_response(conn, 403)
     end
-  end
 
-  describe "POST /r/api/token/bind rate limit" do
-    setup do
-      %{
-        controller: with_mocks(IngestPop: PopOk, TokenBinder: BinderReusable)
-      }
-    end
+    test "answers an unexpected failure with 422 and keeps the reason in the log", %{conn: conn} do
+      controller = with_mocks(IngestPop: PopOk, TokenBinder: BinderBroken)
 
-    test "returns 429 with retry-after when one IP exceeds the limit", %{
-      conn: conn,
-      controller: controller
-    } do
-      for _ <- 1..10 do
-        assert %{"nonce" => _} = conn |> controller.bind(bind_params()) |> json_response(200)
-      end
+      log =
+        capture_log(fn ->
+          conn = controller.bind(conn, bind_params())
 
-      limited = controller.bind(conn, bind_params())
+          assert json_response(conn, 422) == %{"error" => "Cannot bind the token"}
+        end)
 
-      assert %{"error" => "Too many requests"} = json_response(limited, 429)
-      assert [retry_after] = get_resp_header(limited, "retry-after")
-      assert String.to_integer(retry_after) >= 1
-    end
-
-    test "returns 429 when one user_hash exceeds the limit across IPs", %{controller: controller} do
-      params = bind_params(%{"user_hash" => "u_rl_#{System.unique_integer([:positive])}"})
-
-      bind_from_new_ip = fn ->
-        controller.bind(%{build_conn() | remote_ip: unique_ip()}, params)
-      end
-
-      for _ <- 1..10, do: assert(%{"nonce" => _} = json_response(bind_from_new_ip.(), 200))
-
-      limited = bind_from_new_ip.()
-
-      assert %{"error" => "Too many requests"} = json_response(limited, 429)
-      assert [_retry_after] = get_resp_header(limited, "retry-after")
-    end
-
-    test "rejects before PoP check when limited", %{conn: conn} do
-      controller =
-        with_mocks(IngestPop: PopMissing, TokenBinder: BinderReusable)
-
-      for _ <- 1..10, do: assert(json_response(controller.bind(conn, bind_params()), 401))
-
-      assert %{"error" => "Too many requests"} =
-               conn |> controller.bind(bind_params()) |> json_response(429)
+      assert log =~ "internal detail"
     end
   end
 

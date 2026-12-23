@@ -2,27 +2,37 @@ defmodule ChatWeb.ReviewTokenController do
   @moduledoc "Handles review write token routes: GET /r/:nonce, POST /r/api/token/create, POST /r/api/token/bind."
 
   use ChatWeb, :controller
+  use Toolbox.OriginLog
 
   alias Chat.Data.ReviewWriteToken
+  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
+  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.TokenBinder
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
-  alias ChatWeb.RateLimiter
+  alias ChatWeb.Utils.ClientIp
   alias ChatWeb.Utils.IngestPop
+  alias ChatWeb.Utils.RateLimited
 
   def create(conn, params) do
     bot_hash = params["bot_hash"]
-    origin_order_hash = params["origin_order_hash"]
 
-    with {:ok, bearer} <- extract_bearer(conn),
+    with {:ok, origin_order_hash} <- check_order_hash(params["origin_order_hash"]),
+         {:ok, bearer} <- extract_bearer(conn),
          {:ok, origin_hash} <- fetch_bot_origin(bot_hash),
          :ok <- check_rate_limit(origin_hash),
          :ok <- Worker.verify_auth(bot_hash, bearer),
+         :ok <- Runner.ensure_live(bot_hash),
          {:ok, nonce} <- TokenCreator.create(bot_hash, origin_order_hash) do
       url = "#{ChatWeb.Endpoint.url()}/r/#{nonce}"
       json(conn, %{nonce: nonce, url: url})
     else
+      {:error, :invalid_origin_order_hash} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{error: "Malformed origin_order_hash"})
+
       {:error, :missing_auth_token} ->
         conn |> put_status(:unauthorized) |> json(%{error: "Missing Authorization header"})
 
@@ -37,14 +47,26 @@ defmodule ChatWeb.ReviewTokenController do
       {:error, :bot_not_running} ->
         conn |> put_status(:not_found) |> json(%{error: "Bot not running"})
 
+      {:error, :bot_deleted} ->
+        conn |> put_status(:gone) |> json(%{error: "Bot has been deleted"})
+
       {:error, :no_live_vouch} ->
         conn |> put_status(:forbidden) |> json(%{error: "No live vouch for this bot"})
 
       {:error, {:rate_limited, retry_after}} ->
-        too_many_requests(conn, retry_after)
+        RateLimited.too_many_requests(conn, retry_after)
 
       {:error, reason} ->
-        conn |> put_status(:unprocessable_entity) |> json(%{error: inspect(reason)})
+        unexpected(conn, "create", reason)
+    end
+  end
+
+  defp check_order_hash(nil), do: {:ok, nil}
+
+  defp check_order_hash(hash) do
+    case OriginOrderHash.cast(hash) do
+      {:ok, normalized} -> {:ok, normalized}
+      :error -> {:error, :invalid_origin_order_hash}
     end
   end
 
@@ -63,21 +85,7 @@ defmodule ChatWeb.ReviewTokenController do
   end
 
   defp check_rate_limit(origin_hash) do
-    check_rate_limit_key({:token_create, origin_hash})
-  end
-
-  defp check_rate_limit_key(key) do
-    case RateLimiter.check(key) do
-      :ok -> :ok
-      {:error, retry_after} -> {:error, {:rate_limited, retry_after}}
-    end
-  end
-
-  defp too_many_requests(conn, retry_after) do
-    conn
-    |> put_resp_header("retry-after", Integer.to_string(retry_after))
-    |> put_status(:too_many_requests)
-    |> json(%{error: "Too many requests"})
+    RateLimited.check({:token_create, origin_hash})
   end
 
   @bind_errors %{
@@ -88,29 +96,41 @@ defmodule ChatWeb.ReviewTokenController do
     reviewer_not_found: {:not_found, "Reviewer identity not found"},
     invalid_pop: {:unauthorized, "Invalid proof of possession"},
     bot_not_running: {:service_unavailable, "Review bot not running"},
+    bot_deleted: {:gone, "Review bot has been deleted"},
     no_bot_origin_vouch: {:forbidden, "Bot lacks origin vouch"},
     no_bot_device_vouch: {:forbidden, "Bot lacks device vouch"}
   }
 
   def bind(conn, %{"nonce" => nonce, "user_hash" => user_hash} = params) do
-    with :ok <- check_rate_limit_key({:token_bind_ip, conn.remote_ip}),
-         :ok <- check_rate_limit_key({:token_bind_user, user_hash}),
+    with :ok <- RateLimited.check({:token_bind_ip, ClientIp.of(conn)}),
+         :ok <- RateLimited.check({:token_bind_user, user_hash}),
          {:ok, pop_context} <- IngestPop.context(params),
          {:ok, bound_nonce} <- TokenBinder.bind(nonce, user_hash, pop_context) do
       url = "#{ChatWeb.Endpoint.url()}/r/#{bound_nonce}"
       json(conn, %{nonce: bound_nonce, url: url})
     else
       {:error, {:rate_limited, retry_after}} ->
-        too_many_requests(conn, retry_after)
+        RateLimited.too_many_requests(conn, retry_after)
 
       {:error, {:unauthorized, msg}} ->
         conn |> put_status(:unauthorized) |> json(%{error: msg})
 
       {:error, reason} ->
-        {status, msg} = Map.get(@bind_errors, reason, {:unprocessable_entity, inspect(reason)})
-        conn |> put_status(status) |> json(%{error: msg})
+        case Map.fetch(@bind_errors, reason) do
+          {:ok, {status, msg}} -> conn |> put_status(status) |> json(%{error: msg})
+          :error -> unexpected(conn, "bind", reason)
+        end
     end
   end
+
+  # Internal terms stay in the log, not in the response
+  defp unexpected(conn, action, reason) do
+    log("Review token #{action} failed: #{inspect(reason)}", :warning)
+    conn |> put_status(:unprocessable_entity) |> json(%{error: "Cannot #{action} the token"})
+  end
+
+  # A browser's CORS preflight: `:api`'s CORSPlug answers it before this runs.
+  def options(conn, _params), do: send_resp(conn, 204, "")
 
   def show(conn, %{"nonce" => nonce}) do
     case nonce

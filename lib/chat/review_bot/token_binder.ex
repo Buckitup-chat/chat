@@ -6,13 +6,13 @@ defmodule Chat.ReviewBot.TokenBinder do
   alias Chat.Data.Schemas.VouchToken
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.DeviceId
+  alias Chat.Pq.WriteGate
   alias Chat.ReviewBot.BinderQueries
   alias Chat.ReviewBot.RowBuilder
+  alias Chat.ReviewBot.Runner
   alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias Chat.TimeKeeper
-
-  @review_shapes ~w(review review_password_candidate review_post_right_candidate review_revoke_right_candidate)
 
   @doc """
   Binds `reviewer_hash` to the token behind `nonce`, returns `{:ok, bound_nonce}`.
@@ -28,6 +28,7 @@ defmodule Chat.ReviewBot.TokenBinder do
     with {:ok, token} <- fetch_valid_token(nonce),
          {:invitation, true} <- {:invitation, is_nil(token.parent_nonce_hash)},
          {:ok, _card} <- verify_reviewer(reviewer_hash, pop_context),
+         :ok <- Runner.ensure_live(token.review_bot_hash),
          {:running, true} <- {:running, Worker.running?(token.review_bot_hash)} do
       Worker.bind(token.review_bot_hash, nonce, reviewer_hash)
     else
@@ -45,8 +46,8 @@ defmodule Chat.ReviewBot.TokenBinder do
   def bind_in_bot(bot, nonce, reviewer_hash) do
     with {:ok, token} <- fetch_valid_token(nonce),
          :ok <- verify_bot_origin_vouch(bot.origin_hash, bot.bot_hash),
-         :ok <- verify_bot_device_vouches(bot.bot_hash) do
-      do_bind(token, bot, nonce, reviewer_hash)
+         {:ok, shapes} <- passable_shapes(bot.bot_hash) do
+      do_bind(token, Map.put(bot, :shapes, shapes), nonce, reviewer_hash)
     end
   end
 
@@ -80,13 +81,23 @@ defmodule Chat.ReviewBot.TokenBinder do
     end
   end
 
-  defp verify_bot_device_vouches(bot_hash) do
-    device_id = DeviceId.id()
-    prefix = "device.#{device_id}.storage.write"
+  # The guest shapes the bot holds (per-shape vouches or a broad one) and, when the
+  # gate is on, the owner's chain reaches it for. A bot vouched before a shape was
+  # added to the guest set still binds, passing on what it holds; it needs the
+  # review shapes at least.
+  defp passable_shapes(bot_hash) do
+    prefix = "device.#{DeviceId.id()}.storage.write"
+    held = bot_hash |> BinderQueries.my_vouch_prefixes(prefix) |> MapSet.new()
 
-    case BinderQueries.scoped_vouch_exists?(bot_hash, prefix) do
-      true -> :ok
-      false -> {:error, :no_bot_device_vouch}
+    shapes =
+      Enum.filter(RowBuilder.guest_shapes(), fn shape ->
+        (MapSet.member?(held, prefix) or MapSet.member?(held, "#{prefix}.#{shape}")) and
+          WriteGate.check_access(bot_hash, shape) == :ok
+      end)
+
+    case RowBuilder.review_guest_shapes() -- shapes do
+      [] -> {:ok, shapes}
+      _missing -> {:error, :no_bot_device_vouch}
     end
   end
 
@@ -94,7 +105,7 @@ defmodule Chat.ReviewBot.TokenBinder do
     case {token.origin_order_hash, token.user_hash} do
       {nil, _} -> bind_reusable(token, bot, reviewer_hash)
       {_order, nil} -> bind_order_linked(token, bot, nonce, reviewer_hash)
-      {_order, ^reviewer_hash} -> {:ok, nonce}
+      {_order, ^reviewer_hash} -> top_up_vouches(bot, reviewer_hash, token.nonce_hash, nonce)
       {_order, _other} -> {:error, :token_already_bound}
     end
   end
@@ -116,7 +127,22 @@ defmodule Chat.ReviewBot.TokenBinder do
   defp bind_reusable(token, bot, reviewer_hash) do
     case BinderQueries.get_bound_copy(token.nonce_hash, reviewer_hash) do
       nil -> mint_copy(token, bot, reviewer_hash)
-      copy -> bot.unwrap_nonce.(copy.nonce_enc_b64)
+      copy -> rebind_copy(copy, bot, reviewer_hash)
+    end
+  end
+
+  defp rebind_copy(copy, bot, reviewer_hash) do
+    with {:ok, copy_nonce} <- bot.unwrap_nonce.(copy.nonce_enc_b64) do
+      top_up_vouches(bot, reviewer_hash, copy.nonce_hash, copy_nonce)
+    end
+  end
+
+  # Bound again: signs the vouches the guest lacks, e.g. for shapes added to the
+  # guest set after the first bind
+  defp top_up_vouches(bot, reviewer_hash, nonce_hash, bound_nonce) do
+    case build_vouch_mutations(bot, reviewer_hash, nonce_hash) do
+      [] -> {:ok, bound_nonce}
+      mutations -> ingest(mutations, bot, bound_nonce)
     end
   end
 
@@ -150,26 +176,19 @@ defmodule Chat.ReviewBot.TokenBinder do
     end
   end
 
+  # Device vouches are shared by every token the reviewer binds via this bot:
+  # only the kinds not held yet are signed
   defp build_vouch_mutations(bot, reviewer_hash, nonce_hash) do
-    origin_vouch =
-      build_vouch(bot, reviewer_hash, "origins.#{bot.origin_hash}.reviews.write.#{nonce_hash}")
-
     device_id = DeviceId.id()
 
-    device_vouches =
-      Enum.map(@review_shapes, fn shape ->
-        build_vouch(bot, reviewer_hash, "device.#{device_id}.storage.write.#{shape}")
-      end)
+    kinds = [
+      "origins.#{bot.origin_hash}.reviews.write.#{nonce_hash}"
+      | Enum.map(bot.shapes, &"device.#{device_id}.storage.write.#{&1}")
+    ]
 
-    [origin_vouch | device_vouches]
-    |> Enum.reject(&live_vouch?/1)
-  end
+    held = bot.bot_hash |> BinderQueries.exact_vouches(reviewer_hash, kinds) |> MapSet.new()
 
-  # Device vouches are shared by every token the reviewer binds via this bot
-  defp live_vouch?(%{
-         "modified" => %{"kind" => kind, "issuer_hash" => issuer, "subject_hash" => subject}
-       }) do
-    match?(%{deleted_flag: false}, BinderQueries.get_vouch_token(kind, issuer, subject))
+    for kind <- kinds, not MapSet.member?(held, kind), do: build_vouch(bot, reviewer_hash, kind)
   end
 
   defp build_vouch(bot, reviewer_hash, kind) do

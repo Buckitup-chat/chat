@@ -12,7 +12,6 @@ defmodule Chat.ReviewBot.RowBuilder do
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.Worker
   alias Chat.TimeKeeper
-  alias EnigmaPq
 
   def generate_identity(origin_name) do
     User.generate_pq_identity("ReviewBot_#{origin_name}")
@@ -37,15 +36,33 @@ defmodule Chat.ReviewBot.RowBuilder do
     |> build_vouch(origin_hash, bot_hash, origin_sign_skey)
   end
 
-  @device_vouch_shapes [
-    :review_write_token,
+  # Passed on to a guest at bind (`TokenBinder`): review shapes, plus what a guest
+  # needs to message the origin (with attachments) and keep a vault
+  @review_guest_shapes [
     :review,
     :review_password_candidate,
     :review_post_right_candidate,
     :review_revoke_right_candidate,
-    :review_list,
-    :review_public_passwords
+    :review_list
   ]
+
+  @guest_shapes @review_guest_shapes ++
+                  [
+                    :dialog_keys,
+                    :dialog_messages,
+                    :dialog_message_receipts,
+                    :dialog_message_reactions,
+                    :file,
+                    :file_chunk,
+                    :user_storage
+                  ]
+
+  @device_vouch_shapes [:review_write_token, :review_public_passwords | @guest_shapes]
+
+  def guest_shapes, do: @guest_shapes
+
+  @doc "The guest shapes a bot must be able to pass on to bind at all."
+  def review_guest_shapes, do: @review_guest_shapes
 
   def device_vouches(owner_hash, owner_sign_skey, bot_hash, device_sn) do
     Enum.map(@device_vouch_shapes, fn shape ->

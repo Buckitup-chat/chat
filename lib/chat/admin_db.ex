@@ -65,6 +65,11 @@ defmodule Chat.AdminDb do
     |> CubDB.put(key, value)
   end
 
+  def delete(key) do
+    db()
+    |> CubDB.delete(key)
+  end
+
   def put_new(key, value) do
     db()
     |> CubDB.put_new(key, value)

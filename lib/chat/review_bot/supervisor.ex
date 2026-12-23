@@ -1,5 +1,9 @@
 defmodule Chat.ReviewBot.Supervisor do
-  @moduledoc "Supervises the review bot registry and dynamic worker supervisor."
+  @moduledoc """
+  Supervises the review bot registry, the dynamic worker supervisor and the
+  `Restorer` that keeps the kept bots running. `:rest_for_one`: a crash of the
+  registry or the worker supervisor restarts the `Restorer`, which starts the bots again.
+  """
 
   use Supervisor
 
@@ -8,10 +12,11 @@ defmodule Chat.ReviewBot.Supervisor do
   end
 
   @impl true
-  def init(_init_arg) do
+  def init(init_arg) do
     children = [
       {Registry, keys: :unique, name: Chat.ReviewBot.Registry},
       {DynamicSupervisor, name: Chat.ReviewBot.WorkerSupervisor, strategy: :one_for_one},
+      {Chat.ReviewBot.Restorer, Keyword.get(init_arg, :restorer, [])},
       Chat.ReviewBot.GcServer
     ]
 

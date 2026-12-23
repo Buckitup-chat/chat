@@ -19,6 +19,13 @@ with env when env != :test <- config_env(),
   config :chat, :firmware_keys_raw, raw
 end
 
+# Reverse proxies whose X-Forwarded-For is believed for per-client rate limits
+# (ChatWeb.Utils.ClientIp), comma separated. Unset → none: the peer address counts.
+with env when env != :test <- config_env(),
+     raw when is_binary(raw) <- System.get_env("TRUSTED_PROXIES") do
+  config :chat, :trusted_proxies, String.split(raw, ",", trim: true)
+end
+
 if config_env() == :dev do
   data_dir = System.get_env("DATA_DIR") || "priv/db"
 

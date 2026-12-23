@@ -181,6 +181,8 @@ Examples:
 [1, "aB3cD5eF7gH9iJ1kL3mN5oP7qR9sT1uV3wX5yZ7", ""]
 ```
 
+Elements after the third may follow; decoders read the first three and ignore the rest ([07 § decoders](../../invariants/07_content_polymorphism.md)).
+
 Because the type lives inside the ciphertext, the database cannot distinguish review content from any other content type — only its size class is visible.
 
 ## Comments

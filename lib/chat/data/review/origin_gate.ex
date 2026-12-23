@@ -77,6 +77,20 @@ defmodule Chat.Data.Review.OriginGate do
     end
   end
 
+  @doc """
+  Why the token refused to link a review that passed `check/2`: the row changed
+  in between, so it is judged again in the gate's wording.
+  """
+  def link_rejection(nonce_hash, author_hash, origin_hash) do
+    nonce_hash
+    |> TokenData.get_review_write_token()
+    |> check_token_row(author_hash, origin_hash)
+    |> case do
+      {:error, message} -> message
+      {:ok, _token} -> "token already used"
+    end
+  end
+
   defp check_token_row(token, author_hash, origin_hash) do
     case token do
       %ReviewWriteToken{

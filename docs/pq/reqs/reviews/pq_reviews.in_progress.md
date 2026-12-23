@@ -57,6 +57,7 @@ Origin (the coffee shop)
 | [Contacts](pq_review_contacts.done.md) | done | Contacts channel, review_list, key delivery, proof matrix |
 | [Versioning](pq_review_versioning.done.md) | done | Review editing, version chain, pre-mode lock, review_versions table |
 | [Write Tokens](pq_review_write_tokens.in_progress.md) | proposed | One-time invite links, bot delegation, review_access mode, identity gate |
+| [Contact reviews](pq_review_contacts_only.in_progress.md) | in progress | `contact_review`: reviews for contacts only, never published |
 
 ## Sandboxes
 
@@ -192,14 +193,16 @@ See [Write Tokens](pq_review_write_tokens.in_progress.md).
 - [ ] Bot-side GC of pending tokens (bot clock)
 - [ ] QR generation
 
-### Phase 5 — `to_contacts` visibility tier (future)
+### Phase 5 — `to_contacts` visibility tier
 
 Distinct from the Phase 3 contacts channel: that one shares `to_public` reviews with contacts, this one
-is a review tier that never enters public moderation at all.
+is a review tier that never enters public moderation at all. See
+[Contact reviews](pq_review_contacts_only.in_progress.md).
 
-- [ ] contacts key infrastructure
-- [ ] contacts-only review encryption/decryption
-- [ ] depends on broader contacts/trust model design
+- [x] `contact_review` with versions, own `crv_` prefix, same admission as a review
+- [x] `contact_review_list` without moderation proofs; publication tables cannot refer to a contact review
+- [x] content decoders accept elements after the third
+- [ ] client: write, edit, delete; list key rotation when a contact is removed
 
 ### Phase 6 — Operational hardening
 
@@ -254,13 +257,9 @@ pre-mode pending; blocked once pre-mode moderation happens.
 How does the SaaS aspect work? Origin creation subscription, premium moderation, paid analytics, or
 the review infrastructure itself as the product.
 
-## Future: to_contacts visibility
+## to_contacts visibility
 
-`to_public` reviews are already visible to author's contacts regardless of moderation status. A standalone `to_contacts` tier (reviews visible only to contacts, never submitted for public moderation) is a future extension.
-
-Crypto approach: author generates a symmetric `contacts_key`, wraps it for each dialog partner using existing dialog `sender_msg_key`. All contacts-only reviews use this key. Key rotates when contacts change.
-
-This is a separate concern involving the broader contacts/trust model and will be designed independently.
+See [Phase 5](#phase-5--to_contacts-visibility-tier).
 
 ## Source modules
 

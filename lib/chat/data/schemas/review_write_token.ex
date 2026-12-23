@@ -8,8 +8,8 @@ defmodule Chat.Data.Schemas.ReviewWriteToken do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias Chat.Data.Types.AnyReviewHash
   alias Chat.Data.Types.OriginOrderHash
-  alias Chat.Data.Types.ReviewHash
   alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.Data.Types.ReviewWriteTokenSignHash
   alias Chat.Data.Types.UserHash
@@ -60,7 +60,8 @@ defmodule Chat.Data.Schemas.ReviewWriteToken do
     field(:origin_order_hash, OriginOrderHash)
     field(:parent_nonce_hash, ReviewWriteTokenNonceHash)
     field(:user_hash, UserHash)
-    field(:review_hash, ReviewHash)
+    # the review the token was spent on, a `review` or a `contact_review`
+    field(:review_hash, AnyReviewHash)
     field(:deleted_flag, :boolean, default: false)
     field(:owner_timestamp, :integer)
     field(:sign_b64, :binary)

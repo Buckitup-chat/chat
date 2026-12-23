@@ -130,7 +130,7 @@ defmodule ChatWeb.ElectricLive.ReviewSandboxLive.ReviewLoader do
 
   defp parse_content(json) do
     case Jason.decode(json) do
-      {:ok, [rating, _placeholder, text]} -> {:ok, rating, text, json}
+      {:ok, [rating, _placeholder, text | _extensions]} -> {:ok, rating, text, json}
       _ -> {:error, "invalid review content format"}
     end
   end

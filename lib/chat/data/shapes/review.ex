@@ -103,7 +103,7 @@ defmodule Chat.Data.Shapes.Review do
         pre_apply: fn multi, changeset, context ->
           multi
           |> Validation.review_pre_apply_versioning(changeset, context)
-          |> Validation.link_token_if_nonce(changeset, user_pop_context)
+          |> Validation.link_token_if_nonce(changeset, context, user_pop_context)
         end
       ],
       update: [

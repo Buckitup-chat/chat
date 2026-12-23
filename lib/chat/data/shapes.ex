@@ -24,6 +24,8 @@ defmodule Chat.Data.Shapes do
     Chat.Data.Shapes.ReviewPostRightCandidate,
     Chat.Data.Shapes.ReviewRevokeRightCandidate,
     Chat.Data.Shapes.ReviewList,
+    Chat.Data.Shapes.ContactReview,
+    Chat.Data.Shapes.ContactReviewList,
     Chat.Data.Shapes.ReviewWriteToken
   ]
 

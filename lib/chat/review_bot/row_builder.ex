@@ -46,8 +46,11 @@ defmodule Chat.ReviewBot.RowBuilder do
     :review_list
   ]
 
+  # contact_review* are not in @review_guest_shapes: a bot vouched before they existed must still bind
   @guest_shapes @review_guest_shapes ++
                   [
+                    :contact_review,
+                    :contact_review_list,
                     :dialog_keys,
                     :dialog_messages,
                     :dialog_message_receipts,

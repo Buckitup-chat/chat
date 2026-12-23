@@ -11,7 +11,9 @@ defmodule Chat.Data.ReviewOriginGateTest do
   import Chat.Test.ReviewFixtures
   import Chat.Test.ReviewGateFixtures
 
+  alias Chat.Data.Review.OriginGate
   alias Chat.Data.Review.Validation
+  alias Chat.Data.Types.ReviewWriteTokenNonceHash
   alias Chat.Data.User
   alias Phoenix.Sync.Writer.Operation
 
@@ -157,6 +159,24 @@ defmodule Chat.Data.ReviewOriginGateTest do
 
       assert {:error, "token mismatch"} ==
                check_insert(ctx.author_hash, ctx.origin_hash, %{nonce: nonce})
+    end
+
+    # The link refused a token that still looks usable: someone else linked it in between
+    test "link_rejection of a token that still checks out says it is already used", ctx do
+      nonce = insert_bound_token(ctx.bot, ctx.origin_hash, ctx.author_hash)
+      nonce_hash = ReviewWriteTokenNonceHash.from_nonce(nonce)
+
+      assert OriginGate.link_rejection(nonce_hash, ctx.author_hash, ctx.origin_hash) ==
+               "token already used"
+    end
+
+    test "link_rejection words a mismatched token like the gate does", ctx do
+      other_card = "Other" |> User.generate_pq_identity() |> insert_user_card()
+      nonce = insert_bound_token(ctx.bot, ctx.origin_hash, other_card.user_hash)
+      nonce_hash = ReviewWriteTokenNonceHash.from_nonce(nonce)
+
+      assert OriginGate.link_rejection(nonce_hash, ctx.author_hash, ctx.origin_hash) ==
+               "token mismatch"
     end
   end
 end

@@ -109,6 +109,16 @@ defmodule Chat.ReviewBot.TokenBinderRefusalsTest do
       refute guest_vouch?(ctx, :file, ctx.reviewer_card.user_hash)
     end
 
+    test "binds without the contact review shapes, though it holds every review one", ctx do
+      for shape <- [:contact_review, :contact_review_list],
+          do: tombstone_vouches!(ctx.bot_hash, device_kind(shape))
+
+      nonce = create!(ctx, order_hash())
+
+      assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
+      refute guest_vouch?(ctx, :contact_review, ctx.reviewer_card.user_hash)
+    end
+
     test "with the gate on, passes on only what the owner's chain gives it", ctx do
       put_gate(:guarded, ctx.owner_card)
       tombstone_vouches!(ctx.bot_hash, device_kind(:user_storage))

@@ -36,7 +36,7 @@ defmodule Chat.ReviewBot.TokenBinderTest do
       assert %{user_hash: user_hash} = token(nonce)
       assert user_hash == ctx.reviewer_card.user_hash
       assert bind_vouch?(ctx, nonce, ctx.reviewer_card.user_hash)
-      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 12
+      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 14
     end
 
     test "vouches a guest's shapes: messages, vault, review list", ctx do
@@ -151,7 +151,7 @@ defmodule Chat.ReviewBot.TokenBinderTest do
 
       assert {:ok, ^nonce} = bind(ctx, nonce, ctx.reviewer)
       assert {:ok, _copy} = bind(ctx, create!(ctx), ctx.reviewer)
-      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 12
+      assert device_vouch_count(ctx, ctx.reviewer_card.user_hash) == 14
     end
   end
 

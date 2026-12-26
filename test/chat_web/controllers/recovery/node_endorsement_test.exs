@@ -4,8 +4,12 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase, async: false
 
+  import Chat.Test.ReadGateHelpers, only: [put_gate: 2]
   import Chat.Test.RecoveryNodeFixtures
+  import Chat.Test.RecoveryWitnessFixtures
 
+  alias Chat.DeviceId
+  alias Chat.Pq.KeyWitnessBot
   alias Chat.Recovery.Connectivity
   alias Custodian.Descriptor
   alias Custodian.Runner
@@ -13,7 +17,10 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
   setup :allow_node
 
   setup do
-    %{owner: create_owner()}
+    owner = create_owner()
+    vouch_for_witness(owner)
+
+    %{owner: owner}
   end
 
   test "the owner's endorsement, without a session, starts the node", %{conn: conn, owner: owner} do
@@ -67,6 +74,33 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
     conn |> post_endorsement(endorsement(owner, draft)) |> json_response(200)
     replay = conn |> post_endorsement(endorsement(owner, draft)) |> json_response(409)
     assert replay == %{"error" => "not_newer"}
+  end
+
+  test "the draft names the device and the KeyWitnessBot to vouch for", %{conn: conn} do
+    assert %{"device_id" => device_id, "key_witness_bot" => bot} = draft(conn)
+
+    assert device_id == DeviceId.id()
+    assert bot["user_hash"] == KeyWitnessBot.user_hash()
+    assert Base.decode64!(bot["sign_pkey"], padding: false) == KeyWitnessBot.sign_pkey()
+  end
+
+  for mode <- [:open, :guarded, :trust] do
+    test "in #{mode} an endorsement without the owner's vouches is refused, the stored one kept",
+         %{conn: conn, owner: owner} do
+      put_gate(unquote(mode), owner)
+      draft = conn |> draft() |> atomize()
+      conn |> post_endorsement(endorsement(owner, draft)) |> json_response(200)
+      stored = draft(conn)["current"]
+      newer = endorsement(owner, draft, %{issued_at: 1_791_200_001})
+
+      # One of the two is not enough
+      revoke_witness(owner, [:dialog_keys])
+
+      assert %{"error" => "witness_not_vouched"} ==
+               conn |> post_endorsement(newer) |> json_response(403)
+
+      assert stored == draft(conn)["current"]
+    end
   end
 
   test "a host that may not run a node says so", %{conn: conn} do

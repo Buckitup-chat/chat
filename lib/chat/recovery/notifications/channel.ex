@@ -1,12 +1,14 @@
 defmodule Chat.Recovery.Notifications.Channel do
   @moduledoc """
   A way to reach a subscription's owner, one module per `Subscription.kind`:
-  `Chat.Recovery.Notifications.Telegram` and `Chat.Recovery.Notifications.Webhook`.
+  `Chat.Recovery.Notifications.Telegram`, `Chat.Recovery.Notifications.Webhook`
+  and `Chat.Recovery.Notifications.Buckitup`.
 
   `Chat.Recovery.Notifications.Delivery` runs one pass per channel and asks the
   channel whether it can send, how much of a pass it may take, and to deliver.
   """
 
+  alias Chat.Recovery.Notifications.Buckitup
   alias Chat.Recovery.Notifications.Subscription
   alias Chat.Recovery.Notifications.Telegram
   alias Chat.Recovery.Notifications.Webhook
@@ -31,5 +33,5 @@ defmodule Chat.Recovery.Notifications.Channel do
 
   @doc "Every channel"
   @spec all() :: [module()]
-  def all, do: [Telegram, Webhook]
+  def all, do: [Telegram, Webhook, Buckitup]
 end

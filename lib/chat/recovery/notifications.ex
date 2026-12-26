@@ -4,9 +4,9 @@ defmodule Chat.Recovery.Notifications do
   (`pq_recovery_services` § External channels): subscribe, list, unsubscribe.
   The caller has already proven the wallet (`Chat.Recovery.OwnerProof`).
 
-  - `Subscription` — the schema; `Channel` — Telegram and webhook behind one
-    contract; `Delivery` — the passes that send alerts; `Telegram.Links` — the
-    only way a Telegram chat gets subscribed.
+  - `Subscription` — the schema; `Channel` — Telegram, webhook and BuckitUp
+    dialog behind one contract; `Delivery` — the passes that send alerts;
+    `Telegram.Links` — the only way a Telegram chat gets subscribed.
   - Subscriptions are not replicated: only the server where the owner made one
     sends it. They stay in the internal unit's Postgres (`repo/0`), whichever
     unit is the Default.
@@ -17,6 +17,8 @@ defmodule Chat.Recovery.Notifications do
 
   import Ecto.Query, only: [from: 2]
 
+  alias Chat.Data.Types.UserHash
+  alias Chat.Recovery.Notifications.Buckitup
   alias Chat.Recovery.Notifications.Subscription
   alias Chat.Recovery.Notifications.Telegram
   alias Chat.Recovery.Notifications.Webhook
@@ -25,30 +27,70 @@ defmodule Chat.Recovery.Notifications do
   @max_per_wallet 5
   @max_target 2048
 
-  @type refusal :: {:bad_request | :conflict | :not_found | :unauthorized, String.t()}
+  @type refusal ::
+          {:bad_request | :conflict | :not_found | :unauthorized | :witness_not_vouched,
+           String.t()}
+  @type created :: %{
+          required(:id) => String.t(),
+          required(:kind) => String.t(),
+          optional(:secret) => String.t()
+        }
 
   @doc """
-  Subscribes `wallet` to a webhook at `target` and returns its id and HMAC
-  secret, the only time the secret is shown. Telegram is refused here.
+  Subscribes `wallet` to a channel:
+  - `"webhook"` at the URL `target`: the answer has its HMAC secret, the only
+    time the secret is shown;
+  - `"buckitup"`, dialog messages to the account `target` (a `user_hash`), which
+    the caller has proven too. Refused while the KeyWitnessBot may not write here;
+  - `"telegram"` is refused, see `subscribe_chat/2`.
   """
-  @spec subscribe(String.t(), String.t(), String.t()) ::
-          {:ok, %{id: String.t(), kind: String.t(), secret: String.t()}} | {:error, refusal()}
+  @spec subscribe(String.t(), String.t(), String.t()) :: {:ok, created()} | {:error, refusal()}
   def subscribe(wallet, kind, target) do
-    with {:kind, "webhook"} <- {:kind, kind},
-         {:target, :ok} <- {:target, validate_target(target)} do
-      wallet
-      |> normalize_wallet()
-      |> insert_within_limit("webhook", target, Webhook.new_secret())
-    else
-      {:kind, "telegram"} ->
+    case kind do
+      "webhook" ->
+        subscribe_webhook(wallet, target)
+
+      "buckitup" ->
+        subscribe_account(wallet, target)
+
+      "telegram" ->
         {:error,
          {:bad_request, "a telegram subscription is made from the chat it delivers to, not here"}}
 
-      {:kind, _} ->
-        {:error, {:bad_request, "kind must be one of: telegram, webhook"}}
+      _ ->
+        {:error, {:bad_request, "kind must be one of: buckitup, telegram, webhook"}}
+    end
+  end
 
-      {:target, {:error, reason}} ->
+  defp subscribe_webhook(wallet, target) do
+    case validate_target(target) do
+      :ok ->
+        wallet
+        |> normalize_wallet()
+        |> insert_within_limit("webhook", target, Webhook.new_secret())
+
+      {:error, reason} ->
         {:error, {:bad_request, reason}}
+    end
+  end
+
+  defp subscribe_account(wallet, target) do
+    with {:account, {:ok, user_hash}} <- {:account, UserHash.cast(target)},
+         {:writes, true} <- {:writes, Buckitup.ready?()},
+         {:ok, created} <-
+           wallet |> normalize_wallet() |> insert_within_limit("buckitup", user_hash, nil) do
+      {:ok, Map.delete(created, :secret)}
+    else
+      {:account, :error} ->
+        {:error, {:bad_request, "target must be a user_hash"}}
+
+      {:writes, false} ->
+        {:error,
+         {:witness_not_vouched,
+          "the owner of this server has not vouched for its KeyWitnessBot to write dialogs"}}
+
+      error ->
+        error
     end
   end
 

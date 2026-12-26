@@ -14,4 +14,16 @@ defmodule Custodian.Id do
 
     "n_" <> Base.encode16(id, case: :lower)
   end
+
+  @doc """
+  Whether `id` has the form `from_pubkey/1` makes
+
+      iex> Custodian.Id.valid?("n_" <> String.duplicate("0a", 16))
+      true
+
+      iex> Custodian.Id.valid?("n_00")
+      false
+  """
+  @spec valid?(String.t()) :: boolean()
+  def valid?(id), do: id =~ ~r/\An_[0-9a-f]{32}\z/
 end

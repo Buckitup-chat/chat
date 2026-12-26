@@ -3,6 +3,8 @@ defmodule Custodian.IdTest do
 
   alias Custodian.Id
 
+  doctest Id
+
   @vectors "test/fixtures/recovery/node_key_vectors.json" |> File.read!() |> Jason.decode!()
   @public_key @vectors["public_key"] |> Base.decode16!(case: :lower)
 

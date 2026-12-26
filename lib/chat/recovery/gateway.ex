@@ -2,7 +2,8 @@ defmodule Chat.Recovery.Gateway do
   @moduledoc """
   Gateway to custodian nodes behind NAT (`pq_recovery_node_gateway`): a device
   opens a tunnel at `GET /recovery/tunnel` and the gateway keeps it in
-  `Chat.Recovery.Gateway.Tunnels`.
+  `Chat.Recovery.Gateway.Tunnels`; clients reach the node at
+  `/recovery/via/:node_id/*` (`Chat.Recovery.Gateway.Forwarding`).
 
   Runs while `RECOVERY_GATEWAY` is `vouched` or `open`, as a service of the
   connectivity switch. Tunnels live in memory only: nothing about them is
@@ -19,6 +20,10 @@ defmodule Chat.Recovery.Gateway do
   | `:max_per_address` | 10 tunnels per client address (`address_key/1`), proven or not |
   | `:max_unproven` | 100 tunnels of nodes whose operator is not proven |
   | `:max_per_operator` | 5 tunnels per proven operator |
+  | `:max_requests_per_node` | 60 forwarded requests per node per minute |
+  | `:max_requests_per_address` | 30 forwarded requests per client address per minute |
+  | `:max_body` | 64 KiB of a forwarded request's body |
+  | `:answer_timeout` | 20 s for the device to answer a forwarded request |
 
   The host is resolved once, at start: a config that names none fails the
   gateway service instead of every upgrade.
@@ -27,12 +32,16 @@ defmodule Chat.Recovery.Gateway do
   use Supervisor
 
   alias Chat.Recovery.Config
+  alias Chat.Recovery.Gateway.RateLimiter
   alias Chat.Recovery.Gateway.Tunnels
 
   @default_idle_timeout :timer.seconds(60)
   @default_registration_timeout :timer.seconds(10)
+  @default_answer_timeout :timer.seconds(20)
+  @default_max_body 64 * 1024
   @host_key {__MODULE__, :host}
   @limits [:max_total, :max_per_address, :max_unproven, :max_per_operator]
+  @request_limits [:max_requests_per_node, :max_requests_per_address]
 
   @doc """
   The gateway as a service of the connectivity switch: an entry of
@@ -46,9 +55,11 @@ defmodule Chat.Recovery.Gateway do
   def init(opts) do
     :persistent_term.put(@host_key, config(:host) || endpoint_host(ChatWeb.Endpoint.struct_url()))
 
-    limits = :chat |> Application.get_env(__MODULE__, []) |> Keyword.take(@limits)
+    config = Application.get_env(:chat, __MODULE__, [])
+    limits = config |> Keyword.take(@limits) |> Keyword.merge(Keyword.take(opts, @limits))
+    request_limits = config |> Keyword.merge(opts) |> Keyword.take(@request_limits)
 
-    Supervisor.init([{Tunnels, Keyword.merge(limits, opts)}], strategy: :one_for_one)
+    Supervisor.init([{Tunnels, limits}, {RateLimiter, request_limits}], strategy: :one_for_one)
   end
 
   @doc "Whether tunnels are taken now"
@@ -108,6 +119,12 @@ defmodule Chat.Recovery.Gateway do
 
   @doc "How long a socket may take to register before it is closed"
   def registration_timeout, do: config(:registration_timeout) || @default_registration_timeout
+
+  @doc "How long a forwarded request waits for the device's answer"
+  def answer_timeout, do: config(:answer_timeout) || @default_answer_timeout
+
+  @doc "The largest body of a forwarded request, in bytes"
+  def max_body, do: config(:max_body) || @default_max_body
 
   @doc "Whom the gateway takes tunnels from: `:open` or `:vouched`"
   def policy, do: Config.gateway()

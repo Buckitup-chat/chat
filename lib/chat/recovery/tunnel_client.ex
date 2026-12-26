@@ -6,7 +6,7 @@ defmodule Chat.Recovery.TunnelClient do
 
   It connects to the gateway's `/recovery/tunnel`, answers the challenge with
   the descriptor and the node key's proof, then serves each forwarded request
-  through `Custodian.call/2` (`Chat.Recovery.TunnelClient.Frames`), each in a
+  through `Chat.Recovery.Node.call/2` (`Chat.Recovery.TunnelClient.Frames`), each in a
   task of its own, so a slow call holds up neither pings nor other requests.
   While the tasks supervisor is full, a request is answered `429` at once.
 

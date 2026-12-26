@@ -9,6 +9,7 @@ defmodule Chat.Recovery.TunnelClient.State do
   """
 
   alias Chat.Recovery.Gateway
+  alias Chat.Recovery.Node
   alias Chat.Recovery.TunnelClient.Frames
   alias Chat.Recovery.TunnelClient.Socket
   alias Custodian.KeyStore
@@ -19,8 +20,8 @@ defmodule Chat.Recovery.TunnelClient.State do
   @enforce_keys [:url, :registry, :tasks, :descriptor, :host, :path, :dial, :seen_at]
   defstruct @enforce_keys ++
               [
-                call: &Custodian.call/2,
-                sign: &KeyStore.AdminDb.sign/1,
+                call: &Node.call/2,
+                sign: &KeyStore.sign/1,
                 ping_every: :timer.seconds(25),
                 idle_timeout: :timer.seconds(60),
                 retry_after: :timer.seconds(1),

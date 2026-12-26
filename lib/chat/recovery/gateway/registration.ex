@@ -22,6 +22,7 @@ defmodule Chat.Recovery.Gateway.Registration do
   `unknown_operator`, `not_vouched`.
   """
 
+  alias Chat.Data.User
   alias Chat.Recovery.Gateway
   alias Chat.Recovery.Gateway.Gating
   alias Custodian.Descriptor
@@ -78,7 +79,7 @@ defmodule Chat.Recovery.Gateway.Registration do
   end
 
   defp verify(descriptor) do
-    case Descriptor.verify(descriptor) do
+    case Descriptor.verify(descriptor, &operator_key/1) do
       {:ok, _verification} = ok ->
         ok
 
@@ -90,7 +91,11 @@ defmodule Chat.Recovery.Gateway.Registration do
     end
   end
 
-  # `Descriptor.verify/1` has checked the form of every field read here
+  defp operator_key(user_hash) do
+    with %{sign_pkey: sign_pkey} <- User.get_card(user_hash), do: sign_pkey
+  end
+
+  # `Descriptor.verify/2` has checked the form of every field read here
   defp node_info(
          %{"id" => id, "operator" => operator, "node_pubkey" => "0x" <> pubkey},
          verification

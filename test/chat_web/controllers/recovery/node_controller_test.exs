@@ -4,14 +4,13 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase, async: false
 
-  import Chat.Test.RecoveryDepositFixtures,
+  import Custodian.Test.DepositFixtures,
     only: [deposit_request: 2, deposit_request: 4, stub_secret: 1]
 
   import Chat.Test.RecoveryNodeFixtures
-  import Chat.Test.RecoveryReleaseFixtures
+  import Custodian.Test.ReleaseFixtures
   import Support.Rewire
 
-  alias Chat.Test.RecoveryChain
   alias ChatSupport.Mocks.Custodian.RaisingHoldingsMock
   alias ChatSupport.Mocks.Custodian.RaisingStoreMock
   alias Custodian.KeyStore
@@ -25,12 +24,19 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   rewire(Custodian.Release, [{Custodian.Holdings, RaisingHoldingsMock}, as: HoldingsDownRelease])
 
   defmodule StoreDownMock do
-    def call(:release, args), do: StoreDownRelease.release(args, KeyStore.AdminDb.id(), [])
+    def call(:release, args), do: StoreDownRelease.release(args, KeyStore.id(), [])
     def call(:holding, args), do: HoldingsDownRelease.holding(args, [])
   end
 
-  rewire(ChatWeb.Recovery.NodeController, [{Custodian, OfflineMock}, as: OfflineNodeController])
-  rewire(ChatWeb.Recovery.NodeController, [{Custodian, StoreDownMock}, as: StoreDownController])
+  rewire(ChatWeb.Recovery.NodeController, [
+    {Chat.Recovery.Node, OfflineMock},
+    as: OfflineNodeController
+  ])
+
+  rewire(ChatWeb.Recovery.NodeController, [
+    {Chat.Recovery.Node, StoreDownMock},
+    as: StoreDownController
+  ])
 
   @node_routes [
     {:get, "/recovery/node/health"},
@@ -59,7 +65,7 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   end
 
   test "a store that raises answers 503 store_unavailable, not 500", %{conn: conn} do
-    KeyStore.AdminDb.load_or_create()
+    KeyStore.load_or_create()
     id = secret_id()
     unavailable = %{"error" => "not_running", "reason" => "store_unavailable"}
 
@@ -73,8 +79,7 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
 
   describe "with the node running" do
     setup do
-      Application.put_env(:chat, Custodian.Chain, rpc_opts: RecoveryChain.rpc_opts())
-      on_exit(fn -> Application.delete_env(:chat, Custodian.Chain) end)
+      stub_node_chain()
       start_supervised!(Custodian.Supervisor)
       await_node()
       :ok

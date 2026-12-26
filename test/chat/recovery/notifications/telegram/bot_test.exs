@@ -6,7 +6,7 @@ defmodule Chat.Recovery.Notifications.Telegram.BotTest do
 
   import Chat.Test.RecoveryNotificationFixtures
   import Chat.Test.RecoveryReadApiFixtures, only: [configure_chain: 1]
-  import Chat.Test.RecoveryReleaseFixtures, only: [wallet: 0]
+  import Custodian.Test.ReleaseFixtures, only: [wallet: 0]
   import Support.RetryHelper, only: [retry_until: 2]
 
   alias Chat.Recovery.Notifications

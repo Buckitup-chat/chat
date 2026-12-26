@@ -9,7 +9,7 @@ defmodule Chat.Recovery.Notifications.StorageTest do
   use Chat.Test.PgPairCase, mode: :sandbox, async: false
 
   import Chat.Test.RecoveryNotificationFixtures
-  import Chat.Test.RecoveryReleaseFixtures, only: [wallet: 0]
+  import Custodian.Test.ReleaseFixtures, only: [wallet: 0]
 
   alias Chat.Recovery.Notifications
   alias Chat.Recovery.Notifications.Delivery.SentLog

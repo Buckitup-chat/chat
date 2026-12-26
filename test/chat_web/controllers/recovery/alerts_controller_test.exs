@@ -6,7 +6,7 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
 
   import Chat.Test.RecoveryAlertFixtures
   import Chat.Test.RecoveryReadApiFixtures, only: [configure_chain: 0]
-  import Chat.Test.RecoveryReleaseFixtures, only: [wallet: 0, personal_sign: 2]
+  import Custodian.Test.ReleaseFixtures, only: [wallet: 0, personal_sign: 2]
 
   alias Chat.Recovery.Indexer.IndexedEvent
   alias Chat.Recovery.OwnerProof

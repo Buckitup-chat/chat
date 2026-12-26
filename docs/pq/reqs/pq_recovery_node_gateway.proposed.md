@@ -167,7 +167,11 @@ device  → gateway  {req_id, status, body}
   either side. NAT mappings and proxies drop idle connections, and a closed
   tunnel must be noticed before a client is.
 - **Reconnects back off**: exponential from 1 s up to 5 min, with jitter, and
-  each attempt registers again from step 1.
+  each attempt registers again from step 1. The backoff starts over once a
+  registered tunnel has stayed up for 5 min. A registration not accepted in
+  15 s counts as a failed attempt.
+- The device serves at most 16 forwarded requests at once, over all its
+  tunnels; one more is answered `429` with `busy`.
 - Gateways are independent. Each tunnel reconnects on its own; one gateway
   down leaves the others serving.
 
@@ -176,9 +180,9 @@ device  → gateway  {req_id, status, body}
 The tunnels run under the same switch as the node
 (`pq_recovery_services` § On a device: started by connectivity): opened when
 the device comes online and its node runs, closed when it goes offline. There
-is one tunnel process per gateway in `urls`, under the same
-`DynamicSupervisor`. A new endorsement re-reads `urls` and opens or closes
-tunnels to match.
+is one tunnel process per gateway in `urls`, all in one service of the switch
+under the node's condition. A new endorsement re-reads `urls` and opens or
+closes tunnels to match; a tunnel that stays sends the newer descriptor.
 
 For a device whose `urls` are all gateway URLs, the node is reachable only
 while at least one tunnel is registered. The owner's Custodian screen shows
@@ -296,7 +300,9 @@ URL today.
   `req_id`.
 - **Tunnel client:** one process per gateway on top of `mint_web_socket`
   (already in `mix.lock` through `slipstream`), supervised under the
-  connectivity switch.
+  connectivity switch. A forwarded request is served as the node's own route
+  would serve it, with the same statuses; a path that is not a public node
+  route answers `404` on the device too, whatever the gateway sent.
 - **The tunnel tables are in memory.** Nothing about tunnels is stored or
   synced. A gateway restart drops the tunnels, and the devices re-register.
 

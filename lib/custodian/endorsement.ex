@@ -129,6 +129,15 @@ defmodule Custodian.Endorsement do
     |> Map.merge(node)
   end
 
+  @doc "The node's descriptor once an endorsement is in force, `nil` before"
+  @spec signed_descriptor() :: map() | nil
+  def signed_descriptor do
+    case descriptor() do
+      {:ok, %{node_sig: "0x" <> _} = descriptor} -> descriptor
+      _ -> nil
+    end
+  end
+
   defp identity do
     if allowed?() do
       KeyStore.AdminDb.load_or_create()

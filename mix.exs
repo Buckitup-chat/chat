@@ -107,6 +107,8 @@ defmodule Chat.MixProject do
         {:uuidv7, "~> 0.2"},
         {:ip, "~> 2.0"},
         {:slipstream, "~> 1.1"},
+        {:mint, "~> 1.9"},
+        {:mint_web_socket, "~> 1.0"},
         {:onvif, github: "sergey-lukianov/onvif"},
         {:keyx, "~> 0.4.1"},
         {:combinatorics, "~> 0.1.0"},

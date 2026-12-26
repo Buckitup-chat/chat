@@ -3,6 +3,8 @@ defmodule Custodian.NodeUrlTest do
 
   alias Custodian.NodeUrl
 
+  doctest NodeUrl, only: [gateway?: 1]
+
   @id "n_c280c859d50f88e0ae61b80b84122e46"
   @other_id "n_00000000000000000000000000000000"
 

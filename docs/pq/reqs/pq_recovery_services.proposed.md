@@ -347,7 +347,8 @@ signed bytes carry a format line (`buckitup/recovery-node/v1`), so adding the
 code fields is a new format, not a change of this one.
 
 **Nothing opted in, nothing runs.** A node starts only once its owner has
-endorsed it (§ The owner's endorsement). A fresh device, or one whose owner
+endorsed it and vouched for the server's KeyWitnessBot (§ The owner's
+endorsement). A fresh device, or one whose owner
 never opted in, starts no node. The share store carries a format version; a
 newer node migrates it forward only, and an older one refuses a store newer
 than it knows.
@@ -360,13 +361,17 @@ that key. The endorsement goes over HTTP:
 
 ```
 1. GET  /recovery/node/endorsement/draft
-        → {id, chain, contract, node_pubkey, url_candidates, current}
+        → {id, chain, contract, node_pubkey, url_candidates, current,
+           device_id, key_witness_bot: {user_hash, sign_pkey}}
 2. the owner picks the urls (direct, gateways) and confirms
-3. the client builds the signed bytes itself and signs them with ML-DSA-87
-4. POST /recovery/node/endorsement
+3. the client builds the signed bytes itself and signs them with ML-DSA-87,
+   and signs the vouches for the KeyWitnessBot
+4. POST /electric/v1/ingest, the vouches
+5. POST /recovery/node/endorsement
         {operator, urls, issued_at, operator_sig}
-5. the node checks, stores, and starts serving if it was not
-6. GET  /recovery/node/info → the descriptor with both signatures
+6. chat checks the vouches; the node checks, stores, and starts serving if it
+   was not
+7. GET  /recovery/node/info → the descriptor with both signatures
 ```
 
 - **The client builds the bytes.** It builds the signed bytes (§ Choosing
@@ -390,6 +395,25 @@ that key. The endorsement goes over HTTP:
 
   Anything else is refused and changes nothing. A replayed endorsement is
   never newer than the stored one.
+- **The owner vouches for the KeyWitnessBot.** A node holds key shares, so its
+  server must be able to alert their owners (§ KeyWitnessBot). The owner signs
+  two vouch tokens for the bot, `device.<device_id>.storage.write.dialog_keys`
+  and `device.<device_id>.storage.write.dialog_messages`, and nothing wider.
+  They are sent first: `vouch_token` ingest is never chain-gated.
+  - Without a live vouch from the owner for both, the endorsement is refused
+    as `witness_not_vouched` and changes nothing. A wider vouch from the owner
+    that covers both counts.
+  - It is required in every access mode, `open` included: a switch to
+    `guarded` or `trust` must not silence the alerts.
+  - It is a condition of running, not only of endorsing. Revoking it opts the
+    node out, as a change of owner does: the node and its tunnels stop, it
+    takes no deposits and **releases no shares**, even during a recovery. The
+    key, shares and endorsement stay, and a new vouch starts it again. A node
+    endorsed before this rule stays down until its owner vouches.
+  - Chat checks it (`Chat.Recovery.Node`); `apps/custodian` knows nothing of
+    vouches. In the own-process mode chat does not forward an endorsement, a
+    deposit or a release without the vouch and answers for the node. It cannot
+    stop the node's process, which is reachable only on localhost.
 - **Only the device owner is the operator.** An endorsement by any other
   account is refused. On our servers, the owner is the account of our set
   that owns the server, and it endorses through the same screen.
@@ -420,7 +444,8 @@ the clock, the connectivity); chat does so in
 Controllers call `Chat.Recovery.Node.call/2`, which in the chat-VM mode is a function
 call and in the own-process mode an HTTP call to the node's localhost
 listener (§ Two ways to run). With no node running, it answers `503` for
-deposits and releases, and `/info` says why: not endorsed, offline, or a share
+deposits and releases, and `/info` says why: not endorsed, the KeyWitnessBot
+not vouched for (`witness_not_vouched`), offline, or a share
 store this version cannot use (`store_unusable`: another format, or shares made
 for a key the node no longer has). A running node
 answers `503` too when it cannot answer now: the chain does not answer
@@ -646,9 +671,9 @@ none of them. The read API stays up regardless.
   starts or stops children under a `DynamicSupervisor`: at most one indexer
   with its notifications, at most one node, and one tunnel per gateway in
   the node's `urls` (`pq_recovery_node_gateway` § On the device). The node
-  and its tunnels need a stored endorsement as well: online without one
-  starts no node, and an endorsement stored while offline takes effect once
-  online.
+  and its tunnels need a stored endorsement and the owner's vouch for the
+  KeyWitnessBot as well: online without either starts no node, and an
+  endorsement stored while offline takes effect once online.
 - **The RPC can fail while the interface is up.** Being online only means
   the device may try. An RPC error backs the indexer off (exponential, up
   to a few minutes), and the node answers `503` for deposits and releases
@@ -806,6 +831,11 @@ from the server's KeyWitnessBot to the owner's `user_hash`.
 - **Enrolment** binds the two halves of the owner. The wallet signs the
   subscription, as for any subscription. The chat identity makes the request,
   by the ingest PoP. The pair is stored with the subscription.
+- **Refused if the bot cannot write.** Notifications also run on servers with
+  no node, where nobody may have vouched for the bot. If `Chat.Pq.WriteGate`
+  would refuse its rows, enrolment is refused as `witness_not_vouched`. If it
+  starts refusing later, deliveries wait with their attempts unspent, as
+  Telegram's do without a token.
 - **One sender, as for any subscription.** The message is an ordinary signed
   dialog row, and dialog sync carries it everywhere as one message.
 - **One message for owner and thief.** The server cannot tell who started a
@@ -830,8 +860,12 @@ either.
   PostgreSQL after migrations as the SyncBot card is: a direct write that keeps
   the newer `owner_timestamp` and never triggers `OwnerBootstrap`. Cards are
   read-exempt, so it reaches the owner's devices through sync.
-- **No access.** No vouch tokens are issued to it, `SyncBotCardPusher` never
-  pushes it, and it opens no read session anywhere.
+- **Write access to dialogs on its own device only.** It passes the write gate
+  like any user, with no exemption: in `guarded` and `trust` it needs the
+  owner's vouches for `dialog_keys` and `dialog_messages`, given with the
+  node's endorsement (§ The owner's endorsement). It needs none on other
+  devices, because synced rows do not pass the write gate.
+  `SyncBotCardPusher` never pushes it, and it opens no read session anywhere.
 - **Discovery.** `GET /electric/v1/device_identity` adds `key_witness_bot`
   with its `user_hash` and `sign_pkey`. The client takes a message as this
   server's alert by that `user_hash`, never by the card's name: anyone can
@@ -921,6 +955,10 @@ avoids.
     endorsement is accepted without a session;
   - no node starts without an endorsement; deposits and releases answer
     `503`;
+  - an endorsement without the owner's vouches for the KeyWitnessBot is refused
+    in every access mode; revoking one stops the node and a new one starts it;
+  - in `guarded` and `trust` the vouched KeyWitnessBot's alert is stored, and
+    its write to any other gated shape is refused;
   - `/recovery/node/info` verifies under the node key and the operator's card, and a node
     serving another contract is not offered;
   - `GET /recovery/node/shares/:id` reports a wiped node as not holding;

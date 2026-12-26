@@ -2,6 +2,7 @@ defmodule ChatWeb.ElectricControllerFileTest do
   use ChatWeb.ConnCase, async: true
   use ChatWeb.DataCase
 
+  import Chat.Test.ElectricIngestFixtures, only: [user_card_modified: 1, user_card_payload: 1]
   import Chat.Test.ElectricIngestHelpers, only: [post_ingest: 3, to_base64: 1]
 
   alias Chat.Data.File, as: FileData
@@ -76,6 +77,22 @@ defmodule ChatWeb.ElectricControllerFileTest do
       assert Repo.get_by(UploadChunk, file_id: file_id, chunk_index: 0) == nil
     end
 
+    test "two file inserts in one request both apply", %{conn: conn} = ctx do
+      files =
+        for _ <- 1..2 do
+          file_id = FileId.generate()
+          {chunk, _} = build_signed_chunk(ctx.identity, ctx.user_hash, file_id, 0)
+          store_chunk(chunk)
+          build_signed_file(ctx.identity, ctx.user_hash, file_id, [chunk])
+        end
+
+      file_conn = post_ingest(conn, file_insert_payload(files), ctx.identity.sign_skey)
+
+      assert file_conn.status == 200, file_conn.resp_body
+      assert Enum.all?(files, &Repo.get(FileSchema, &1.file_id))
+      refute Enum.any?(files, &Repo.get_by(UploadChunk, file_id: &1.file_id, chunk_index: 0))
+    end
+
     test "insert without PoP returns 401", %{conn: conn, identity: identity, user_hash: user_hash} do
       file = build_signed_file(identity, user_hash, FileId.generate(), [])
       payload = file_insert_payload(file)
@@ -128,25 +145,25 @@ defmodule ChatWeb.ElectricControllerFileTest do
       file
     end
 
-    defp file_insert_payload(file) do
+    defp file_insert_payload(files) do
+      %{"mutations" => files |> List.wrap() |> Enum.map(&file_insert_mutation/1)}
+    end
+
+    defp file_insert_mutation(file) do
       %{
-        "mutations" => [
-          %{
-            "type" => "insert",
-            "modified" => %{
-              "file_id" => file.file_id,
-              "uploader_hash" => file.uploader_hash,
-              "total_size" => file.total_size,
-              "chunk_size" => file.chunk_size,
-              "chunk_count" => file.chunk_count,
-              "chunk_sign_hashes" => Enum.map(file.chunk_sign_hashes, &to_base64/1),
-              "owner_timestamp" => file.owner_timestamp,
-              "deleted_flag" => file.deleted_flag,
-              "sign_b64" => to_base64(file.sign_b64)
-            },
-            "syncMetadata" => %{"relation" => "files"}
-          }
-        ]
+        "type" => "insert",
+        "modified" => %{
+          "file_id" => file.file_id,
+          "uploader_hash" => file.uploader_hash,
+          "total_size" => file.total_size,
+          "chunk_size" => file.chunk_size,
+          "chunk_count" => file.chunk_count,
+          "chunk_sign_hashes" => Enum.map(file.chunk_sign_hashes, &to_base64/1),
+          "owner_timestamp" => file.owner_timestamp,
+          "deleted_flag" => file.deleted_flag,
+          "sign_b64" => to_base64(file.sign_b64)
+        },
+        "syncMetadata" => %{"relation" => "files"}
       }
     end
 
@@ -262,28 +279,7 @@ defmodule ChatWeb.ElectricControllerFileTest do
   end
 
   defp insert_card(conn, card, sign_skey) do
-    payload = %{
-      "mutations" => [
-        %{
-          "type" => "insert",
-          "modified" => %{
-            "user_hash" => card.user_hash,
-            "sign_pkey" => to_base64(card.sign_pkey),
-            "contact_pkey" => to_base64(card.contact_pkey),
-            "contact_cert" => to_base64(card.contact_cert),
-            "crypt_pkey" => to_base64(card.crypt_pkey),
-            "crypt_cert" => to_base64(card.crypt_cert),
-            "name" => card.name,
-            "deleted_flag" => card.deleted_flag,
-            "owner_timestamp" => card.owner_timestamp,
-            "sign_b64" => to_base64(card.sign_b64)
-          },
-          "syncMetadata" => %{"relation" => "user_cards"}
-        }
-      ]
-    }
-
-    result = post_ingest(conn, payload, sign_skey)
+    result = post_ingest(conn, user_card_payload(user_card_modified(card)), sign_skey)
     assert result.status == 200, result.resp_body
     result
   end

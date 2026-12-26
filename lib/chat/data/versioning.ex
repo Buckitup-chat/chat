@@ -30,6 +30,7 @@ defmodule Chat.Data.Versioning do
   """
 
   alias Chat.Data.Versioning
+  alias Phoenix.Sync.Writer
 
   def compare_timestamps(changeset, existing, new_record) do
     if new_record.owner_timestamp > existing.owner_timestamp do
@@ -196,26 +197,30 @@ defmodule Chat.Data.Versioning do
         end
       end
 
-      def pre_apply_versioning(multi, changeset, _context) do
+      # One ingest request runs every mutation in a single Multi, so step names
+      # are scoped to the Writer operation: several rows, or several revisions
+      # of one row, in one request must not collide.
+      def pre_apply_versioning(multi, changeset, context) do
         cond do
           changeset.valid? ->
-            versioning_archive_if_newer(multi, changeset)
+            versioning_archive_if_newer(multi, changeset, context)
 
           Versioning.timestamp_not_newer?(changeset) ->
-            versioning_archive_old(multi, changeset)
+            versioning_archive_old(multi, changeset, context)
 
           true ->
             multi
         end
       end
 
-      defp versioning_archive_if_newer(multi, changeset) do
+      defp versioning_archive_if_newer(multi, changeset, context) do
         case Ecto.Changeset.apply_action(changeset, changeset.action || :insert) do
           {:ok, record} ->
             existing = fetch_existing(changeset, record)
 
             if existing && record.owner_timestamp > existing.owner_timestamp do
-              archive_multi_insert(multi, :archive_existing, existing)
+              name = Writer.operation_name(context, :archive_existing)
+              archive_multi_insert(multi, name, existing)
             else
               multi
             end
@@ -225,10 +230,11 @@ defmodule Chat.Data.Versioning do
         end
       end
 
-      defp versioning_archive_old(multi, changeset) do
+      defp versioning_archive_old(multi, changeset, context) do
         case Ecto.Changeset.apply_action(%{changeset | action: :insert}, :insert) do
           {:ok, record} ->
-            archive_multi_insert(multi, :archive_old_version, record)
+            name = Writer.operation_name(context, :archive_old_version)
+            archive_multi_insert(multi, name, record)
 
           _ ->
             multi

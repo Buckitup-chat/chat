@@ -6,6 +6,8 @@ Links that lead a user to writing a review for a given origin.
 
 The origin identity generates a short URL (printable as QR, shareable via NFC/text/email) that, when opened, guides the visitor through identity creation (or import) and into writing a review for that specific origin. Tokens come in two modes: **order-linked** (one-time — once bound to a reviewer, it becomes a permanent redirect to that reviewer's review) and **reusable** (a standing invitation link that can bind many reviewers, each getting their own bound token copy).
 
+> **Reusable creation is disabled for now.** The server API `POST /r/api/token/create` no longer creates reusable tokens: `origin_order_hash` is required, and a request without it gets 400 `origin_order_hash is required`, checked before auth and the bot lookup. This guards the API only: a token row the bot writes with its own key through `/ingest` is not checked for an order hash. The reusable mode stays in the code: reusable roots created earlier still bind, one copy per reviewer.
+
 ---
 
 ## Token Lifecycle
@@ -216,7 +218,7 @@ review_write_tokens
 ├── sign_hash          — TEXT NOT NULL, prefix "rwt_"
 ```
 
-**`origin_order_hash`** — nullable. When set (prefix `org_ord_`), the token is order-linked and one-time. When null, the token is a reusable invitation link — binding creates a new bound token row instead of modifying this one. The orders table design is deferred — when present, the hash is an opaque client-generated identifier with no FK constraint.
+**`origin_order_hash`** — nullable. When set (prefix `org_ord_`), the token is order-linked and one-time. When null, the token is a reusable invitation link — binding creates a new bound token row instead of modifying this one. The API no longer creates these (see note at top). The orders table design is deferred — when present, the hash is an opaque client-generated identifier with no FK constraint.
 
 **`owner_timestamp`** — bot monotonic clock, same convention as `owner_timestamp` elsewhere. The bot owns these rows and GCs against its own timeline.
 
@@ -255,7 +257,7 @@ Indexes: `origin_hash` (list tokens per origin), `origin_order_hash` (lookup by 
 
 | Endpoint | Auth | Purpose |
 |----------|------|---------|
-| `POST /r/api/token/create` | AuthToken (origin → bot) | Create token (with or without order), returns nonce + URL |
+| `POST /r/api/token/create` | AuthToken (origin → bot) | Create token (`origin_order_hash` required, 400 if missing), returns nonce + URL |
 | `POST /r/api/token/bind` | Reviewer (PoP) | Bind user to token → bot issues vouches → redirect to review nonce page |
 | `POST /r/api/bot/start` | Origin (PoP) | Start the origin's bot on the server with its identity (see [Origin bot storage](#origin-bot-storage--origin_bots-table)) |
 
@@ -294,7 +296,7 @@ The existing frontend handles identity creation, review writing, and the full re
 
 1. Verify caller via AuthToken — a token encrypted by the origin for the bot (not PoP)
 2. Bot generates nonce (24 random bytes, URL-safe base64)
-3. Bot constructs token row — `nonce_hash = H(nonce)`, `nonce_enc_b64 = wrap_nonce(nonce)`, `origin_order_hash` optional (null = reusable invitation link) — and signs it
+3. Bot constructs token row — `nonce_hash = H(nonce)`, `nonce_enc_b64 = wrap_nonce(nonce)`, `origin_order_hash` required (400 if missing; see note at top) — and signs it
 4. Bot ingests via `POST /ingest` — server validates bot signature + live vouch
 5. Returns nonce + full URL (`https://<host>/r/<nonce>`) for QR generation — the only time the server hands out a new token's plaintext nonce
 
@@ -502,7 +504,7 @@ The `review_token_ttl_days` setting (also in `origin_settings`) controls the sof
 
 - [x] `review_write_tokens` migration (with nullable `origin_order_hash`, `parent_nonce`, integrity triad, `deleted_flag`) + Electric shape
 - [x] `ReviewWriteToken` Ecto schema
-- [x] `POST /r/api/token/create` — bot creates token (with or without order), returns nonce + URL
+- [x] `POST /r/api/token/create` — bot creates token (`origin_order_hash` required, 400 if missing), returns nonce + URL
 - [x] `POST /r/api/token/bind` — bind user with PoP, bot issues per-shape vouches, redirect to frontend
 - [x] `/r/:nonce` Phoenix route — token state check + redirect to frontend
 - [x] Bot-side GC: soft delete pending tokens at 1 week (`GarbageCollector` + `GcServer`)

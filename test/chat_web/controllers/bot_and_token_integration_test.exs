@@ -17,6 +17,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
     only: [put_gate: 2, open_read_session!: 4, with_bearer: 2]
 
   import Chat.Test.ReviewBotFixtures
+  import Chat.Test.TokenBinderHelpers, only: [order_hash: 0]
   import ChatWeb.LiveTestHelpers, only: [wait_until: 3]
 
   alias Chat.Challenge
@@ -67,16 +68,42 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
   describe "POST /r/api/token/create" do
     test "creates token with valid auth", ctx do
       start_bot!(ctx)
+      order_hash = order_hash()
 
       assert %{"nonce" => nonce, "url" => url} =
                ctx.conn
                |> put_req_header("authorization", "Bearer #{auth_token()}")
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx, order_hash))
                |> json_response(200)
 
       assert is_binary(nonce)
       assert url =~ "/r/#{nonce}"
+
+      assert %ReviewWriteToken{origin_order_hash: ^order_hash} =
+               Chat.Repo.get(ReviewWriteToken, ReviewWriteTokenNonceHash.from_nonce(nonce))
+    end
+
+    test "refuses a reusable token (no origin_order_hash) and writes nothing", ctx do
+      # a live bot, so a reusable root could be written if the check (it runs first) let one by
+      start_bot!(ctx)
+
+      bodies = [
+        Jason.encode!(%{"bot_hash" => ctx.bot_hash}),
+        create_body(ctx, nil),
+        create_body(ctx, "")
+      ]
+
+      for body <- bodies do
+        assert %{"error" => "origin_order_hash is required"} =
+                 ctx.conn
+                 |> put_req_header("authorization", "Bearer #{auth_token()}")
+                 |> put_req_header("content-type", "application/json")
+                 |> post("/r/api/token/create", body)
+                 |> json_response(400)
+      end
+
+      assert Chat.Repo.all(ReviewWriteToken) == []
     end
 
     test "rejects without auth header", ctx do
@@ -85,7 +112,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
       assert %{"error" => "Missing Authorization header"} =
                ctx.conn
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx))
                |> json_response(401)
     end
 
@@ -96,7 +123,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
                ctx.conn
                |> put_req_header("authorization", "Bearer wrong-token")
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx))
                |> json_response(403)
     end
 
@@ -105,7 +132,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
                ctx.conn
                |> put_req_header("authorization", "Bearer #{auth_token()}")
                |> put_req_header("content-type", "application/json")
-               |> post("/r/api/token/create", Jason.encode!(%{"bot_hash" => ctx.bot_hash}))
+               |> post("/r/api/token/create", create_body(ctx))
                |> json_response(404)
     end
   end
@@ -113,7 +140,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
   describe "POST /r/api/token/bind" do
     test "binds reviewer to reusable token and issues vouches", ctx do
       start_bot!(ctx)
-      parent_nonce = create_token!(ctx)
+      parent_nonce = create_reusable_root!(ctx)
 
       {challenge_id, challenge} = Challenge.store()
       signature = challenge |> EnigmaPq.sign(ctx.reviewer.sign_skey) |> b64()
@@ -187,7 +214,8 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
     test "no /shapes response and no stored row holds a plaintext nonce", ctx do
       start_bot!(ctx)
       put_gate(:open, ctx.owner_card)
-      parent_nonce = create_token!(ctx)
+      # A reusable root: binding it writes a copy with a nonce of its own
+      parent_nonce = create_reusable_root!(ctx)
       bound_nonce = bind_token!(ctx, parent_nonce)
       nonces = [parent_nonce, bound_nonce]
 
@@ -251,4 +279,7 @@ defmodule ChatWeb.BotAndTokenIntegrationTest do
 
   defp get_shape(conn, table),
     do: get(conn, "/electric/v1/shapes", %{"table" => table, "offset" => "-1"})
+
+  defp create_body(ctx, order_hash \\ order_hash()),
+    do: Jason.encode!(%{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash})
 end

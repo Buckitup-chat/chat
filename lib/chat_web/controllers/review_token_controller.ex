@@ -28,6 +28,11 @@ defmodule ChatWeb.ReviewTokenController do
       url = "#{ChatWeb.Endpoint.url()}/r/#{nonce}"
       json(conn, %{nonce: nonce, url: url})
     else
+      {:error, :missing_origin_order_hash} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{error: "origin_order_hash is required"})
+
       {:error, :invalid_origin_order_hash} ->
         conn
         |> put_status(:bad_request)
@@ -61,14 +66,21 @@ defmodule ChatWeb.ReviewTokenController do
     end
   end
 
-  defp check_order_hash(nil), do: {:ok, nil}
-
+  # Reusable links (no or blank order hash) are not created for now, only single-use ones.
+  # Reusable roots created earlier still bind (`TokenBinder`).
   defp check_order_hash(hash) do
-    case OriginOrderHash.cast(hash) do
-      {:ok, normalized} -> {:ok, normalized}
+    with false <- blank?(hash),
+         {:ok, normalized} <- OriginOrderHash.cast(hash) do
+      {:ok, normalized}
+    else
+      true -> {:error, :missing_origin_order_hash}
       :error -> {:error, :invalid_origin_order_hash}
     end
   end
+
+  defp blank?(nil), do: true
+  defp blank?(hash) when is_binary(hash), do: String.trim(hash) == ""
+  defp blank?(_hash), do: false
 
   defp extract_bearer(conn) do
     case get_req_header(conn, "authorization") do

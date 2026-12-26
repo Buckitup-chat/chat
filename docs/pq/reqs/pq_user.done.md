@@ -44,7 +44,7 @@ Secret keys never leave the Frontend. If the server is compromised, it holds no 
 | HMAC (reaction MAC) | HMAC-SHA3-512 | RFC 2104 | `EnigmaPq.hmac_sha3_512/2` |
 | Secret sharing | Shamir's Secret Sharing | — | `Enigma.hide_secret_in_shares/3` (KeyX) |
 
-All PQ primitives live in [`lib/enigma_pq/enigma_pq.ex`](../../lib/enigma_pq/enigma_pq.ex). Classical primitives remain in [`lib/enigma.ex`](../../lib/enigma.ex).
+All PQ primitives live in [`apps/enigma/lib/enigma_pq.ex`](../../../apps/enigma/lib/enigma_pq.ex). Classical primitives remain in [`apps/enigma/lib/enigma.ex`](../../../apps/enigma/lib/enigma.ex).
 
 ### Certificate format
 
@@ -82,7 +82,7 @@ Derived values:
 
 Secret keys (`sign_skey`, `crypt_skey`, `contact_skey`) are stored in the User Identity on the Frontend only and never sent to the server.
 
-See [`EnigmaPq.generate_identity/0`](../../lib/enigma_pq/enigma_pq.ex#L31) for the server-side equivalent used in bots and tests.
+See [`EnigmaPq.generate_identity/0`](../../../apps/enigma/lib/enigma_pq.ex#L31) for the server-side equivalent used in bots and tests.
 
 ### User Card
 

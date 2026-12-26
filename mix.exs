@@ -75,6 +75,12 @@ defmodule Chat.MixProject do
       test_coverage: [tool: ExCoveralls],
       dialyzer: [
         plt_add_apps: [:ex_unit],
+        # The apps/ libraries are analyzed with chat, as its own code
+        paths:
+          Enum.map(
+            ~w|chat enigma recovery_core|,
+            &Path.join([Mix.Project.build_path(), "lib", &1, "ebin"])
+          ),
         plt_core_path: "priv/plts",
         plt_local_path: "priv/plts"
       ],
@@ -158,6 +164,8 @@ defmodule Chat.MixProject do
          override: true},
 
         # Internal
+        {:enigma, path: "apps/enigma"},
+        {:recovery_core, path: "apps/recovery_core"},
         {:toolbox, github: "Buckitup-chat/toolbox"}
       ]
   end

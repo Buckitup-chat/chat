@@ -19,15 +19,15 @@ defmodule Chat.Recovery.ReadApi do
   alias Chat.Db
   alias Chat.Recovery.Alerts
   alias Chat.Recovery.Config
-  alias Chat.Recovery.Eth.Abi
-  alias Chat.Recovery.Eth.Revert
-  alias Chat.Recovery.Eth.Rpc
   alias Chat.Recovery.Indexer
   alias Chat.Recovery.Indexer.Store
   alias Chat.Recovery.ReadApi.Events
   alias Chat.Recovery.ReadApi.Secret
   alias Chat.Recovery.ReadApi.View
   alias Chat.TimeKeeper
+  alias RecoveryCore.Eth.Abi
+  alias RecoveryCore.Eth.Revert
+  alias RecoveryCore.Eth.Rpc
 
   @max_events 500
   @default_events 100

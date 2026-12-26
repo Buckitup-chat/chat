@@ -6,9 +6,9 @@ defmodule Chat.Recovery.Indexer.Reader do
 
   use Toolbox.OriginLog
 
-  alias Chat.Recovery.Eth.Abi
-  alias Chat.Recovery.Eth.Rpc
   alias Chat.Recovery.Indexer.Store
+  alias RecoveryCore.Eth.Abi
+  alias RecoveryCore.Eth.Rpc
 
   # Both as in the TypeScript indexer. The newest blocks may still be replaced,
   # and an RPC node may know the head before it has the logs up to it.

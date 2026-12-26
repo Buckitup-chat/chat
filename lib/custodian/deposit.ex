@@ -35,13 +35,13 @@ defmodule Custodian.Deposit do
 
   use Toolbox.OriginLog
 
-  alias Chat.Recovery.Eth.Abi
-  alias Chat.Recovery.Eth.Personal
   alias Custodian.Chain
   alias Custodian.KeyStore
   alias Custodian.Request
   alias Custodian.Store
   alias Custodian.Store.Share
+  alias RecoveryCore.Eth.Abi
+  alias RecoveryCore.Eth.Personal
 
   # The plaintext share, as the TypeScript node caps it
   @max_share 8192

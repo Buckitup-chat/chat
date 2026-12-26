@@ -7,16 +7,16 @@ defmodule Chat.Test.RecoveryReleaseFixtures do
   `Chat.Test.RecoveryChain.rpc_opts/0` to what reads it.
   """
 
-  alias Chat.Recovery.Ecies
-  alias Chat.Recovery.Eth.Abi.Codec
-  alias Chat.Recovery.Eth.Abi.Definitions
-  alias Chat.Recovery.Eth.Personal
   alias Chat.Test.RecoveryChain
   alias Chat.Test.RecoveryNodeFixtures
   alias Chat.TimeKeeper
   alias Custodian.KeyStore
   alias Custodian.Release
   alias Custodian.Store
+  alias RecoveryCore.Ecies
+  alias RecoveryCore.Eth.Abi.Codec
+  alias RecoveryCore.Eth.Abi.Definitions
+  alias RecoveryCore.Eth.Personal
 
   @doc "A wallet: its Curvy key and lowercase address"
   def wallet do

@@ -10,13 +10,13 @@ defmodule Chat.Test.RecoveryDepositFixtures do
 
   import Chat.Test.RecoveryReleaseFixtures, only: [personal_sign: 2]
 
-  alias Chat.Recovery.Ecies
-  alias Chat.Recovery.Eth.Abi.Codec
-  alias Chat.Recovery.Eth.Abi.Definitions
   alias Chat.Test.RecoveryChain
   alias Chat.TimeKeeper
   alias Custodian.Deposit
   alias Custodian.KeyStore
+  alias RecoveryCore.Ecies
+  alias RecoveryCore.Eth.Abi.Codec
+  alias RecoveryCore.Eth.Abi.Definitions
 
   @head 1_000
 

@@ -10,18 +10,12 @@ defmodule Chat.Recovery.Notifications.Webhook.Address do
 
   import Bitwise, only: [&&&: 2, >>>: 2]
 
+  alias Chat.Turn.Cidr
+  alias Chat.Turn.PeerPolicy
+
   @type resolver :: (String.t() -> [:inet.ip_address()])
 
-  @private_v4 [
-    {{0, 0, 0, 0}, 8},
-    {{10, 0, 0, 0}, 8},
-    {{100, 64, 0, 0}, 10},
-    {{127, 0, 0, 0}, 8},
-    {{169, 254, 0, 0}, 16},
-    {{172, 16, 0, 0}, 12},
-    {{192, 168, 0, 0}, 16},
-    {{224, 0, 0, 0}, 3}
-  ]
+  @multicast_v4 {{224, 0, 0, 0}, 4}
 
   # IPv4-compatible (loopback `::1` included), NAT64, 6to4 and Teredo carry an
   # IPv4 address, private ranges included
@@ -95,18 +89,13 @@ defmodule Chat.Recovery.Notifications.Webhook.Address do
     do: private?({high >>> 8, high &&& 0xFF, low >>> 8, low &&& 0xFF})
 
   defp private?(address) do
-    ranges = if tuple_size(address) == 4, do: @private_v4, else: @private_v6
-    Enum.any?(ranges, fn {net, bits} -> in_net?(address, net, bits) end)
+    address
+    |> private_ranges()
+    |> Enum.any?(&Cidr.contains?(&1, address))
   end
 
-  defp in_net?(address, net, bits) do
-    size = if tuple_size(address) == 4, do: 8, else: 16
-    <<a::bitstring-size(^bits), _::bitstring>> = to_bits(address, size)
-    <<n::bitstring-size(^bits), _::bitstring>> = to_bits(net, size)
+  defp private_ranges(address) when tuple_size(address) == 4,
+    do: [@multicast_v4 | PeerPolicy.base_blacklist()]
 
-    a == n
-  end
-
-  defp to_bits(address, size),
-    do: for(part <- Tuple.to_list(address), into: <<>>, do: <<part::size(size)>>)
+  defp private_ranges(_address), do: @private_v6
 end

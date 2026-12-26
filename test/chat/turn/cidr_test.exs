@@ -3,6 +3,16 @@ defmodule Chat.Turn.CidrTest do
 
   alias Chat.Turn.Cidr
 
+  describe "contains?/2" do
+    test "judges IPv6 by its prefix, and never across versions" do
+      unique_local = {{0xFC00, 0, 0, 0, 0, 0, 0, 0}, 7}
+
+      assert Cidr.contains?(unique_local, {0xFD00, 0, 0, 0, 0, 0, 0, 1})
+      refute Cidr.contains?(unique_local, {0xFE00, 0, 0, 0, 0, 0, 0, 1})
+      refute Cidr.contains?(unique_local, {10, 0, 0, 1})
+    end
+  end
+
   describe "network/2" do
     test "clears host bits" do
       assert Cidr.network({10, 1, 2, 3}, 16) == {{10, 1, 0, 0}, 16}

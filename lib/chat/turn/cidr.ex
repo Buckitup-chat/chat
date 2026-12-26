@@ -12,8 +12,10 @@ defmodule Chat.Turn.Cidr do
   import Bitwise
 
   @type subnet :: {:inet.ip4_address(), 0..32}
+  @type subnet6 :: {:inet.ip6_address(), 0..128}
 
-  @spec contains?(subnet(), :inet.ip4_address()) :: boolean()
+  @doc "Whether `ip` is in `subnet`; never across IP versions"
+  @spec contains?(subnet() | subnet6(), :inet.ip_address()) :: boolean()
   def contains?(subnet, ip) do
     IP.Prefix.contains_address?(to_prefix(subnet), IP.Address.from_tuple!(ip))
   end

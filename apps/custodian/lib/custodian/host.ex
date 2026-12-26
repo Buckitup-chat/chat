@@ -12,8 +12,9 @@ defmodule Custodian.Host do
   - `key_store:` a `Custodian.KeyStore`;
   - `deployment:` a function that returns the `t:deployment/0` the node serves,
     or `nil` when this host may not run a node;
-  - `owner_key:` a function from a `user_hash` to the public signing key of the
-    host's owner, or `nil` when that user is not the owner.
+  - `owner:` a function that returns the `t:owner/0` of the host, or `nil` when
+    it has none. Without a `sign_pkey` the owner's key must come with the
+    endorsement, see `Custodian.Owner`.
 
   Optional:
   - `now:` the time in unix seconds, for hosts whose system clock may be off;
@@ -21,6 +22,7 @@ defmodule Custodian.Host do
   - `on_endorsed:` called after a new endorsement is stored;
   - `subscribe_migrations:` called in the node's process when it starts, to have
     `{:store_migrated, term}` sent to it once the migrations of its store ran.
+    Without it the node asks its store again until they have.
   """
 
   @type deployment :: %{
@@ -31,7 +33,9 @@ defmodule Custodian.Host do
           optional(:rpc_opts) => keyword()
         }
 
-  @required [:repo, :key_store, :deployment, :owner_key]
+  @type owner :: %{required(:user_hash) => String.t(), optional(:sign_pkey) => binary()}
+
+  @required [:repo, :key_store, :deployment, :owner]
 
   @doc "Puts the host's options, see the moduledoc. Raises on a missing or an unknown one."
   @spec setup(keyword()) :: :ok
@@ -49,7 +53,7 @@ defmodule Custodian.Host do
       now: fn -> System.os_time(:second) end,
       online?: fn -> true end,
       on_endorsed: fn -> :ok end,
-      subscribe_migrations: fn -> :ok end
+      subscribe_migrations: nil
     ]
   end
 
@@ -62,8 +66,8 @@ defmodule Custodian.Host do
   @spec deployment() :: deployment() | nil
   def deployment, do: get(:deployment).()
 
-  @spec owner_key(String.t()) :: binary() | nil
-  def owner_key(user_hash), do: get(:owner_key).(user_hash)
+  @spec owner() :: owner() | nil
+  def owner, do: get(:owner).()
 
   @doc "The host's time, in unix seconds"
   @spec now_unix() :: integer()
@@ -79,8 +83,16 @@ defmodule Custodian.Host do
   @spec endorsed() :: term()
   def endorsed, do: get(:on_endorsed).()
 
-  @spec subscribe_migrations() :: term()
-  def subscribe_migrations, do: get(:subscribe_migrations).()
+  @doc "Whether the host will tell the calling process that the migrations ran"
+  @spec subscribe_migrations() :: boolean()
+  def subscribe_migrations do
+    if subscribe = get(:subscribe_migrations) do
+      subscribe.()
+      true
+    else
+      false
+    end
+  end
 
   defp get(key), do: __MODULE__ |> :persistent_term.get() |> Map.fetch!(key)
 end

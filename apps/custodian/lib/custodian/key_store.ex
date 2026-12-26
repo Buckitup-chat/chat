@@ -12,15 +12,22 @@ defmodule Custodian.KeyStore do
   fix it by keeping the key beside the shares.
 
   The host names the store (`Custodian.Host`); the functions here call it.
+  `Custodian.KeyStore.CubDb` is that of a node in its own process.
   """
 
   alias Custodian.Host
 
+  @type no_key :: :store_unusable | :store_unavailable
+
   @doc """
   Makes the node key unless the store has one. Call it before the node starts:
   the other functions raise without a key.
+
+  A store that is not kept with the shares may be lost or new while they stay.
+  It makes no key then: `:store_unusable`, or `:store_unavailable` while it
+  cannot tell.
   """
-  @callback load_or_create() :: :ok
+  @callback load_or_create() :: :ok | {:error, no_key()}
 
   @doc "The node's public key, compressed."
   @callback public_key() :: <<_::264>>

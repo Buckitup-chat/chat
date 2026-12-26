@@ -4,13 +4,16 @@ defmodule Chat.Recovery.Node do
   a library of its own (`apps/custodian`).
 
   `call/2` is the one way from chat to the node: nothing else in chat calls the
-  node's modules to serve a request. Here the node runs in the chat VM.
+  node's modules to serve a request. On a device the node runs in the chat VM
+  (`vm`). On a server chat is a `proxy`: the node runs in its own release
+  (`apps/custodian_node`), and `call/2` is an HTTP call to its localhost
+  listener (`Chat.Recovery.Config.node_mode/0`).
 
-  The node's store stays on the internal unit, whichever unit is `Default`. Its
-  key is in AdminDB, a separate database on the same internal storage; either
-  can be lost alone, and no share opens without the key. No Electric shape,
-  publication or `Chat.Storage.Link` plan carries the node's tables, because
-  links copy only the schemas of `Chat.Data.Shapes`.
+  In the chat VM the node's store stays on the internal unit, whichever unit
+  is `Default`. Its key is in AdminDB, a separate database on the same
+  internal storage; either can be lost alone, and no share opens without the
+  key. No Electric shape, publication or `Chat.Storage.Link` plan carries the
+  node's tables, because links copy only the schemas of `Chat.Data.Shapes`.
   """
 
   alias Chat.NetworkSynchronization
@@ -24,6 +27,7 @@ defmodule Chat.Recovery.Node do
   alias Custodian.Endorsement
   alias Custodian.Host
   alias Custodian.NodeUrl
+  alias Custodian.Remote
 
   @doc "Gives the node what it needs of chat. Call it at boot, after `Chat.Recovery.Config.setup/0`."
   @spec setup() :: :ok
@@ -32,7 +36,7 @@ defmodule Chat.Recovery.Node do
       repo: fn -> Unit.internal() |> Unit.repo() end,
       key_store: KeyStore,
       deployment: &deployment/0,
-      owner_key: &owner_key/1,
+      owner: &OwnerBootstrap.owner/0,
       now: &TimeKeeper.now_unix/0,
       online?: &online?/0,
       on_endorsed: &endorsed/0,
@@ -47,9 +51,27 @@ defmodule Chat.Recovery.Node do
   """
   @spec call(Custodian.op(), map()) :: Custodian.result()
   def call(op, args \\ %{}) do
-    with {:ok, draft} when op == :draft <- Custodian.call(op, args),
-         do: {:ok, Map.put(draft, :url_candidates, url_candidates(draft.id))}
+    with {:ok, draft} when op == :draft <- run(Config.node_mode(), op, args),
+         do: {:ok, Map.put(draft, :url_candidates, draft |> node_id() |> url_candidates())}
   end
+
+  defp run(:vm, op, args), do: Custodian.call(op, args)
+  defp run(:proxy, op, args), do: Remote.call(Config.node_url(), op, proxied(op, args))
+
+  # The node in its own process cannot read its owner's card: chat posts the
+  # owner's key, in place of any the client posted
+  defp proxied(:endorse, args) do
+    sign_pkey =
+      with %{sign_pkey: sign_pkey} <- OwnerBootstrap.owner(), do: Base.encode64(sign_pkey)
+
+    Map.put(args, "owner_sign_pkey", sign_pkey)
+  end
+
+  defp proxied(_op, args), do: args
+
+  # A remote answer has string keys
+  defp node_id(%{id: id}), do: id
+  defp node_id(%{"id" => id}), do: id
 
   defp url_candidates(node_id),
     do: NodeUrl.candidates(own_base(), NetworkSynchronization.list_electric_peers(), node_id)
@@ -59,6 +81,18 @@ defmodule Chat.Recovery.Node do
     defp own_base, do: ChatWeb.Endpoint.url()
   else
     defp own_base, do: nil
+  end
+
+  @doc """
+  What the connectivity switch runs for the node: the node itself and the
+  tunnels to its gateways. As `proxy` neither, whatever endorsement AdminDB
+  still has: the node is another process', and a server needs no tunnel.
+  """
+  def services do
+    case Config.node_mode() do
+      :vm -> [service(), TunnelClients.service()]
+      :proxy -> []
+    end
   end
 
   @doc """
@@ -91,14 +125,6 @@ defmodule Chat.Recovery.Node do
         contract: Config.secret_recovery_address(),
         rpc_opts: :chat |> Application.get_env(__MODULE__, []) |> Keyword.get(:rpc_opts, [])
       }
-    end
-  end
-
-  # The user hash is the hash of the card's `sign_pkey`, so the owner's record has the card's key
-  defp owner_key(user_hash) do
-    case OwnerBootstrap.owner() do
-      %{user_hash: ^user_hash, sign_pkey: sign_pkey} -> sign_pkey
-      _ -> nil
     end
   end
 end

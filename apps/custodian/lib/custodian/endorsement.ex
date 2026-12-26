@@ -11,6 +11,7 @@ defmodule Custodian.Endorsement do
   alias Custodian.Descriptor
   alias Custodian.Host
   alias Custodian.KeyStore
+  alias Custodian.Owner
 
   # How far ahead of this host's clock an `issued_at` may be, in seconds: one
   # far in the future would outdate every later endorsement
@@ -25,23 +26,29 @@ defmodule Custodian.Endorsement do
           | :issued_in_future
           | :not_newer
 
+  @typedoc "Why the node has no identity: it may not run here, or may not make its key"
+  @type no_identity :: :disabled | KeyStore.no_key()
+
   @doc "Whether this host may run a node at all"
   @spec allowed?() :: boolean()
   def allowed?, do: Host.deployment() != nil
 
   @doc "What the owner's client shows and signs. Makes the node key if there is none."
-  @spec draft() :: {:ok, map()} | {:error, :disabled}
+  @spec draft() :: {:ok, map()} | {:error, no_identity()}
   def draft do
     with {:ok, node} <- identity(), do: {:ok, Map.put(node, :current, KeyStore.endorsement())}
   end
 
-  @doc "Stores the owner's endorsement, `args` as posted, if it passes every check"
-  @spec accept(map()) :: :ok | {:error, :disabled | refusal()}
+  @doc """
+  Stores the owner's endorsement, `args` as posted, if it passes every check.
+  The owner is `Custodian.Owner`'s.
+  """
+  @spec accept(map()) :: :ok | {:error, no_identity() | refusal()}
   def accept(args) do
     with {:ok, node} <- identity(),
          endorsement = Map.merge(node, posted(args)),
          :ok <- Descriptor.check_fields(endorsement),
-         :ok <- check_owner_signed(endorsement),
+         :ok <- check_owner_signed(endorsement, args["owner_sign_pkey"]),
          :ok <- check_issued_at(endorsement) do
       endorsement
       |> Map.put(:node_sig, node_signature(endorsement))
@@ -58,8 +65,8 @@ defmodule Custodian.Endorsement do
     }
   end
 
-  defp check_owner_signed(%{operator: operator} = endorsement) do
-    with "" <> sign_pkey <- Host.owner_key(operator),
+  defp check_owner_signed(%{operator: operator} = endorsement, posted_key) do
+    with "" <> sign_pkey <- Owner.sign_pkey(operator, posted_key),
          true <- Descriptor.operator_signed?(endorsement, sign_pkey) do
       :ok
     else
@@ -89,14 +96,14 @@ defmodule Custodian.Endorsement do
     # The endorsement first: asking must not make a key
     with %{operator: operator} = endorsement <- KeyStore.endorsement(),
          {:ok, node} <- identity() do
-      Map.take(endorsement, Map.keys(node)) == node and Host.owner_key(operator) != nil
+      Map.take(endorsement, Map.keys(node)) == node and Owner.owner?(operator)
     else
       _ -> false
     end
   end
 
   @doc "The node's descriptor. Before an endorsement is in force its signatures are `nil`."
-  @spec descriptor() :: {:ok, map()} | {:error, :disabled}
+  @spec descriptor() :: {:ok, map()} | {:error, no_identity()}
   def descriptor do
     with {:ok, node} <- identity() do
       if in_force?(),
@@ -120,9 +127,8 @@ defmodule Custodian.Endorsement do
   end
 
   defp identity do
-    if deployment = Host.deployment() do
-      KeyStore.load_or_create()
-
+    with %{} = deployment <- Host.deployment(),
+         :ok <- KeyStore.load_or_create() do
       {:ok,
        %{
          id: KeyStore.id(),
@@ -131,7 +137,8 @@ defmodule Custodian.Endorsement do
          node_pubkey: "0x" <> Base.encode16(KeyStore.public_key(), case: :lower)
        }}
     else
-      {:error, :disabled}
+      nil -> {:error, :disabled}
+      {:error, _} = no_key -> no_key
     end
   end
 end

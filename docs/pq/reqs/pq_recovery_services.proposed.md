@@ -413,14 +413,16 @@ ChatWeb recovery node controller → Chat.Recovery.Node.call/2 → Custodian.cal
 
 The node is a library of its own, `apps/custodian`, which knows nothing of
 chat. The application that runs it tells it at boot what it runs on
-(`Custodian.Host`: the repo, the key store, the deployment, the owner's key,
-the clock, the connectivity); chat does so in `Chat.Recovery.Node`.
+(`Custodian.Host`: the repo, the key store, the deployment, the owner,
+the clock, the connectivity); chat does so in
+`Chat.Recovery.Node`, the node's own release in `CustodianNode.Supervisor`.
 
 Controllers call `Chat.Recovery.Node.call/2`, which in the chat-VM mode is a function
 call and in the own-process mode an HTTP call to the node's localhost
 listener (§ Two ways to run). With no node running, it answers `503` for
 deposits and releases, and `/info` says why: not endorsed, offline, or a share
-store of a format this version cannot use (`store_unusable`). A running node
+store this version cannot use (`store_unusable`: another format, or shares made
+for a key the node no longer has). A running node
 answers `503` too when it cannot answer now: the chain does not answer
 (`chain_unreachable`), or its store does not, a stopped Postgres or a full
 disk (`store_unavailable`). The node's tree
@@ -445,6 +447,65 @@ endorsement is the same in both.
 trust each other completely: either can run any code on the other
 (`:erpc.call/4`, `:sys.get_state/1`), so a clustered node is isolated from
 chat no more than one in the same VM, at the cost of a second VM.
+
+#### Running the node in its own process
+
+The node's release is an application of its own, `apps/custodian_node`: the
+library `apps/custodian` with a repo, a key file and a listener, and nothing of
+chat. On chat's side `RECOVERY_NODE_MODE` picks the mode: `vm` (the default,
+devices) or `proxy` (a server). Chat as `proxy` runs neither the node nor its
+tunnels, whatever endorsement its AdminDB still has.
+
+**A server's mode is chosen before its first deposit.** The two modes keep the
+node key in different places and nothing carries it over: shares made for the
+key of one cannot be opened with the key of the other.
+
+- **The release.** `MIX_ENV=prod mix release` in `apps/custodian_node` builds
+  it, `bin/custodian_node start` runs it. It sets `RELEASE_DISTRIBUTION=none`
+  and refuses to boot with distributed Erlang on. Its environment is listed in
+  `CustodianNode.Config`: the deployment (`CHAIN_ID`, `RPC_URL`,
+  `SECRET_RECOVERY_ADDRESS`), `RECOVERY_NODE_OWNER`, `RECOVERY_NODE_DIR`,
+  `RECOVERY_NODE_PORT` and `DATABASE_URL`. A missing one fails the boot.
+- **Its OS user and files.** It runs under its own OS user. Its key store is
+  a CubDB file in `RECOVERY_NODE_DIR`, a directory made readable by that user
+  only (`Custodian.KeyStore.CubDb`). The node makes no key while
+  `recovery_node_shares` has rows: those were made for another key, of a node
+  that ran in the chat VM or whose directory is lost. It stays down
+  (`store_unusable`), and so does the endorsement draft.
+- **Its Postgres role.** Its `DATABASE_URL` names its own role. Chat's
+  migrations create the node's tables, so after them a superuser runs
+  `CustodianNode.Isolation.run/2` once (its docs have the command, which
+  takes the superuser's `DATABASE_URL`): the node's role owns
+  `recovery_node_shares`, `recovery_node_nonces` and `recovery_node_meta`,
+  and chat's role and `PUBLIC` have no grant on them. A later migration of
+  these tables runs as the node's role or a superuser. The node finds an
+  older store by asking again with backoff: no `"storage"` message reaches
+  its VM.
+- **HTTP on localhost only.** The node listens on `127.0.0.1:RECOVERY_NODE_PORT`
+  (`4401`), `POST /call` with `{op, args}` (`Custodian.Listener`). Chat as
+  `proxy` sends every `Chat.Recovery.Node.call/2` there (`RECOVERY_NODE_URL`,
+  `Custodian.Remote`), so `/recovery/node/*` and the endorsement routes are
+  the same in both modes. A node that does not answer is `503`
+  `not_running`, `unreachable`. The listener takes no credentials: a process
+  on the host that calls it cannot make itself the owner (below), and
+  everything else it runs is already public through `/recovery/node/*`. The
+  node answers a slow chain itself, before the proxy gives up on it: a chain
+  read takes up to 6 s, a deposit makes three, the proxy waits 30 s.
+- **The owner.** The node cannot read chat's owner record, so
+  `RECOVERY_NODE_OWNER` names its owner's `user_hash`; the node does not boot
+  without it. Chat's proxy posts the owner's `sign_pkey` with each
+  endorsement, overwriting whatever a client posted, and the node takes only
+  the key that hashes to the configured owner, else `not_owner`
+  (`Custodian.Owner`). So a chat that runs foreign code cannot hand the node
+  to another operator, not even before its first endorsement.
+- **Changing the owner.** Change the variable, restart the node, and have the
+  new owner sign an endorsement. The old endorsement is no longer in
+  force, so the node does not serve until then. The key and the shares stay. A new
+  `sign_pkey` is a new `user_hash`, so it is a change of owner too.
+- **The URL candidates** of the draft come from chat's endpoint and peers:
+  chat adds them to the node's draft.
+- **No tunnel.** A server is reachable: the node runs no tunnel client
+  (`pq_recovery_node_gateway`).
 
 **Why devices run it in the chat VM.** On Nerves everything runs as root, and
 whoever controls the firmware controls the disk (§ The trust ceiling). A

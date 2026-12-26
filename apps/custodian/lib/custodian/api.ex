@@ -11,9 +11,11 @@ defmodule Custodian.Api do
   - A store of an older format waits for this code's migrations: the node
     reports `:starting` and checks again on `{:store_migrated, _}`
     (`subscribe_migrations:` of `Custodian.Host`), without a retry of its own.
-  - A store of a newer format, or of none, stops the node from serving for
-    good. There is no retry: the process stays, so that nothing restarts it,
-    and `store_unusable?/0` tells why the node is down.
+    Where the host sends no such message, it asks again with the backoff.
+  - A store of a newer format, or of none, or with shares made for a key the
+    node no longer has, stops the node from serving for good. There is no
+    retry: the process stays, so that nothing restarts it, and
+    `store_unusable?/0` tells why the node is down.
   """
 
   use GenServer
@@ -39,7 +41,7 @@ defmodule Custodian.Api do
   @spec identity() :: {:ok, %{id: String.t()}} | :error
   def identity, do: published(:identity)
 
-  @doc "Whether the node stays down because its store has a format this code cannot use"
+  @doc "Whether the node stays down because it cannot use its store"
   @spec store_unusable?() :: boolean()
   def store_unusable?, do: published(:store_unusable) == {:ok, true}
 
@@ -85,13 +87,17 @@ defmodule Custodian.Api do
   def init(opts) do
     :ets.new(__MODULE__, [:named_table, :protected, read_concurrency: true])
     # Before the first check, so that migrations ending in between are not missed
-    Host.subscribe_migrations()
+    told_of_migrations = Host.subscribe_migrations()
 
     state =
       @defaults
       |> Keyword.merge(opts)
       |> Map.new()
-      |> Map.merge(%{failures: 0, waiting_migration: false})
+      |> Map.merge(%{
+        failures: 0,
+        waiting_migration: false,
+        told_of_migrations: told_of_migrations
+      })
 
     {:ok, state, {:continue, :check}}
   end
@@ -109,24 +115,31 @@ defmodule Custodian.Api do
   end
 
   defp check(state) do
-    case safely(state.check_format) do
-      :ok ->
-        KeyStore.load_or_create()
-        :ets.insert(__MODULE__, {:identity, %{id: KeyStore.id()}})
-        {:noreply, %{state | waiting_migration: false}}
-
-      {:error, :not_migrated} ->
+    with :ok <- safely(state.check_format),
+         :ok <- KeyStore.load_or_create() do
+      :ets.insert(__MODULE__, {:identity, %{id: KeyStore.id()}})
+      {:noreply, %{state | waiting_migration: false}}
+    else
+      {:error, :not_migrated} when state.told_of_migrations ->
         log("store is not migrated yet, waiting for the migrations", :info)
         {:noreply, %{state | waiting_migration: true}}
 
       {:error, {:store_format, _} = reason} ->
-        ["node stays down, its store is unusable: ", inspect(reason)] |> log(:error)
-        :ets.insert(__MODULE__, {:store_unusable, true})
-        {:noreply, state}
+        stay_down(state, reason)
+
+      {:error, :store_unusable} ->
+        stay_down(state, :shares_of_another_key)
 
       {:error, reason} ->
         back_off(state, reason)
     end
+  end
+
+  defp stay_down(state, reason) do
+    ["node stays down, its store is unusable: ", inspect(reason)] |> log(:error)
+    :ets.insert(__MODULE__, {:store_unusable, true})
+
+    {:noreply, state}
   end
 
   defp back_off(%{failures: failures} = state, reason) do

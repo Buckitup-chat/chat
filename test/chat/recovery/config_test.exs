@@ -14,7 +14,8 @@ defmodule Chat.Recovery.ConfigTest do
 
   @variables Map.keys(@chain) ++
                ~W(START_BLOCK REORG_DEPTH RECOVERY_GATEWAY) ++
-               ~W(INDEXER_ENABLED NOTIFICATIONS_ENABLED NODE_ALLOWED)
+               ~W(INDEXER_ENABLED NOTIFICATIONS_ENABLED NODE_ALLOWED) ++
+               ~W(RECOVERY_NODE_MODE RECOVERY_NODE_URL)
 
   setup :restore_config
 
@@ -113,6 +114,34 @@ defmodule Chat.Recovery.ConfigTest do
   test "the chain without CHAIN_ID fails the boot" do
     assert_raise ArgumentError, ~r/^CHAIN_ID must be set/, fn ->
       @chain |> Map.delete("CHAIN_ID") |> setup_config()
+    end
+  end
+
+  describe "the node mode" do
+    test "runs the node in the chat VM by default" do
+      setup_config(%{})
+
+      assert {Config.node_mode(), Config.node_url()} == {:vm, "http://127.0.0.1:4401"}
+    end
+
+    test "as proxy calls the node at its URL" do
+      setup_config(%{
+        "RECOVERY_NODE_MODE" => "proxy",
+        "RECOVERY_NODE_URL" => "http://127.0.0.1:5001"
+      })
+
+      assert {Config.node_mode(), Config.node_url()} == {:proxy, "http://127.0.0.1:5001"}
+    end
+
+    test "a malformed variable fails with its name" do
+      for {variable, value} <- [
+            {"RECOVERY_NODE_MODE", "process"},
+            {"RECOVERY_NODE_URL", "https://127.0.0.1:4401"}
+          ] do
+        assert_raise ArgumentError, ~r/^#{variable} must be/, fn ->
+          setup_config(%{variable => value})
+        end
+      end
     end
   end
 

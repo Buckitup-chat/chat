@@ -10,6 +10,12 @@ defmodule Chat.Recovery.Config do
   | `RECOVERY_GATEWAY` (`off`, `vouched`, `open`) | `off` |
   | `INDEXER_ENABLED`, `NOTIFICATIONS_ENABLED`, `NODE_ALLOWED` | `true` |
   | `TM_TOKEN` (this server's Telegram bot) | none: no Telegram channel |
+  | `RECOVERY_NODE_MODE` (`vm`, `proxy`) | `vm` |
+  | `RECOVERY_NODE_URL` (`proxy`: the node's localhost listener) | `http://127.0.0.1:4401` |
+
+  The node mode (`pq_recovery_services` § Two ways to run): `vm` runs the node
+  in the chat VM; as `proxy`, on a server, chat calls over HTTP the node that
+  runs in its own release (`apps/custodian_node`).
 
   An empty variable counts as unset; a malformed one fails the boot with its
   name. `RPC_URL` takes an `http`, `https`, `ws` or `wss` URL with a host, the
@@ -21,6 +27,8 @@ defmodule Chat.Recovery.Config do
   @key __MODULE__
   @default_reorg_depth 64
   @gateway_modes %{"off" => :off, "vouched" => :vouched, "open" => :open}
+  @node_modes %{"vm" => :vm, "proxy" => :proxy}
+  @default_node_url "http://127.0.0.1:4401"
   @booleans %{"true" => true, "false" => false}
   @address ~r/^0x[0-9a-fA-F]{40}$/
   @rpc_schemes ~W(http https ws wss)
@@ -40,7 +48,11 @@ defmodule Chat.Recovery.Config do
       indexer: env_choice("INDEXER_ENABLED", @booleans, true),
       notifications: env_choice("NOTIFICATIONS_ENABLED", @booleans, true),
       node: env_choice("NODE_ALLOWED", @booleans, true),
-      telegram_token: env("TM_TOKEN")
+      telegram_token: env("TM_TOKEN"),
+      node_mode: env_choice("RECOVERY_NODE_MODE", @node_modes, :vm),
+      node_url:
+        env_valid("RECOVERY_NODE_URL", &http_url?/1, "an http URL with a host") ||
+          @default_node_url
     }
     |> tap(&require_chain_id/1)
     |> then(&:persistent_term.put(@key, &1))
@@ -86,6 +98,13 @@ defmodule Chat.Recovery.Config do
     end
   end
 
+  defp http_url?(value) do
+    case URI.parse(value) do
+      %URI{scheme: "http", host: host} -> host not in [nil, ""]
+      _ -> false
+    end
+  end
+
   defp env_choice(name, choices, default) do
     with value when is_binary(value) <- env(name),
          :error <- Map.fetch(choices, value) do
@@ -119,6 +138,8 @@ defmodule Chat.Recovery.Config do
   def reorg_depth, do: get(:reorg_depth)
   def gateway, do: get(:gateway)
   def telegram_token, do: get(:telegram_token)
+  def node_mode, do: get(:node_mode)
+  def node_url, do: get(:node_url)
 
   defp get(key), do: @key |> :persistent_term.get() |> Map.fetch!(key)
 end

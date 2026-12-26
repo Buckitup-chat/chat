@@ -80,7 +80,7 @@ defmodule Chat.MixProject do
           Enum.map(
             ~w|chat custodian enigma recovery_core|,
             &Path.join([Mix.Project.build_path(), "lib", &1, "ebin"])
-          ),
+          ) ++ custodian_node_ebin(),
         plt_core_path: "priv/plts",
         plt_local_path: "priv/plts"
       ],
@@ -92,6 +92,11 @@ defmodule Chat.MixProject do
       ]
     )
   end
+
+  # Not chat's dependency, so built by `make app-check-custodian_node` only
+  defp custodian_node_ebin,
+    do:
+      Path.wildcard(Path.join(__DIR__, "apps/custodian_node/_build/test/lib/custodian_node/ebin"))
 
   defp more_application(app) do
     update_in(app, [:extra_applications], &(&1 ++ [:curvy, :public_key, :os_mon]))

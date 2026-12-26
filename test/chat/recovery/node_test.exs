@@ -53,6 +53,25 @@ defmodule Chat.Recovery.NodeTest do
     refute Endorsement.in_force?()
   end
 
+  describe "with an endorsement in force in AdminDB" do
+    setup do
+      owner = create_owner()
+      {:ok, draft} = Node.call(:draft)
+      :ok = owner |> endorsement(draft) |> Endorsement.accept()
+    end
+
+    test "chat in the vm mode runs the node and its tunnels" do
+      assert [{:node, _, _}, {:tunnels, _, _}] = Node.services()
+    end
+
+    test "chat as proxy runs neither" do
+      configure_node(%{node_mode: :proxy})
+
+      assert Endorsement.in_force?()
+      assert [] == Node.services()
+    end
+  end
+
   test "a connectivity switch that is down counts as offline" do
     refute OfflineNode.online?()
     refute SwitchDownNode.online?()

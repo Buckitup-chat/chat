@@ -33,10 +33,12 @@ defmodule Custodian.MixProject do
       {:curvy, "~> 0.3.1"},
       {:ecto, "~> 3.7"},
       {:ecto_sql, "~> 3.7"},
+      {:electric_cubdb, "~> 2.0"},
+      {:plug_cowboy, "~> 2.5"},
+      {:req, "~> 0.5"},
       {:toolbox, github: "Buckitup-chat/toolbox"},
       {:jason, "~> 1.2"},
-      # Req.Test stubs
-      {:plug, "~> 1.0", only: :test},
+      {:plug, "~> 1.0"},
       {:postgrex, "~> 0.16", only: :test}
     ]
   end

@@ -137,6 +137,8 @@
                "test/support",
                "apps/custodian/test/support",
                "apps/custodian/test/own_support",
+               "apps/custodian_node/test/support",
+               "apps/custodian_node/rel",
                "priv",
                "rel",
                "mix.exs"

@@ -24,7 +24,7 @@ defmodule Custodian.Test.TestHost do
       repo: fn -> FailingRepo end,
       key_store: MemoryKeyStore,
       deployment: fn -> @deployment end,
-      owner_key: fn _ -> nil end
+      owner: fn -> nil end
     )
   end
 
@@ -45,10 +45,10 @@ defmodule Custodian.Test.TestHost do
 
   @doc "An account that owns the host"
   def create_owner do
-    %{user_hash: user_hash, sign_pkey: sign_pkey} = owner = create_account()
-    configure_host(owner_key: fn asked -> if asked == user_hash, do: sign_pkey end)
+    account = create_account()
+    configure_host(owner: fn -> Map.take(account, [:user_hash, :sign_pkey]) end)
 
-    owner
+    account
   end
 
   @doc "Sets the host's clock to `unix` seconds"

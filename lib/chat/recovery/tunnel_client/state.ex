@@ -11,6 +11,7 @@ defmodule Chat.Recovery.TunnelClient.State do
   alias Chat.Recovery.Gateway
   alias Chat.Recovery.TunnelClient.Frames
   alias Chat.Recovery.TunnelClient.Socket
+  alias Custodian.KeyStore
 
   # The gateway chooses its refusal text: the owner's screen and the log get this much
   @max_reason 64
@@ -19,7 +20,7 @@ defmodule Chat.Recovery.TunnelClient.State do
   defstruct @enforce_keys ++
               [
                 call: &Custodian.call/2,
-                sign: &Custodian.KeyStore.AdminDb.sign/1,
+                sign: &KeyStore.AdminDb.sign/1,
                 ping_every: :timer.seconds(25),
                 idle_timeout: :timer.seconds(60),
                 retry_after: :timer.seconds(1),

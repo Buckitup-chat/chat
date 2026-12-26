@@ -12,6 +12,7 @@ defmodule Chat.Recovery.Notifications.WebhookTest do
     assert :ok == Webhook.validate_target("https://hooks.example.com/alerts?x=1")
     assert :ok == Webhook.validate_target("https://93.184.216.34/hook")
     assert :ok == Webhook.validate_target("https://[2606:2800:220:1::1]/hook")
+    assert :ok == Webhook.validate_target("https://[::ffff:93.184.216.34]/hook")
   end
 
   test "what is not a public https URL is refused, with its reason" do
@@ -33,6 +34,10 @@ defmodule Chat.Recovery.Notifications.WebhookTest do
       {"https://[::1]/hook", "url must not point at a private or local address"},
       {"https://[fd00::1]/hook", "url must not point at a private or local address"},
       {"https://[::ffff:10.0.0.1]/hook", "url must not point at a private or local address"},
+      {"https://[fe80::1]/hook", "url must not point at a private or local address"},
+      {"https://[2002:a00:1::1]/hook", "url must not point at a private or local address"},
+      {"https://[2001::1]/hook", "url must not point at a private or local address"},
+      {"https://[ff02::1]/hook", "url must not point at a private or local address"},
       {"https://[64:ff9b::a00:1]/hook", "url must not point at a private or local address"},
       {"https://127.1/", "url must not point at a private or local address"},
       {"https://10.1/hook", "url must not point at a private or local address"},

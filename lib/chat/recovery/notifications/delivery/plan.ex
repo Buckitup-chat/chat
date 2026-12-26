@@ -31,7 +31,9 @@ defmodule Chat.Recovery.Notifications.Delivery.Plan do
     |> Enum.group_by(& &1.wallet)
     |> Enum.flat_map(fn {wallet, subs} ->
       wallet
-      |> due_for_wallet(subs, now)
+      |> sends_to(subs)
+      |> attach_logs()
+      |> Enum.filter(&SentLog.due?(&1.log, now))
       |> limit_per_wallet(channel.limits().per_wallet)
     end)
   end
@@ -42,28 +44,27 @@ defmodule Chat.Recovery.Notifications.Delivery.Plan do
       else: []
   end
 
-  defp due_for_wallet(wallet, subs, now) do
-    case ReadApi.alerts(wallet) do
-      {:ok, alerts} ->
-        sends = for alert <- alerts, sub <- subs, do: send_of(alert, sub, wallet)
-        logs = sends |> Enum.map(& &1.key) |> SentLog.by_keys()
-
-        for send <- sends,
-            log <- [logs[send.key]],
-            SentLog.due?(log, now),
-            do: Map.put(send, :log, log)
-
-      {:error, _} ->
-        []
+  defp sends_to(wallet, subs) do
+    for alert <- live_alerts(wallet), sub <- subs do
+      %{
+        key: SentLog.key(alert.eventId, sub.id),
+        sub: sub,
+        payload: Payload.from_alert(alert, wallet)
+      }
     end
   end
 
-  defp send_of(alert, sub, wallet) do
-    %{
-      key: SentLog.key(alert.eventId, sub.id),
-      sub: sub,
-      payload: Payload.from_alert(alert, wallet)
-    }
+  defp live_alerts(wallet) do
+    case ReadApi.alerts(wallet) do
+      {:ok, alerts} -> alerts
+      {:error, _} -> []
+    end
+  end
+
+  defp attach_logs(sends) do
+    logs = sends |> Enum.map(& &1.key) |> SentLog.by_keys()
+
+    Enum.map(sends, &Map.put(&1, :log, logs[&1.key]))
   end
 
   defp limit_per_wallet(sends, :infinity), do: sends

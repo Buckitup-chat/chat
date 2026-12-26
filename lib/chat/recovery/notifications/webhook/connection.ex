@@ -46,25 +46,25 @@ defmodule Chat.Recovery.Notifications.Webhook.Connection do
   defp await_status({:ok, conn, ref}, deadline), do: receive_status(conn, ref, deadline)
 
   defp receive_status(conn, ref, deadline) do
-    case Mint.HTTP1.recv(conn, 0, max(deadline - now(), 0)) do
+    conn
+    |> Mint.HTTP1.recv(0, max(deadline - now(), 0))
+    |> case do
       {:ok, conn, responses} ->
-        case final_status(responses, ref) do
-          nil -> receive_status(conn, ref, deadline)
-          status -> close(conn, {:ok, status})
-        end
+        {conn, final_status(responses, ref) || :pending}
 
       {:error, conn, reason, responses} ->
-        case final_status(responses, ref) do
-          nil -> close(conn, {:error, reason})
-          status -> close(conn, {:ok, status})
-        end
+        {conn, final_status(responses, ref) || {:error, reason}}
+    end
+    |> case do
+      {conn, :pending} -> receive_status(conn, ref, deadline)
+      {conn, result} -> close(conn, result)
     end
   end
 
   # A `1xx` comes before the answer, it is not one
   defp final_status(responses, ref) do
     Enum.find_value(responses, fn
-      {:status, ^ref, status} when status >= 200 -> status
+      {:status, ^ref, status} when status >= 200 -> {:ok, status}
       _ -> nil
     end)
   end

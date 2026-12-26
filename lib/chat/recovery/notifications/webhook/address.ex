@@ -11,21 +11,20 @@ defmodule Chat.Recovery.Notifications.Webhook.Address do
   import Bitwise, only: [&&&: 2, >>>: 2]
 
   alias Chat.Turn.Cidr
-  alias Chat.Turn.PeerPolicy
+  alias IP.Scope
 
   @type resolver :: (String.t() -> [:inet.ip_address()])
 
-  @multicast_v4 {{224, 0, 0, 0}, 4}
+  # What `IP.Scope` answers for an address in none of the IANA special-purpose
+  # registries (private, loopback, link-local, NAT64, 6to4, Teredo and the rest)
+  @public_scope "GLOBAL UNICAST"
 
-  # IPv4-compatible (loopback `::1` included), NAT64, 6to4 and Teredo carry an
-  # IPv4 address, private ranges included
-  @private_v6 [
-    {{0, 0, 0, 0, 0, 0, 0, 0}, 96},
-    {{0xFC00, 0, 0, 0, 0, 0, 0, 0}, 7},
-    {{0xFE80, 0, 0, 0, 0, 0, 0, 0}, 10},
-    {{0x64, 0xFF9B, 0, 0, 0, 0, 0, 0}, 96},
-    {{0x2002, 0, 0, 0, 0, 0, 0, 0}, 16},
-    {{0x2001, 0, 0, 0, 0, 0, 0, 0}, 32}
+  # Not in those registries: multicast, and IPv4-compatible IPv6, which carries
+  # an IPv4 address, private ranges included
+  @unregistered [
+    {{224, 0, 0, 0}, 4},
+    {{0xFF00, 0, 0, 0, 0, 0, 0, 0}, 8},
+    {{0, 0, 0, 0, 0, 0, 0, 0}, 96}
   ]
 
   @doc "The host of a URL as it is judged and resolved: lowercase, no trailing dot"
@@ -85,17 +84,13 @@ defmodule Chat.Recovery.Notifications.Webhook.Address do
       else: :ok
   end
 
+  # An IPv4-mapped address is judged by the IPv4 one it carries
   defp private?({0, 0, 0, 0, 0, 0xFFFF, high, low}),
     do: private?({high >>> 8, high &&& 0xFF, low >>> 8, low &&& 0xFF})
 
   defp private?(address) do
-    address
-    |> private_ranges()
-    |> Enum.any?(&Cidr.contains?(&1, address))
+    scope = address |> IP.Address.from_tuple!() |> Scope.address_scope()
+
+    scope != @public_scope or Enum.any?(@unregistered, &Cidr.contains?(&1, address))
   end
-
-  defp private_ranges(address) when tuple_size(address) == 4,
-    do: [@multicast_v4 | PeerPolicy.base_blacklist()]
-
-  defp private_ranges(_address), do: @private_v6
 end

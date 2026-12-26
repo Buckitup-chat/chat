@@ -178,7 +178,7 @@ defmodule Chat.Recovery.Notifications.DeliveryTest do
     on_exit(&Req.Test.set_req_test_to_private/0)
 
     for channel <- [Webhook, Telegram],
-        do: start_supervised!({Sender, channel: channel, tick_every: 20})
+        do: start_supervised!({Sender, channel: channel, tick_every: 20}, id: channel)
 
     assert_receive {:webhook, _, _, _}, 1_000
 

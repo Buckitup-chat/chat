@@ -143,7 +143,7 @@ defmodule Custodian.EndorsementTest do
     end
 
     test "everything on a host without an owner", ctx do
-      configure_host(owner_key: fn _ -> nil end)
+      configure_host(owner: fn -> nil end)
       body = endorsement(ctx.owner, ctx.draft, ctx.newer)
 
       assert {:error, :not_owner} == Endorsement.accept(body)

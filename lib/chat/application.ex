@@ -18,7 +18,6 @@ defmodule Chat.Application do
   alias Chat.Recovery.Node, as: RecoveryNode
   alias Chat.Recovery.Notifications.Delivery.Sender, as: RecoverySender
   alias Chat.Recovery.Notifications.Telegram.Bot, as: RecoveryTelegramBot
-  alias Chat.Recovery.TunnelClients, as: RecoveryTunnels
   alias Chat.Turn.Config, as: TurnConfig
 
   @impl true
@@ -69,14 +68,12 @@ defmodule Chat.Application do
         Chat.Turn.AllocationTracker,
         # Recovery services follow the internet (always online on host)
         {Chat.Recovery.Connectivity.Supervisor,
-         services: [
-           RecoveryIndexer.service(),
-           RecoveryNode.service(),
-           RecoveryGateway.service(),
-           RecoveryTunnels.service(),
-           RecoveryTelegramBot.service()
-           | RecoverySender.services()
-         ]},
+         services:
+           [
+             RecoveryIndexer.service(),
+             RecoveryGateway.service(),
+             RecoveryTelegramBot.service()
+           ] ++ RecoveryNode.services() ++ RecoverySender.services()},
         # Start the Endpoint (http/https)
         {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},
         # Device relay listeners are driven by platform via Chat.Turn.LanRelay

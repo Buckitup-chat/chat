@@ -4,7 +4,7 @@ defmodule Custodian.HostTest do
   alias Custodian.Host
 
   test "a missing or an unknown option fails the boot" do
-    assert_raise ArgumentError, ~r/key_store.*owner_key/, fn ->
+    assert_raise ArgumentError, ~r/key_store.*owner/, fn ->
       Host.setup(repo: fn -> Repo end, deployment: fn -> nil end)
     end
 

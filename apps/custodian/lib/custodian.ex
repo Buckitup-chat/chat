@@ -8,7 +8,8 @@ defmodule Custodian do
   is in force (`Custodian.Endorsement.in_force?/0`).
 
   `args` and answers of `call/2` are plain JSON data, no pids, structs or
-  functions, so that a host can also put HTTP between itself and the node.
+  functions, so that HTTP can stand between the caller and the node: one in its
+  own process answers through `Custodian.Listener`, and `Custodian.Remote` calls it.
   """
 
   alias Custodian.Api
@@ -24,6 +25,7 @@ defmodule Custodian do
           | :not_endorsed
           | :store_unusable
           | :starting
+          | :unreachable
           | Release.unavailable()
   @type result ::
           {:ok, map()}
@@ -37,10 +39,12 @@ defmodule Custodian do
   - `:disabled`: the configuration does not let this host run a node;
   - `:offline`: the host has no internet;
   - `:not_endorsed`: the owner has not endorsed the node;
-  - `:store_unusable`: its store has a format this code cannot use. It stays
-    down until the node starts anew;
+  - `:store_unusable`: its store has a format this code cannot use, or shares
+    made for a key the node no longer has. It stays down until the node starts
+    anew;
   - `:starting`: it is endorsed and online, and not up yet, for example while
-    the migrations of its store have not run.
+    the migrations of its store have not run;
+  - `:unreachable`: the node's own process does not answer (`Custodian.Remote`).
 
   A running node answers the same way when it cannot answer a deposit, a
   release or a holding check now: `:chain_unreachable` or `:store_unavailable`
@@ -48,6 +52,8 @@ defmodule Custodian do
   `Custodian.Deposit.refusal/0` and `Custodian.Release.refusal/0`.
 
   `:draft` and `:endorse` need no running node: they are how one comes to run.
+  They answer `:store_unusable` or `:store_unavailable` too, when the node may
+  not make its key (`Custodian.KeyStore.CubDb`).
   `:info` of a node that only lacks its endorsement answers the descriptor
   without signatures, and the reason in it.
   """
@@ -61,7 +67,7 @@ defmodule Custodian do
   end
 
   defp draft do
-    with {:error, :disabled} <- Endorsement.draft(), do: {:error, :not_running, :disabled}
+    with {:error, reason} <- Endorsement.draft(), do: {:error, :not_running, reason}
   end
 
   defp endorse(args) do
@@ -70,8 +76,8 @@ defmodule Custodian do
         Host.endorsed()
         {:ok, %{status: "endorsed"}}
 
-      {:error, :disabled} ->
-        {:error, :not_running, :disabled}
+      {:error, reason} when reason in [:disabled, :store_unusable, :store_unavailable] ->
+        {:error, :not_running, reason}
 
       {:error, refusal} ->
         {:error, :refused, refusal}
@@ -86,8 +92,10 @@ defmodule Custodian do
   end
 
   defp answer_not_running(:info, :not_endorsed) do
-    with {:ok, descriptor} <- Endorsement.descriptor(),
-         do: {:ok, Map.put(descriptor, :reason, :not_endorsed)}
+    case Endorsement.descriptor() do
+      {:ok, descriptor} -> {:ok, Map.put(descriptor, :reason, :not_endorsed)}
+      {:error, reason} -> {:error, :not_running, reason}
+    end
   end
 
   defp answer_not_running(_op, reason), do: {:error, :not_running, reason}

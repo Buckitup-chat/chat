@@ -36,6 +36,10 @@ defmodule ChatWeb.Router.RecoveryRoutes do
           get "/meta-address", ReadController, :meta_address
           get "/events", ReadController, :events
           get "/alerts", ReadController, :alerts
+          post "/notifications/subscriptions", NotificationsController, :subscribe
+          get "/notifications/subscriptions", NotificationsController, :index
+          delete "/notifications/subscriptions/:id", NotificationsController, :delete
+          post "/notifications/telegram/link", NotificationsController, :telegram_link
         end
 
         # Custodian node

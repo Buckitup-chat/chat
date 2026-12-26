@@ -9,6 +9,7 @@ defmodule Chat.Recovery.Config do
   | `REORG_DEPTH` | `64` |
   | `RECOVERY_GATEWAY` (`off`, `vouched`, `open`) | `off` |
   | `INDEXER_ENABLED`, `NOTIFICATIONS_ENABLED`, `NODE_ALLOWED` | `true` |
+  | `TM_TOKEN` (this server's Telegram bot) | none: no Telegram channel |
 
   An empty variable counts as unset; a malformed one fails the boot with its
   name. `RPC_URL` takes an `http`, `https`, `ws` or `wss` URL with a host, the
@@ -38,7 +39,8 @@ defmodule Chat.Recovery.Config do
       gateway: env_choice("RECOVERY_GATEWAY", @gateway_modes, :off),
       indexer: env_choice("INDEXER_ENABLED", @booleans, true),
       notifications: env_choice("NOTIFICATIONS_ENABLED", @booleans, true),
-      node: env_choice("NODE_ALLOWED", @booleans, true)
+      node: env_choice("NODE_ALLOWED", @booleans, true),
+      telegram_token: env("TM_TOKEN")
     }
     |> tap(&require_chain_id/1)
     |> then(&:persistent_term.put(@key, &1))
@@ -116,6 +118,7 @@ defmodule Chat.Recovery.Config do
   def start_block, do: get(:start_block)
   def reorg_depth, do: get(:reorg_depth)
   def gateway, do: get(:gateway)
+  def telegram_token, do: get(:telegram_token)
 
   defp get(key), do: @key |> :persistent_term.get() |> Map.fetch!(key)
 end

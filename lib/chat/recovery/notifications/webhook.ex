@@ -1,0 +1,90 @@
+defmodule Chat.Recovery.Notifications.Webhook do
+  @moduledoc """
+  The webhook channel (`Chat.Recovery.Notifications.Channel`): a signed JSON
+  `POST` to a URL the owner registered, by the TypeScript backend's webhook
+  contract (`pq_recovery_services` § Subscribing and sending), so a receiver
+  written for either server works with both.
+
+  Siblings: `Webhook.Address` judges hosts (public only, at subscribing and at
+  each delivery), `Webhook.Connection` posts to the very address found public.
+
+  `config :chat, #{inspect(__MODULE__)}` takes `resolve:` and `post:` in place
+  of `Address.resolve/1` and `Connection.post/5`, for tests.
+  """
+
+  @behaviour Chat.Recovery.Notifications.Channel
+
+  alias Chat.Recovery.Notifications.Webhook.Address
+  alias Chat.Recovery.Notifications.Webhook.Connection
+
+  @timeout :timer.seconds(5)
+
+  @doc """
+  `:ok` when `target` is an `https` URL without credentials naming a public
+  host, or the reason it is not. Judges the literal only: what a name resolves
+  to is judged at each delivery.
+  """
+  @spec validate_target(String.t()) :: :ok | {:error, String.t()}
+  def validate_target(target) do
+    case URI.new(target) do
+      {:ok, %URI{userinfo: userinfo}} when userinfo not in [nil, ""] ->
+        {:error, "url must not carry credentials"}
+
+      {:ok, %URI{scheme: "https", host: "" <> host}} when host != "" ->
+        host |> Address.normalize() |> Address.judge_host()
+
+      {:ok, %URI{scheme: "https"}} ->
+        {:error, "target must be a URL"}
+
+      {:ok, %URI{scheme: scheme}} when is_binary(scheme) ->
+        {:error, "url must be https"}
+
+      _ ->
+        {:error, "target must be a URL"}
+    end
+  end
+
+  @doc "A new subscription's HMAC key, shown to the subscriber once"
+  @spec new_secret() :: String.t()
+  def new_secret, do: 32 |> :crypto.strong_rand_bytes() |> Base.encode16(case: :lower)
+
+  @doc "The receiver's side of the check: hex HMAC-SHA256 of `body` keyed by `secret`"
+  @spec sign(String.t(), iodata()) :: String.t()
+  def sign(secret, body),
+    do: :hmac |> :crypto.mac(:sha256, secret, body) |> Base.encode16(case: :lower)
+
+  @impl true
+  def kind, do: "webhook"
+
+  @impl true
+  def ready?, do: true
+
+  # A second on top of the answer's timeout, for the name lookup
+  @impl true
+  def limits, do: %{within: @timeout + :timer.seconds(1), per_wallet: 2}
+
+  @doc "Any 2xx answer delivers"
+  @impl true
+  def deliver(%{target: url, secret: secret}, payload, now) do
+    body = payload |> Map.put(:ts, now) |> Jason.encode!()
+    uri = url |> URI.parse() |> Map.update!(:host, &Address.normalize/1)
+
+    headers = [
+      {"content-type", "application/json"},
+      {"x-backitup-timestamp", Integer.to_string(now)},
+      {"x-backitup-signature", sign(secret, body)}
+    ]
+
+    with {:ok, address} <- Address.public(uri.host, setting(:resolve, &Address.resolve/1)),
+         {:ok, status} when status not in 200..299 <-
+           setting(:post, &Connection.post/5).(address, uri, headers, body, timeout: @timeout) do
+      {:error, {:status, status}}
+    else
+      {:ok, _delivered} -> :ok
+      error -> error
+    end
+  end
+
+  defp setting(key, default),
+    do: :chat |> Application.get_env(__MODULE__, []) |> Keyword.get(key, default)
+end

@@ -69,7 +69,8 @@ config :phoenix, :filter_parameters, [
   "auth_token",
   "identity_b64",
   "secret_b64",
-  "share_ecies"
+  "share_ecies",
+  "target"
 ]
 
 # Timezone config

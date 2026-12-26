@@ -70,6 +70,15 @@ defmodule Chat.Recovery.Gateway.TunnelTest do
     assert registered?(try_register(node_key(), ctx.operator))
   end
 
+  test "closes with the reason when a re-check refuses it later", ctx do
+    state = register(ctx.key, ctx.descriptor)
+
+    assert {:stop, :normal, {1008, "not_vouched"}, {:text, json}, _state} =
+             Tunnel.handle_info({:refuse, :not_vouched}, state)
+
+    assert Jason.decode!(json) == %{"error" => "not_vouched"}
+  end
+
   test "refuses frames that are not a registration", _ctx do
     {state, _challenge} = connect()
 

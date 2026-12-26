@@ -198,8 +198,18 @@ whose. Every gateway runs one of two policies, set in its configuration:
 
 | Policy | Who may register | Meant for |
 |---|---|---|
-| `vouched` (default) | a node whose operator holds a vouch chain from the gateway's owner for `device.<gateway_device_id>.recovery.gateway` | a person or organisation offering its server to people it knows |
+| `vouched` | a node whose operator holds a vouch chain from the gateway's owner for `device.<gateway_device_id>.recovery.gateway` | a person or organisation offering its server to people it knows |
 | `open` | any node with a valid endorsed descriptor | public gateways, ours among them, under § Limits |
+
+The policy is set by `RECOVERY_GATEWAY` (`off`, `vouched`, `open`; default
+`off`), read once at boot, so changing it takes a restart. The gateway also
+needs `RPC_URL` and both contract addresses, and does not start without them.
+
+The policy is independent of the device's access mode (`:pq_gate_mode`,
+`pq_access_gating`): a device may be `open` for writes and run a `vouched`
+gateway, or the reverse. The two share only the owner and the maximum chain
+depth (`:pq_max_depth`), so changing the depth for the device also changes who
+may use the gateway.
 
 - **The resource path** `device.<device_id>.recovery.gateway` is added to
   `VouchToken.resource_forest/0`, beside `storage` and `admin`. The check is
@@ -215,8 +225,15 @@ whose. Every gateway runs one of two policies, set in its configuration:
   that the operator is one person: cards sync between servers freely. What
   bounds one party on an open gateway is the per-address limit; an owner who
   wants more runs `vouched`.
+- **The gateway's owner** may register its own nodes without a vouch. A
+  gateway with no owner yet takes nobody under `vouched`.
 - **Revoking a vouch** closes the operator's tunnels at the next check: on
-  revocation (the vouch token row changes) and at every registration.
+  revocation (the vouch token row changes) and at every registration. A
+  trigger on `vouch_tokens` notifies the gateway of every change, synced rows
+  included; the gateway re-checks the operator of each open tunnel and closes
+  those no longer vouched for with `not_vouched`. It also re-checks at start and
+  every 5 min, for changes it was not told of. A registration is checked before
+  it takes a slot and again after, so a revocation in between is not missed.
 - **A refusal names its reason** (`not_vouched`, `unknown_operator`,
   `not_in_urls`, `bad_signature`, `limit`), shown on the owner's screen.
 
@@ -303,6 +320,10 @@ URL today.
   connectivity switch. A forwarded request is served as the node's own route
   would serve it, with the same statuses; a path that is not a public node
   route answers `404` on the device too, whatever the gateway sent.
+- **Gating** (`Chat.Recovery.Gateway.Gating`) runs only under `vouched`. It
+  listens for `NOTIFY vouch_token_changed` and coalesces changes that come
+  close together into one re-check. A re-check the database fails keeps the
+  tunnels and is retried in 5 s.
 - **The tunnel tables are in memory.** Nothing about tunnels is stored or
   synced. A gateway restart drops the tunnels, and the devices re-register.
 

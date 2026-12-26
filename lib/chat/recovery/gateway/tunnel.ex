@@ -22,12 +22,14 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   A socket that has not registered within `registration_timeout` is closed
   with `1008 timeout`. A registered tunnel silent for `idle_timeout` (any
   frame counts, pings included) is closed, as is one replaced by a newer
-  registration of its node. Any socket closes when the gateway stops: it
-  watches `Tunnels` from the start.
+  registration of its node, or refused by `{:refuse, reason}` once the gateway
+  re-checks it (`Chat.Recovery.Gateway.Gating`). Any socket closes when the
+  gateway stops: it watches `Tunnels` from the start.
   """
 
   @behaviour WebSock
 
+  alias Chat.Recovery.Gateway.Gating
   alias Chat.Recovery.Gateway.Registration
   alias Chat.Recovery.Gateway.Tunnels
 
@@ -108,6 +110,9 @@ defmodule Chat.Recovery.Gateway.Tunnel do
       :tunnel_replaced ->
         {:stop, :normal, {1000, "replaced"}, state}
 
+      {:refuse, reason} when state.node_id != nil ->
+        refuse(reason, state)
+
       {:DOWN, ref, :process, _tunnels, _reason} when ref == state.tunnels_ref ->
         {:stop, :normal, {1001, "gateway stopped"}, state}
 
@@ -126,8 +131,10 @@ defmodule Chat.Recovery.Gateway.Tunnel do
   end
 
   defp accept({:ok, node}, state) do
-    case claim(state, node) do
-      :ok -> {:push, frame(%{ok: true}), %{state | node_id: node.id}}
+    with :ok <- claim(state, node),
+         :ok <- still_vouched(state.policy, node) do
+      {:push, frame(%{ok: true}), %{state | node_id: node.id}}
+    else
       # A newer socket has the id: this one closes quietly
       {:error, :replaced} -> {:stop, :normal, {1000, "replaced"}, state}
       {:error, reason} -> refuse(reason, state)
@@ -140,6 +147,13 @@ defmodule Chat.Recovery.Gateway.Tunnel do
     do: Tunnels.claim(node.id, bucket(node), address)
 
   defp claim(_registered, node), do: Tunnels.reclaim(node.id, bucket(node))
+
+  # A vouch revoked since the registration was checked: a re-check made before the
+  # claim did not see this tunnel. One revoked from here on finds it in the table
+  defp still_vouched(:open, _node), do: :ok
+
+  defp still_vouched(:vouched, node),
+    do: if(Gating.vouched?(node.operator), do: :ok, else: {:error, :not_vouched})
 
   defp bucket(%{proven: true, operator: operator}), do: {:operator, operator}
   defp bucket(%{proven: false}), do: {:unproven, :all}

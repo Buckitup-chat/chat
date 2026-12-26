@@ -3,7 +3,7 @@
 Two generations of the encryption/storage stack are documented separately:
 
 - **[`trusted/`](./trusted/)** — the current production system: server-side ECC encryption over CubDB.
-- **[`pq/`](./pq/)** — in development: frontend post-quantum encryption over Electric SQL + Postgres. (`pq` is already the naming convention used throughout `lib/enigma_pq/`, and `trusted` matches the existing `/trusted` LiveView route that the legacy client now lives behind.)
+- **[`pq/`](./pq/)** — in development: frontend post-quantum encryption over Electric SQL + Postgres. (`pq` is already the naming convention used throughout `apps/enigma/lib/enigma_pq.ex`, and `trusted` matches the existing `/trusted` LiveView route that the legacy client now lives behind.)
 
 Anything not tied to either generation stays at the top level, under `proposal/`.
 

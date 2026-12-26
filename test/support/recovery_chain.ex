@@ -1,13 +1,13 @@
 defmodule Chat.Test.RecoveryChain do
   @moduledoc """
   A chain to index in tests: answers the JSON-RPC reads of the indexer out of
-  the real OP Mainnet logs in `test/fixtures/recovery/op_mainnet_logs.json`.
+  the real OP Mainnet logs in `apps/recovery_core/test/fixtures/op_mainnet_logs.json`.
 
   Stubs `Req.Test` under its own name; pass `rpc_opts/0` to what reads it.
   Every `eth_getLogs` range is sent to the process that made the chain.
   """
 
-  @fixture "test/fixtures/recovery/op_mainnet_logs.json"
+  @fixture "apps/recovery_core/test/fixtures/op_mainnet_logs.json"
 
   @first_block 157_814_054
   @last_block 157_814_087

@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.TooLong do
   @shortdoc "Fails when a source file is over the line limit"
   @moduledoc """
-  Enforces the 300-line file limit on `lib/` and `test/` (`*.ex`, `*.exs`, `*.heex`).
+  Enforces the 300-line file limit on `lib/` and `test/`, of chat and of `apps/*` (`*.ex`, `*.exs`, `*.heex`).
 
   Fails and names every file over the limit.
 
@@ -12,7 +12,10 @@ defmodule Mix.Tasks.TooLong do
   use Mix.Task
 
   @limit 300
-  @sources "{lib,test}/**/*.{ex,exs,heex}"
+  @sources [
+    "{lib,test}/**/*.{ex,exs,heex}",
+    "apps/*/{lib,test}/**/*.{ex,exs,heex}"
+  ]
 
   @impl Mix.Task
   def run(args) do
@@ -20,7 +23,7 @@ defmodule Mix.Tasks.TooLong do
     limit = opts |> Keyword.get(:limit, @limit)
 
     @sources
-    |> Path.wildcard()
+    |> Enum.flat_map(&Path.wildcard/1)
     |> Map.new(&{&1, line_count(&1)})
     |> check(limit)
     |> tap(&Enum.each(&1, fn result -> result |> format() |> Mix.shell().info() end))

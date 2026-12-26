@@ -14,13 +14,13 @@ defmodule Custodian.StoreClaimTtlTest do
 
   import Chat.Test.TimeKeeperHelpers
 
-  alias Chat.Recovery.Ecies
   alias Chat.Test.RecoveryChain
   alias Chat.TimeKeeper
   alias Custodian.Deposit
   alias Custodian.Holdings
   alias Custodian.KeyStore
   alias Custodian.Store
+  alias RecoveryCore.Ecies
 
   @day 24 * 60 * 60
 

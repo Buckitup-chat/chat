@@ -22,8 +22,8 @@ defmodule Chat.Recovery.OwnerProof do
   still see the URL. That is the cost of the TypeScript wire form.
   """
 
-  alias Chat.Recovery.Eth.Personal
   alias Chat.TimeKeeper
+  alias RecoveryCore.Eth.Personal
 
   @max_age 300
   @skew 30

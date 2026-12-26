@@ -1,10 +1,10 @@
-.PHONY: check test test-brief ci-check ci-test too_long empty_db help assets
+.PHONY: apps-check apps-test check test test-brief ci-check ci-test too_long empty_db help assets
 
 help:
 	@clear
 	@grep -E '^[a-zA-Z_-]+:' Makefile | cut -f1 -d: | sort
 
-check: too_long
+check: too_long apps-check
 	mix deps.clean mime --build
 	mix compile --warnings-as-errors --all-warnings
 	mix format --check-formatted
@@ -13,13 +13,24 @@ check: too_long
 	mix sobelow
 	MIX_ENV=test mix dialyzer
 
+## The libraries of apps/, each on its own: chat's compile and tests do not cover them
+APPS := $(notdir $(wildcard apps/*))
+apps-check: $(APPS:%=app-check-%)
+apps-test: $(APPS:%=app-test-%)
+
+app-check-%:
+	cd apps/$* && MIX_ENV=test mix compile --warnings-as-errors --all-warnings
+
+app-test-%:
+	cd apps/$* && MIX_ENV=test mix test --warnings-as-errors --cover
+
 ## Files over 300 lines: fails on any lib/ or test/ file over the limit
 too_long:
 	mix too_long
 
 ## CI lint (dialyzer runs as its own CI step, with a cached PLT)
 # cached _build may hold mime compiled with stale :mime types; rebuild before anything compiles
-ci-check:
+ci-check: apps-check
 	mix deps.clean mime --build
 	mix too_long
 	mix compile --warnings-as-errors --all-warnings
@@ -29,7 +40,7 @@ ci-check:
 	mix sobelow
 
 ## CI tests on a clean checkout: assets, fresh test DBs, coverage gates
-ci-test:
+ci-test: apps-test
 	mix deps.clean mime --build
 	npm ci --prefix ./assets
 	mix assets.deploy
@@ -43,7 +54,7 @@ ci-test:
 	MIX_ENV=test mix coveralls.json --max-failures=3
 	MIX_ENV=test mix coverage.dirs
 
-test: 
+test: apps-test
 	rm -rf priv/test_db priv/test_admin_db
 	mkdir -p priv/test_db priv/test_admin_db
 	MIX_ENV=test mix ecto.create

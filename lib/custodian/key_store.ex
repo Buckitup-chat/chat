@@ -35,7 +35,7 @@ defmodule Custodian.KeyStore do
   """
   @callback sign(message :: binary()) :: <<_::512>>
 
-  @doc "Opens a ciphertext encrypted to the node, see `Chat.Recovery.Ecies`."
+  @doc "Opens a ciphertext encrypted to the node, see `RecoveryCore.Ecies`."
   @callback decrypt(ciphertext :: String.t()) :: {:ok, binary()} | {:error, :invalid_ciphertext}
 
   @doc "The stored endorsed descriptor, see `Custodian.Endorsement`."

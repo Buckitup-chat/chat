@@ -27,12 +27,12 @@ defmodule Custodian.Release do
 
   use Toolbox.OriginLog
 
-  alias Chat.Recovery.Ecies
-  alias Chat.Recovery.Eth.Personal
   alias Custodian.Chain
   alias Custodian.Holdings
   alias Custodian.KeyStore
   alias Custodian.Request
+  alias RecoveryCore.Ecies
+  alias RecoveryCore.Eth.Personal
 
   @type refusal ::
           :malformed

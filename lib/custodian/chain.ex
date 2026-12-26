@@ -13,9 +13,9 @@ defmodule Custodian.Chain do
   """
 
   alias Chat.Recovery.Config
-  alias Chat.Recovery.Eth.Abi
-  alias Chat.Recovery.Eth.Revert
-  alias Chat.Recovery.Eth.Rpc
+  alias RecoveryCore.Eth.Abi
+  alias RecoveryCore.Eth.Revert
+  alias RecoveryCore.Eth.Rpc
 
   @no_owner "0x0000000000000000000000000000000000000000"
 

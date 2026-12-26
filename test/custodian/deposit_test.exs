@@ -12,13 +12,13 @@ defmodule Custodian.DepositTest do
   import Chat.Test.RecoveryReleaseFixtures,
     only: [hold_share: 3, rpc_down: 0, secret_id: 0, wallet: 0]
 
-  alias Chat.Recovery.Ecies
   alias Chat.Test.RecoveryChain
   alias Chat.TimeKeeper
   alias Custodian.Deposit
   alias Custodian.KeyStore
   alias Custodian.Release
   alias Custodian.Store
+  alias RecoveryCore.Ecies
 
   setup :allow_node
 

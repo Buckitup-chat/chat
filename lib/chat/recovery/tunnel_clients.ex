@@ -4,7 +4,7 @@ defmodule Chat.Recovery.TunnelClients do
   one `Chat.Recovery.TunnelClient` per gateway URL in the node's `urls`.
 
   A service of the connectivity switch under the node's condition: it runs
-  while the device is online and an endorsement is in force. `refresh/0`, on
+  while the device is online and the node may run. `refresh/0`, on
   every new endorsement, re-reads `urls` (`Chat.Recovery.TunnelClients.Sync`):
   tunnels to gateways no longer listed close, new ones open, and the others
   send the newer descriptor.
@@ -21,15 +21,15 @@ defmodule Chat.Recovery.TunnelClients do
   use Supervisor
 
   alias Chat.Recovery.TunnelClients.Sync
-  alias Custodian.Endorsement
 
   @max_requests 16
 
   @doc """
   The tunnels as a service of the connectivity switch: an entry of
-  `Chat.Recovery.Connectivity.Supervisor`'s `services:`.
+  `Chat.Recovery.Connectivity.Supervisor`'s `services:`. `node_may_run?` is the
+  node's own condition.
   """
-  def service, do: {:tunnels, fn -> {__MODULE__, []} end, &Endorsement.in_force?/0}
+  def service(node_may_run?), do: {:tunnels, fn -> {__MODULE__, []} end, node_may_run?}
 
   def start_link(opts \\ []) do
     names = opts |> Keyword.get(:name, __MODULE__) |> names()

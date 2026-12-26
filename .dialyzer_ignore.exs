@@ -7,6 +7,7 @@
   {"lib/chat/pq/ingest.ex", :call},
   {"lib/chat/pq/ingest.ex", :no_return},
   {"lib/chat/review_bot/worker.ex", :no_return},
+  {"lib/chat/pq/key_witness_bot/dialog.ex", :no_return},
 
   # electric_client: `Fetch.Response.body` is typed `[map()]`, but error responses carry the
   # decoded JSON map (`%{"error" => "read_session_required", ...}`). The unused_fun warning

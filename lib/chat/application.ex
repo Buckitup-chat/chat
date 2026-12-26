@@ -47,6 +47,7 @@ defmodule Chat.Application do
         Chat.Db.Supervisor,
         Chat.AdminDb,
         Chat.Pq.ServerIdentity,
+        Chat.Pq.KeyWitnessBot,
         # Application Services
         Chat.Challenge,
         Chat.Pq.ReadSession,
@@ -102,6 +103,7 @@ defmodule Chat.Application do
   else
     defp more_children do
       [
+        Chat.Pq.KeyWitnessBot.Card,
         Chat.ReviewBot.Supervisor,
         Chat.Data.File.GC,
         Chat.Upload.StaleUploadsPruner,

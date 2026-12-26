@@ -1,0 +1,79 @@
+defmodule Chat.Recovery.Node.Witness.Watcher do
+  @moduledoc """
+  Has the connectivity switch start or stop the node and its tunnels as the
+  owner vouches for the KeyWitnessBot or revokes it (`Chat.Recovery.Node.Witness`).
+
+  Checks when it starts, on every vouch token change (`Chat.Data.VouchToken.Changes`,
+  those close together once) and every 5 min, for a change nobody was told of.
+  Until the database has answered once, at boot, it asks again every 5 s.
+
+  A service of the switch, so it runs while the device is online.
+  """
+
+  use GenServer
+
+  alias Chat.Data.VouchToken.Changes
+  alias Chat.Recovery.Connectivity
+  alias Chat.Recovery.Node.Witness
+
+  @defaults [
+    debounce: 200,
+    recheck_every: :timer.minutes(5),
+    retry_after: :timer.seconds(5),
+    switch: Connectivity
+  ]
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+
+  @impl true
+  def init(opts) do
+    :ok = Changes.listen()
+    state = @defaults |> Keyword.merge(opts) |> Map.new() |> Map.put(:scheduled, false)
+    schedule_periodic(state)
+
+    {:ok, state, {:continue, :check}}
+  end
+
+  @impl true
+  def handle_continue(:check, state), do: {:noreply, check(state)}
+
+  @impl true
+  def handle_info(message, state) do
+    case message do
+      {:notification, _conn, _ref, _channel, _payload} ->
+        {:noreply, schedule(state, state.debounce)}
+
+      :check ->
+        {:noreply, check(%{state | scheduled: false})}
+
+      :periodic_check ->
+        schedule_periodic(state)
+        {:noreply, check(state)}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  defp check(state) do
+    case Witness.check() do
+      :unknown ->
+        schedule(state, state.retry_after)
+
+      _known ->
+        Connectivity.reconcile(state.switch)
+        state
+    end
+  end
+
+  defp schedule(%{scheduled: true} = state, _delay), do: state
+
+  defp schedule(state, delay) do
+    Process.send_after(self(), :check, delay)
+
+    %{state | scheduled: true}
+  end
+
+  defp schedule_periodic(state),
+    do: Process.send_after(self(), :periodic_check, state.recheck_every)
+end

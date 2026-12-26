@@ -11,6 +11,7 @@ defmodule ChatWeb.Recovery.ViaNodeControllerTest do
   import Custodian.Test.DepositFixtures, only: [deposit_request: 2, stub_secret: 1]
   import Chat.Test.RecoveryGatewayFixtures
   import Chat.Test.RecoveryNodeFixtures
+  import Chat.Test.RecoveryWitnessFixtures
   import Custodian.Test.ReleaseFixtures
   import Chat.Test.RecoveryTunnelDevice
   import Support.LogHelper
@@ -21,6 +22,7 @@ defmodule ChatWeb.Recovery.ViaNodeControllerTest do
 
   setup do
     stub_node_chain()
+    vouch_for_witness(create_owner())
     start_supervised!(Custodian.Supervisor)
     await_node()
 

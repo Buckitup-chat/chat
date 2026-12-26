@@ -14,13 +14,20 @@ defmodule Chat.Recovery.Node do
   internal storage; either can be lost alone, and no share opens without the
   key. No Electric shape, publication or `Chat.Storage.Link` plan carries the
   node's tables, because links copy only the schemas of `Chat.Data.Shapes`.
+
+  The node knows nothing of vouches: chat checks that the owner vouches for the
+  KeyWitnessBot, before it runs the node or passes a request on
+  (`Chat.Recovery.Node.Witness`).
   """
 
+  alias Chat.DeviceId
   alias Chat.NetworkSynchronization
+  alias Chat.Pq.KeyWitnessBot
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
   alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Node.KeyStore
+  alias Chat.Recovery.Node.Witness
   alias Chat.Recovery.TunnelClients
   alias Chat.Storage.Unit
   alias Chat.TimeKeeper
@@ -45,14 +52,26 @@ defmodule Chat.Recovery.Node do
   end
 
   @doc """
-  Runs `op` on the node, see `Custodian.call/2`. A draft also gets
-  `url_candidates`, the URLs to offer the owner: they come from chat's endpoint
-  and peers.
+  Runs `op` on the node, see `Custodian.call/2`, unless the owner's vouch for the
+  KeyWitnessBot is missing (`:witness_not_vouched`, `Witness.guard/3`).
+
+  A draft also gets what chat knows: `url_candidates`, the URLs to offer the
+  owner, from chat's endpoint and peers, and `device_id` and `key_witness_bot`,
+  whom the owner vouches for and on which device.
   """
-  @spec call(Custodian.op(), map()) :: Custodian.result()
+  @spec call(Custodian.op(), map()) :: Custodian.result() | Witness.missing()
   def call(op, args \\ %{}) do
-    with {:ok, draft} when op == :draft <- run(Config.node_mode(), op, args),
-         do: {:ok, Map.put(draft, :url_candidates, draft |> node_id() |> url_candidates())}
+    mode = Config.node_mode()
+
+    with {:ok, draft} when op == :draft <-
+           Witness.guard(op, mode, fn -> run(mode, op, args) end) do
+      {:ok,
+       Map.merge(draft, %{
+         url_candidates: draft |> node_id() |> url_candidates(),
+         device_id: DeviceId.id(),
+         key_witness_bot: KeyWitnessBot.public()
+       })}
+    end
   end
 
   defp run(:vm, op, args), do: Custodian.call(op, args)
@@ -84,13 +103,14 @@ defmodule Chat.Recovery.Node do
   end
 
   @doc """
-  What the connectivity switch runs for the node: the node itself and the
-  tunnels to its gateways. As `proxy` neither, whatever endorsement AdminDB
-  still has: the node is another process', and a server needs no tunnel.
+  What the connectivity switch runs for the node: the node itself, the tunnels
+  to its gateways, and the watcher of the vouch both need. As `proxy` none,
+  whatever endorsement AdminDB still has: the node is another process', and a
+  server needs no tunnel.
   """
   def services do
     case Config.node_mode() do
-      :vm -> [service(), TunnelClients.service()]
+      :vm -> [witness_service(), service(), TunnelClients.service(&may_run?/0)]
       :proxy -> []
     end
   end
@@ -98,10 +118,16 @@ defmodule Chat.Recovery.Node do
   @doc """
   The node as a service of the connectivity switch, which starts and stops it:
   an entry of `Chat.Recovery.Connectivity.Supervisor`'s `services:`. It runs
-  while the device is online and an endorsement is in force: from boot on a
-  server, with the internet on a device.
+  while the device is online, an endorsement is in force and the owner vouches
+  for the KeyWitnessBot: from boot on a server, with the internet on a device.
   """
-  def service, do: {:node, fn -> {Custodian.Runner, []} end, &Endorsement.in_force?/0}
+  def service, do: {:node, fn -> {Custodian.Runner, []} end, &may_run?/0}
+
+  # The last known vouch: the switch must not wait for the database
+  defp may_run?, do: Witness.known() == :vouched and Endorsement.in_force?()
+
+  defp witness_service,
+    do: {:node_witness, fn -> {Witness.Watcher, []} end, fn -> Config.enabled?(:node) end}
 
   @doc "Whether the device is online. While the switch is down or restarting, no service runs."
   @spec online?() :: boolean()

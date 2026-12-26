@@ -8,6 +8,7 @@ defmodule Chat.Recovery.Node.EndorsedNodeTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.RecoveryNodeFixtures
+  import Chat.Test.RecoveryWitnessFixtures
   import Support.RetryHelper, only: [retry_until: 2]
 
   alias Chat.Recovery.Connectivity
@@ -24,7 +25,10 @@ defmodule Chat.Recovery.Node.EndorsedNodeTest do
   setup do
     PubSub.subscribe(Chat.PubSub, Connectivity.topic(@switch))
 
-    %{owner: create_owner()}
+    owner = create_owner()
+    vouch_for_witness(owner)
+
+    %{owner: owner}
   end
 
   test "a server starts an endorsed node at boot, and none without an endorsement", ctx do

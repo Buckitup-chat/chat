@@ -7,9 +7,8 @@ defmodule Chat.Recovery.Gateway.Gating do
   Registration asks `vouched?/1`. This process re-asks it for every open
   tunnel's operator and closes the tunnels of operators no longer vouched for:
 
-  - whenever a vouch token row changes. A database trigger (`NOTIFY
-    vouch_token_changed`) tells it of every change, synced ones included;
-    changes that come close together are checked once;
+  - whenever a vouch token row changes (`Chat.Data.VouchToken.Changes`), synced
+    ones included; changes that come close together are checked once;
   - when it starts and every 5 min: a change made while nobody listened, here
     restarting or the connection down, is not notified again.
 
@@ -23,12 +22,12 @@ defmodule Chat.Recovery.Gateway.Gating do
   use Toolbox.OriginLog
 
   alias Chat.Data.VouchToken
+  alias Chat.Data.VouchToken.Changes
   alias Chat.DeviceId
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Pq.WriteGate
   alias Chat.Recovery.Gateway.Tunnels
 
-  @channel "vouch_token_changed"
   @defaults [
     debounce: 200,
     recheck_every: :timer.minutes(5),
@@ -65,9 +64,7 @@ defmodule Chat.Recovery.Gateway.Gating do
 
   @impl true
   def init(opts) do
-    {:ok, conn} = Postgrex.Notifications.start_link(listen_opts())
-    # `:eventually` while not connected: the listen is replayed once connected
-    {_ok_or_eventually, _ref} = Postgrex.Notifications.listen(conn, @channel)
+    :ok = Changes.listen()
 
     state = @defaults |> Keyword.merge(opts) |> Map.new() |> Map.put(:scheduled, false)
     schedule_periodic(state)
@@ -86,7 +83,7 @@ defmodule Chat.Recovery.Gateway.Gating do
   @impl true
   def handle_info(message, state) do
     case message do
-      {:notification, _conn, _ref, @channel, _payload} when not state.scheduled ->
+      {:notification, _conn, _ref, _channel, _payload} when not state.scheduled ->
         {:noreply, schedule(state, state.debounce)}
 
       :recheck ->
@@ -136,11 +133,5 @@ defmodule Chat.Recovery.Gateway.Gating do
     ["re-check failed: ", reason] |> log(:warning)
 
     :failed
-  end
-
-  defp listen_opts do
-    Chat.Repo.config()
-    |> Keyword.take([:hostname, :port, :database, :username, :password, :socket_dir])
-    |> Keyword.merge(auto_reconnect: true, sync_connect: false)
   end
 end

@@ -6,8 +6,8 @@ defmodule Custodian.KeyStore.AdminDb do
   use Toolbox.OriginLog
 
   alias Chat.AdminDb
-  alias Chat.Recovery.Ecies
   alias Curvy.Key
+  alias RecoveryCore.Ecies
 
   @key :recovery_node_key
   @endorsement_key :recovery_node_endorsement

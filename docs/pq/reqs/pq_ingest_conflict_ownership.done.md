@@ -110,7 +110,7 @@ The batch endpoint uses a single transaction (all-or-nothing). A conflict fails 
 
 ### 6. Hash algorithm
 
-`EnigmaPq.hash/1` (`lib/enigma_pq/enigma_pq.ex:24-26`) uses `:crypto.hash(:sha3_512, data)` — **SHA3-512**.
+`EnigmaPq.hash/1` (`apps/enigma/lib/enigma_pq.ex:24-26`) uses `:crypto.hash(:sha3_512, data)` — **SHA3-512**.
 
 Some documentation references SHA3-256 in hashing contexts — those refer to symmetric key derivation for AES (the only place where SHA3-256 is used). All content hashing uses SHA3-512. The `fingerprint` default must use the same algorithm as `sync_derive_fields` to ensure stored `sign_hash` values match on-the-fly computation from `sign_b64`.
 
@@ -135,5 +135,5 @@ Some documentation references SHA3-256 in hashing contexts — those refer to sy
 | Shape behaviour + default `fingerprint` | `lib/chat/data/shapes/shape.ex` | 82, 86-90, 116-127 |
 | Shape registry (`module_for_table`) | `lib/chat/data/shapes.ex` | 60-67 |
 | Ingest controller (conflict handling) | `lib/chat_web/controllers/electric_controller.ex` | 80-104, 213-240 |
-| Hash function | `lib/enigma_pq/enigma_pq.ex` | 24-26 |
+| Hash function | `apps/enigma/lib/enigma_pq.ex` | 24-26 |
 | Tests | `test/chat_web/controllers/electric_controller_test.exs` | 82-91 |

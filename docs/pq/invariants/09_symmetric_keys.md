@@ -121,11 +121,11 @@ This resolves problem #13 from `pq_dialogs.done.md` (no KDF separation in the wr
 | `dialog_message_reactions` | `reaction_hash` | `sender_msg_key` via `hkdf_derive/3` | `hmac_sha3_512/2` |
 | `dialog_keys` | `peer_wrapped_msg_key_b64` | `wrap_key` via `hkdf_derive/3` | `aes_gcm_encrypt/2` |
 
-All functions are in `EnigmaPq` (`lib/enigma_pq/enigma_pq.ex`).
+All functions are in `EnigmaPq` (`apps/enigma/lib/enigma_pq.ex`).
 
 ### Implementation
 
-Implemented in `EnigmaPq` (`lib/enigma_pq/enigma_pq.ex`):
+Implemented in `EnigmaPq` (`apps/enigma/lib/enigma_pq.ex`):
 
 | Function | Role |
 |---|---|

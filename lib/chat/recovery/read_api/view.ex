@@ -8,10 +8,10 @@ defmodule Chat.Recovery.ReadApi.View do
   `createdAt`, `updatedAt`.
   """
 
-  alias Chat.Recovery.Eth.Abi
-  alias Chat.Recovery.Eth.Address
   alias Chat.Recovery.Indexer.IndexedEvent
   alias Chat.Recovery.ReadApi.Secret
+  alias RecoveryCore.Eth.Abi
+  alias RecoveryCore.Eth.Address
 
   @round_states %{
     none: "None",

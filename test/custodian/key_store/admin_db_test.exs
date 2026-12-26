@@ -4,9 +4,9 @@ defmodule Custodian.KeyStore.AdminDbTest do
   use ChatWeb.DataCase, async: false
 
   alias Chat.AdminDb
-  alias Chat.Recovery.Ecies
   alias Custodian.KeyStore
   alias Enigma.Secp256k1
+  alias RecoveryCore.Ecies
 
   @vectors "test/fixtures/recovery/node_key_vectors.json" |> File.read!() |> Jason.decode!()
   @half_n div(Secp256k1.order(), 2)

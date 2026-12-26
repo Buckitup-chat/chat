@@ -13,17 +13,22 @@ Status: proposed.
 
 ## Decisions
 
-Taken by the owner, 2026-10-27, and on room identities 2026-12-08.
+Taken by the owner: 2026-10-27; on room identities 2026-12-08; on epochs,
+moderators and blocking 2026-12-16.
 
 | Question | Decision |
 |---|---|
-| History for a new member | A per-room switch: with it on, a new member reads the whole history; with it off, only what is written after they join |
+| History for a new member | The whole history: whoever approves a member gives them the keys of all epochs. Replaces the per-room history switch of 2026-10-27 |
 | Room types | As in the legacy rooms (`lib/chat/rooms/room.ex`): **public**, **request**, **private** |
 | Size | Up to hundreds of members. Larger audiences are broadcast channels, a separate topic |
 | Read state | No per-message receipts. Read state comes from [checkpoints](../invariants/07_content_polymorphism.md#checkpoint) in a later phase, possibly as a per-member "read up to here" view |
 | Membership | Visible to the server |
 | Room identity | Derived from its creator's keys and an index, with its own salt, as personas are ([pq_subaccounts.proposed.md](pq_subaccounts.proposed.md) § Personas) |
 | Acting as the room | The owner signs the room's rows from their own session, without switching identity. The server can then link the room to its owner by the connection; accepted |
+| Who changes the epoch | Only an admin, that is, an owner: a holder of the room identity's keys. Moderators never start an epoch |
+| Who blocks a member | Anyone above them in the vouch chain: the moderator who approved them, or an admin. A block stops their writing at once |
+| Keys on approval | The moderator who approves a user gives them the keys of all epochs |
+| Keys on a new epoch | Each moderator who has received the new key checks that every user they approved (their vouch children) has it too, and supplies it where it is missing |
 
 ---
 
@@ -32,10 +37,13 @@ Taken by the owner, 2026-10-27, and on room identities 2026-12-08.
 | Term | Meaning |
 |---|---|
 | **Room identity** | A `user_cards` identity that is the room, derived from its creator's keys. `room_hash` is its `user_hash` |
-| **Owner** | Holds the room identity's secret keys and acts as the room: admits, removes, rotates keys, edits settings. The creator derives the keys; co-owners receive them |
+| **Owner**, or **admin** | Holds the room identity's secret keys and acts as the room: admits, removes, appoints moderators, starts epochs, edits settings. The creator derives the keys; co-owners receive them |
 | **Owning identity** | The identity of the person that holds the room: the creator's identity that derived it, or a co-owner's identity that received its keys. A master, a persona or an added account |
-| **Member** | Holds a vouch from the room and the room's key for the epochs they may read |
-| **Epoch** | A period with one symmetric room key. A new epoch starts whenever someone must stop or must not start reading |
+| **Moderator** | A member the room has vouched for with `rooms.<room_hash>.moderate`. Approves and blocks users, and hands out epoch keys, signing as themselves. Does not hold the room's keys |
+| **Member** | Holds a write vouch from the room or from a moderator, and the keys of all epochs up to the current one |
+| **Vouch children** | The members whose write vouch a given moderator issued |
+| **Block** | A tombstone on a member's write vouch by someone above them in the chain. Stops writing; reading of new messages stops with the next epoch |
+| **Epoch** | A period with one symmetric room key. An admin starts a new one when someone must stop reading |
 
 ---
 
@@ -77,13 +85,14 @@ info = I2OSP(index, 4) || label                   # labels and lengths as for pe
   it, and keep it in their own `rooms` slot. The keys are bearer secrets.
 - **Withdrawing a co-owner** means a new room identity: a key once given
   cannot be taken back, and the creator can always derive it again.
-  Revocable moderators are a later phase (see [Phases](#phases)).
+  A person who should approve and block, but be withdrawable, is made a
+  moderator instead.
 - **Security is as with random keys** kept in the creator's slot. A leak of
   the room's keys does not reveal the creator's: HKDF is one-way. A leak of
   the creator's keys reveals its rooms, as it would reveal a slot encrypted
   under them.
 
-The legacy rooms already worked this way. A room was an identity, and joining meant receiving it (`Room.approve_request/4` ciphers the room identity for the requester). Here only owners hold the room identity. Members get only the epoch keys, so removing a member is possible.
+The legacy rooms already worked this way. A room was an identity, and joining meant receiving it (`Room.approve_request/4` ciphers the room identity for the requester). Here only owners hold the room identity. Moderators and members get only the epoch keys, so removing them is possible.
 
 ---
 
@@ -91,8 +100,8 @@ The legacy rooms already worked this way. A room was an identity, and joining me
 
 While the owning identity is active, the client also signs as each of its
 rooms, without switching to it:
-- **Only room rows** are signed as the room: its card, `room_keys`, its
-  vouches and their tombstones, and its User Storage (settings). The owner's
+- **Only room rows** are signed as the room: its card, `room_epochs`, the
+  `room_keys` an owner wraps, its vouches and their tombstones, and its User Storage (settings). The owner's
   own messages, edits and reactions are signed by the owner, as a member.
 - **As for the notes identity** ([pq_notes_to_self.proposed.md](pq_notes_to_self.proposed.md)
   § Writing as the notes identity): ingest with the room's PoP, one identity
@@ -100,7 +109,8 @@ rooms, without switching to it:
 - **Background work** runs as long as one owner's device has the owning
   identity active: approving requests in public rooms, wrapping keys for new
   members, starting a new epoch after a removal. When no owner is online,
-  it waits.
+  new epochs wait; approving, blocking and handing out existing keys go on
+  as long as a moderator is online.
 - **An identity that is not active** does not act for its rooms, as it
   receives nothing else ([pq_subaccounts.proposed.md](pq_subaccounts.proposed.md)
   § Activating an identity).
@@ -124,29 +134,80 @@ A vouch token says "the issuer trusts the subject within this scope". The server
 | `device.<sn>.storage.write` | The server's owner | Writing to this server ([pq_access_gating.done.md](pq_access_gating.done.md)) |
 | `origins.<origin_hash>.reviews.write` | The venue | Writing reviews for this venue (reviews) |
 | `rooms.<room_hash>.write` | The room identity | Writing to this room |
+| `rooms.<room_hash>.moderate` | The room identity | Approving and blocking users in this room, handing out its epoch keys |
 
-`rooms.*` is already reserved in the resource forest as future work. This requirement adds it to `VouchToken.resource_forest/0`.
+`rooms.*` is already reserved in the resource forest as future work. This requirement adds both scopes to `VouchToken.resource_forest/0`.
 
 **Rules:**
-- **Who issues.** A member's vouch is issued **by the room identity**: chain distance 1, maximum depth 1. Members never vouch for others into a room. Removing a member is then one tombstone and breaks no one else's chain.
+- **Who issues.** A `moderate` vouch is issued only by the room identity. A `write` vouch is issued by the room identity or by a moderator. An ordinary member's vouch admits nobody.
+
+  ```
+  room identity ──write──▶ member
+        │
+        └──moderate + write──▶ moderator ──write──▶ member (vouch child)
+  ```
+
+- **Who may write.** A subject may write to the room when both hold:
+  1. a live `write` vouch for them was issued by the room identity, or by an issuer with `chain_distance(room_hash, issuer, "rooms.<room_hash>.moderate", 1)`;
+  2. they are not blocked.
+
+  Walking the `write` scope alone is not enough: it would let any member vouch for others.
 - **Owners are members too.** The room vouches for each owner's own identity, so that owners write their messages as themselves.
 - **Two separate checks.** On a server in `guarded` or `trust` mode, writing to a room needs both chains: to the server's owner (server access) and to the room (room access).
-- **Leaving and removal.**
-  - Removing a member tombstones their room vouch and starts a new epoch without them.
-  - A member who leaves publishes a leave intent (see `room_requests`). An owner's client then does the same.
+- **Blocking.** Anyone above a member in the vouch chain can block their writing:
+  - a moderator, for the users they approved, by tombstoning the `write` vouch they issued;
+  - an admin, for anyone including moderators, by a `write` tombstone signed as the room. It needs no earlier vouch from the room.
+
+  A block takes effect as soon as a server has the tombstone, without a new epoch. It holds even if another moderator also vouches for the user. The room's own signed row decides last: a live `write` vouch from the room lifts a moderator's block, and a room tombstone overrides every moderator's vouch. A moderator lifts their own block with a newer vouch.
+
+  The server sees only the latest row per issuer and subject, so it cannot tell a withdrawn approval from a tombstone by a moderator who never approved the user. Clients offer blocking only for one's own vouch children. A moderator who bypasses that is overruled by an admin.
+- **Removal is a block plus a new epoch.** After the block an admin's client starts an epoch without the member. Until then they cannot write but can still read new messages.
+- **Leaving.** A member who leaves publishes a leave intent (see `room_requests`). The moderator who approved them, or an admin, tombstones their vouch, and an admin's client starts a new epoch.
+- **Withdrawing a moderator.** An admin tombstones their `moderate` vouch, and their `write` vouch as well if they must leave the room. Their vouch children lose their chain with it, so the admin's client first vouches, as the room, for the children who stay. Blocks the moderator made stop counting too, so it also tombstones, as the room, the users who must remain blocked.
 
 ---
 
 ## Keys: epochs
 
-- **The epoch key** is 32 random bytes, made by an owner. Epoch numbers start at 1 and increase.
+- **The epoch key** is 32 random bytes, made by an admin. Epoch numbers start at 1 and increase.
+- **Only an admin changes the epoch.** An epoch exists when its `room_epochs` row does, and that row is valid only signed by the room identity. It carries `key_check`, by which anyone holding a key can tell that it is the key of this epoch:
+
+  ```
+  key_check = HKDF-SHA3-256(epoch_key, salt = "buckitup/room-epoch/v1", info = room_hash || I2OSP(epoch, 4))
+  ```
+
 - **Delivery** is a `room_keys` row per member per epoch: ML-KEM-1024 to the member's `crypt_pkey`, then AES-256-GCM. This is the wrap of [pq_dialogs.done.md](pq_dialogs.done.md) § Key wrapping, salt `buckitup/room-wrap/v1`.
   - About 1.6 KB per member, so a few hundred members cost a few hundred KB per epoch.
   - Every device of a member unwraps it with the account's `crypt_skey`; nothing extra is needed per device.
-- **A new epoch starts:**
-  - when a member is removed or leaves;
-  - when a member joins and the history switch is **off**: messages written in the current epoch before they joined must stay unreadable to them.
-- **History switch on:** a new member also receives `room_keys` rows for every earlier epoch.
+  - The wrap is signed by whoever made it: an admin as the room, a moderator as themselves.
+  - The member checks an unwrapped key against `key_check` and ignores the row if it does not match. A wrong key from one issuer therefore does not stand in the way of the right one from another.
+- **A new epoch starts** when a member is blocked, removed or leaves. Joining does not start one: a new member reads the whole history.
+
+### Starting an epoch
+
+An admin's client:
+1. publishes the tombstones of those who must stop reading;
+2. makes the key and publishes the `room_epochs` row;
+3. wraps the key for every member with a live chain, moderators first;
+4. reseals the settings (see [Settings](#settings)).
+
+### Approving a user
+
+The moderator's client, or an admin's:
+1. publishes the `write` vouch;
+2. wraps for the user the keys of **all** epochs, from 1 to the current one. A moderator has them all, having received them the same way.
+
+### Rechecking after a new epoch
+
+The admin's client may stop halfway through the wraps, or not yet know of a user just approved by a moderator. So when a moderator's client sees a new `room_epochs` row:
+1. it waits for its own key to that epoch. **Without the key it does nothing**; a moderator who was excluded never gets one;
+2. it goes through its vouch children and skips those who are blocked;
+3. for each of the others without a `room_keys` row for the epoch, it wraps the key and publishes the row.
+
+It repeats the check when it comes online and after each approval, for all epochs. An admin's client does the same for every member. A member without a key to the current epoch waits for either.
+
+### Using the key
+
 - **Per-author message key**, so authors do not share nonce space and reactions bind to an author:
 
   ```
@@ -165,7 +226,8 @@ The tables mirror the dialog tables and the integrity triad of [02_integrity.md]
 
 | Table | Key | Signed by | Notes |
 |---|---|---|---|
-| `room_keys` | `(room_hash, epoch, member_hash)` | Room identity | `kem_wrap_key`, `wrapped_epoch_key`. `deleted_flag` is always false: a key once given cannot be taken back |
+| `room_epochs` | `(room_hash, epoch)` | Room identity | `key_check`. Never changed; `deleted_flag` is always false |
+| `room_keys` | `(room_hash, epoch, member_hash, issuer_hash)` | `issuer_hash`: the room identity or a moderator | `kem_wrap_key`, `wrapped_epoch_key`. `deleted_flag` is always false: a key once given cannot be taken back |
 | `room_requests` | `(room_hash, requester_hash)` | Requester | `intent`: `join` or `leave`. Public and request rooms only |
 | `room_messages` | `message_id` | Author | As `dialog_messages`, with `room_hash` and `epoch` in place of `dialog_hash` |
 | `room_messages_versions` | `(message_id, sign_hash)` | Author | As `dialog_messages_versions` |
@@ -174,11 +236,12 @@ The tables mirror the dialog tables and the integrity triad of [02_integrity.md]
 No receipts table (see Decisions).
 
 **Server checks on ingest**, besides the signature and the integrity triad:
-- **`room_messages`, `room_messages_versions`, `room_message_reactions`:** the author has `chain_distance(room_hash, author, "rooms.<room_hash>.write", 1)`, and the row's `epoch` has a `room_keys` row for that author.
-- **`room_keys`:** signed by the room identity.
+- **`room_messages`, `room_messages_versions`, `room_message_reactions`:** the author may write to the room (see [Membership](#membership-vouches-rooted-at-the-room), "Who may write"), and the row's `epoch` has a `room_keys` row for that author.
+- **`room_epochs`:** signed by the room identity.
+- **`room_keys`:** signed by `issuer_hash`, which is the room identity or an issuer with a live `moderate` vouch from it; the `epoch` has a `room_epochs` row; the member may write to the room. The last check keeps a moderator who has not yet seen a block from handing the new key to a blocked user.
 - **`room_requests`:** signed by the requester; refused for a private room.
 
-**Shapes:** by `room_hash`. Members subscribe to their rooms' rows and to their own `room_keys` rows by `member_hash`.
+**Shapes:** by `room_hash`. Members subscribe to their rooms' rows, `room_epochs` included, and to their own `room_keys` rows by `member_hash`. Moderators and admins subscribe to all `room_keys` rows of the room, to see who lacks a key.
 
 **Ordering:** `refs_map` per `room_hash`, as [04_ordering.md](../invariants/04_ordering.md) foresees ("extends to rooms once `room_hash` lands").
 
@@ -188,8 +251,7 @@ No receipts table (see Decisions).
 
 The room's settings live in the room identity's own User Storage, sealed under the current epoch key so that every member can read them:
 - name, description, avatar;
-- type;
-- the history switch.
+- type.
 
 On each new epoch they are resealed.
 
@@ -203,20 +265,22 @@ On each new epoch they are resealed.
 
 | Type | How one joins |
 |---|---|
-| **Private** | Only by an owner's invitation. The owner vouches and wraps the key(s). Requests are refused |
-| **Request** | The person publishes a `join` request. An owner approves it by hand: vouch and wrap |
-| **Public** | As request, but an owner's client approves automatically when it sees the request. Admission waits until one of the owners' devices is online with the owning identity active |
+| **Private** | Only by invitation from an owner or a moderator, who vouches and wraps the keys of all epochs. Requests are refused |
+| **Request** | The person publishes a `join` request. An owner or a moderator approves it by hand: vouch and wrap |
+| **Public** | As request, but an owner's or a moderator's client approves automatically when it sees the request, unless the user is blocked. Admission waits until one of them is online |
+
+Someone who left carries the same tombstone as someone blocked, so a public room does not readmit them automatically: an owner or a moderator approves their new request by hand.
 
 The link to a room (QR or text) carries `room_hash`. A directory of public rooms is a later phase.
 
-Legacy public rooms let any member approve. Here only owners admit, which keeps every member at chain distance 1 and removal clean. Moderators who admit are a later phase.
+Legacy public rooms let any member approve. Here only owners and moderators admit, so every member has someone above them who answers for them and can block them.
 
 ---
 
 ## What the server sees
 
 **Sees:**
-- every room's members (the vouches) and its size;
+- every room's members and moderators, who approved and who blocked whom (the vouches), and its size;
 - who writes when, and message sizes;
 - the epoch rotations;
 - a public room's name;
@@ -234,10 +298,10 @@ Legacy public rooms let any member approve. Here only owners admit, which keeps 
 
 | Phase | Scope |
 |---|---|
-| **1. Private rooms** | Room identity derived from its creator; acting as the room from the owner's session; invitation, removal, leave; epochs and the history switch; messages, edits, deletions, reactions; settings |
+| **1. Private rooms** | Room identity derived from its creator; acting as the room from the owner's session; invitation, blocking, removal, leave; epochs, with `room_epochs` and `issuer_hash` in `room_keys` from the start; messages, edits, deletions, reactions; settings |
 | **2. Request and public rooms** | `room_requests`, manual and automatic approval, room links |
 | **3. Read state** | Checkpoints in rooms; "read up to here" per member |
-| **4. Moderators and directory** | `rooms.<room_hash>.admin`: moderators admit and remove without the room's keys. They wrap epoch keys, and their `room_keys` rows are valid by an admin chain. A directory of public rooms |
+| **4. Moderators and directory** | `rooms.<room_hash>.moderate`: moderators approve and block users, hand out the keys of all epochs and recheck their vouch children on a new epoch. Until then an admin does all of this. A directory of public rooms |
 
 **Depends on:**
 - the per-identity signer, PoP and outbox of notes to self ([pq_notes_to_self.proposed.md](pq_notes_to_self.proposed.md), phase 1);
@@ -248,6 +312,12 @@ Legacy public rooms let any member approve. Here only owners admit, which keeps 
 
 ## Open questions
 
-1. Rotate the epoch key on a schedule as well, for example monthly, or only on membership changes?
+An alternative for epochs and membership, keys in dialogs and vouches per epoch, is walked through in [pq_rooms_epochs.proposed.md](pq_rooms_epochs.proposed.md).
+
+1. Rotate the epoch key on a schedule as well, for example monthly, or only when someone is blocked, removed or leaves?
 2. A member who leaves: should their own messages stay, as in dialogs, or offer to retract them?
 3. Hard cap on members: enforce on the server (count of room vouches), or leave it to the client?
+4. Two admin devices may start the same epoch number with different keys. Proposed: the first `room_epochs` row a server has stays, and an admin's client that sees two different rows starts the next epoch, without anyone either of them excluded.
+5. A message written in an old epoch after a member was removed is readable by that member. Proposed: clients write only in the latest epoch they know of, and re-encrypt queued messages when it changes. Should the server also refuse older epochs?
+6. Edits of and reactions to a message from an earlier epoch: under the current epoch, or the message's own? Proposed: the current one, since every member has all the keys and removed members should not read new edits.
+7. May a moderator appoint moderators? Here only an admin does. If moderators may, the `moderate` depth grows and everyone further up the chain can block too.

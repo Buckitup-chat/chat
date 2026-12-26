@@ -198,8 +198,18 @@ whose. Every gateway runs one of two policies, set in its configuration:
 
 | Policy | Who may register | Meant for |
 |---|---|---|
-| `vouched` (default) | a node whose operator holds a vouch chain from the gateway's owner for `device.<gateway_device_id>.recovery.gateway` | a person or organisation offering its server to people it knows |
+| `vouched` | a node whose operator holds a vouch chain from the gateway's owner for `device.<gateway_device_id>.recovery.gateway` | a person or organisation offering its server to people it knows |
 | `open` | any node with a valid endorsed descriptor | public gateways, ours among them, under § Limits |
+
+The policy is set by `RECOVERY_GATEWAY` (`off`, `vouched`, `open`; default
+`off`), read once at boot, so changing it takes a restart. The gateway also
+needs `RPC_URL` and both contract addresses, and does not start without them.
+
+The policy is independent of the device's access mode (`:pq_gate_mode`,
+`pq_access_gating`): a device may be `open` for writes and run a `vouched`
+gateway, or the reverse. The two share only the owner and the maximum chain
+depth (`:pq_max_depth`), so changing the depth for the device also changes who
+may use the gateway.
 
 - **The resource path** `device.<device_id>.recovery.gateway` is added to
   `VouchToken.resource_forest/0`, beside `storage` and `admin`. The check is

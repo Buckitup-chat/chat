@@ -7,7 +7,7 @@ defmodule Chat.Test.RecoveryAlertFixtures do
   alias Chat.Recovery.Indexer.Store
   alias Chat.Repo
   alias Chat.Test.RecoveryChain
-  alias Chat.Test.RecoveryReleaseFixtures
+  alias Custodian.Test.ReleaseFixtures
 
   @doc "Saves `events` (from the builders below) as the index of blocks `range`"
   def index(events, range \\ 1..1_000) do
@@ -42,7 +42,7 @@ defmodule Chat.Test.RecoveryAlertFixtures do
     end
   end
 
-  def secret_id, do: RecoveryReleaseFixtures.secret_id()
+  def secret_id, do: ReleaseFixtures.secret_id()
 
   defp initiated(id, round), do: {"RecoveryInitiated", %{"id" => id, "round" => round}}
 

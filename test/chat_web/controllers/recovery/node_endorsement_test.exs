@@ -5,7 +5,6 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.RecoveryNodeFixtures
-  import Chat.Test.ReviewFixtures, only: [insert_user_card: 1]
 
   alias Chat.Recovery.Connectivity
   alias Custodian.Descriptor
@@ -18,7 +17,6 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
   end
 
   test "the owner's endorsement, without a session, starts the node", %{conn: conn, owner: owner} do
-    insert_user_card(owner)
     assert %{"operator_sig" => nil, "reason" => "not_endorsed"} = info(conn)
 
     draft = draft(conn)
@@ -31,7 +29,7 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
     assert id == draft["id"]
 
     descriptor = info(conn)
-    assert {:ok, :operator_verified} = Descriptor.verify(descriptor)
+    assert {:ok, :operator_verified} = Descriptor.verify(descriptor, &card_key(owner, &1))
     assert descriptor["operator"] == owner.user_hash
     refute Map.has_key?(descriptor, "reason")
     assert descriptor == draft(conn)["current"]
@@ -100,4 +98,6 @@ defmodule ChatWeb.Recovery.NodeEndorsementTest do
 
   defp atomize(draft),
     do: Map.new(draft, fn {key, value} -> {String.to_existing_atom(key), value} end)
+
+  defp card_key(%{user_hash: user_hash, sign_pkey: sign_pkey}, user_hash), do: sign_pkey
 end

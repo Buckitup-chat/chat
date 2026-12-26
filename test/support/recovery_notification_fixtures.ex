@@ -4,7 +4,7 @@ defmodule Chat.Test.RecoveryNotificationFixtures do
   Telegram through `Req.Test` under `Telegram.Api`, webhooks by their config.
   """
 
-  import Chat.Test.RecoveryReleaseFixtures, only: [personal_sign: 2]
+  import Custodian.Test.ReleaseFixtures, only: [personal_sign: 2]
 
   alias Chat.Recovery.Notifications
   alias Chat.Recovery.Notifications.Telegram

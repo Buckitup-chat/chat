@@ -38,7 +38,7 @@ defmodule Chat.MixProject do
     |> more_application()
   end
 
-  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(:test), do: ["lib", "test/support", "apps/custodian/test/support"]
   defp elixirc_paths(_), do: ["lib"]
 
   # Run "mix help deps" to learn about dependencies.
@@ -78,7 +78,7 @@ defmodule Chat.MixProject do
         # The apps/ libraries are analyzed with chat, as its own code
         paths:
           Enum.map(
-            ~w|chat enigma recovery_core|,
+            ~w|chat custodian enigma recovery_core|,
             &Path.join([Mix.Project.build_path(), "lib", &1, "ebin"])
           ),
         plt_core_path: "priv/plts",
@@ -164,6 +164,7 @@ defmodule Chat.MixProject do
          override: true},
 
         # Internal
+        {:custodian, path: "apps/custodian"},
         {:enigma, path: "apps/enigma"},
         {:recovery_core, path: "apps/recovery_core"},
         {:toolbox, github: "Buckitup-chat/toolbox"}

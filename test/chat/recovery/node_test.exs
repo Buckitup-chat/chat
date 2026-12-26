@@ -1,0 +1,61 @@
+defmodule Chat.Recovery.NodeTest do
+  @moduledoc "Chat as the node's host. Not async: the node, its key and the owner are one per VM."
+
+  use ExUnit.Case, async: false
+
+  import Chat.Test.RecoveryNodeFixtures
+  import Support.Rewire
+
+  alias Chat.Recovery.Node
+  alias Custodian.Endorsement
+
+  defmodule OfflineMock do
+    def online?, do: false
+  end
+
+  defmodule DownMock do
+    def online?, do: exit({:noproc, {GenServer, :call, [:connectivity, :online?, 5000]}})
+  end
+
+  rewire(Node, [{Chat.Recovery.Connectivity, OfflineMock}, as: OfflineNode])
+  rewire(Node, [{Chat.Recovery.Connectivity, DownMock}, as: SwitchDownNode])
+
+  setup :allow_node
+
+  test "a draft names the node's own key and chat's deployment, with the URLs to offer" do
+    assert {:ok, draft} = Node.call(:draft)
+    assert draft.id == Node.KeyStore.id()
+    assert draft.chain == "eip155:11155111"
+    assert draft.contract == "0x45907bd5636ccece1819fcd6433dec71c78f3bb3"
+    # `localhost` is not a name to offer
+    assert draft.url_candidates == []
+  end
+
+  test "no node where the configuration does not allow one" do
+    for changes <- [%{node: false}, %{chain_id: nil}, %{rpc_url: nil}] do
+      configure_node(changes)
+      assert {:error, :not_running, :disabled} = Node.call(:draft)
+      assert {:error, :not_running, :disabled} = Node.call(:info)
+    end
+  end
+
+  test "only the owner of the device endorses" do
+    owner = create_owner()
+    {:ok, draft} = Node.call(:draft)
+
+    assert {:error, :refused, :not_owner} =
+             Node.call(:endorse, endorsement(create_account("Stranger"), draft))
+
+    assert {:ok, %{status: "endorsed"}} = Node.call(:endorse, endorsement(owner, draft))
+    assert Endorsement.in_force?()
+
+    create_owner()
+    refute Endorsement.in_force?()
+  end
+
+  test "a connectivity switch that is down counts as offline" do
+    refute OfflineNode.online?()
+    refute SwitchDownNode.online?()
+    assert Node.online?()
+  end
+end

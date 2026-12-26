@@ -11,11 +11,8 @@ defmodule Chat.Test.RecoveryNodeFixtures do
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Recovery.Config
   alias Chat.Recovery.Connectivity
-  alias Chat.Repo
-  alias Chat.TimeKeeper
-  alias Custodian.Api
-  alias Custodian.Descriptor
-  alias Custodian.Runner
+  alias Custodian.Test.Chain
+  alias Custodian.Test.NodeFixtures
 
   @admin_keys [:pq_admin, :recovery_node_key, :recovery_node_endorsement]
 
@@ -52,16 +49,6 @@ defmodule Chat.Test.RecoveryNodeFixtures do
 
   defp forget_node, do: Enum.each(@admin_keys, &CubDB.delete(AdminDb.db(), &1))
 
-  @doc "Returns once the node, if one was started, has checked its store"
-  def await_node do
-    # Each answers after the start, or the check, that it has queued
-    for name <- [Runner, Api], pid = Process.whereis(name), do: :sys.get_state(pid)
-  end
-
-  @doc "Marks the store as written by a node of another version"
-  def set_store_format(format),
-    do: Repo.query!("UPDATE recovery_node_meta SET store_format = $1", [format])
-
   def create_account(name \\ "Owner") do
     identity = User.generate_pq_identity(name)
 
@@ -77,34 +64,14 @@ defmodule Chat.Test.RecoveryNodeFixtures do
     owner
   end
 
-  @doc "The body `account`'s client posts after it got `draft`. `signed` replaces what it signs."
-  def endorsement(account, draft, posted \\ %{}, signed \\ %{}) do
-    fields =
-      %{
-        id: draft.id,
-        chain: draft.chain,
-        contract: draft.contract,
-        operator: account.user_hash,
-        urls: ["https://node.example/recovery/node"],
-        issued_at: 1_791_200_000
-      }
-      |> Map.merge(posted)
+  defdelegate endorsement(account, draft, posted \\ %{}, signed \\ %{}), to: NodeFixtures
+  defdelegate await_node(), to: NodeFixtures
+  defdelegate set_store_format(format), to: NodeFixtures
+  defdelegate fresh_nonce(), to: NodeFixtures
 
-    signature =
-      fields
-      |> Map.merge(signed)
-      |> Descriptor.signed_bytes()
-      |> EnigmaPq.sign(account.sign_skey)
-
-    %{
-      "operator" => fields.operator,
-      "urls" => fields.urls,
-      "issued_at" => fields.issued_at,
-      "operator_sig" => Base.encode64(signature)
-    }
+  @doc "The node's chain reads go to the stub of `Custodian.Test.Chain`. Undone on exit."
+  def stub_node_chain(_context \\ %{}) do
+    Application.put_env(:chat, Chat.Recovery.Node, rpc_opts: Chain.rpc_opts())
+    ExUnit.Callbacks.on_exit(fn -> Application.delete_env(:chat, Chat.Recovery.Node) end)
   end
-
-  @doc "A fresh nonce signed now, for `Custodian.Store.put/5` and `stage/5`"
-  def fresh_nonce,
-    do: {"t" <> Integer.to_string(System.unique_integer([:positive])), TimeKeeper.now_unix()}
 end

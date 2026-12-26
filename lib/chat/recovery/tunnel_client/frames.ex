@@ -5,7 +5,7 @@ defmodule Chat.Recovery.TunnelClient.Frames do
   forwarded request.
 
   A forwarded request is served as the node's own route would serve it
-  (`ChatWeb.Recovery.NodeController`): the same op of `Custodian.call/2`, the
+  (`ChatWeb.Recovery.NodeController`): the same op of `Chat.Recovery.Node.call/2`, the
   path and query parameters over the body's, and the status from
   `Custodian.Answer`. Only the node's public routes are served; anything else,
   the endorsement routes included, answers `404` whatever the gateway sent.

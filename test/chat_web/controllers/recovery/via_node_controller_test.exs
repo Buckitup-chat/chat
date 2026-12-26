@@ -8,21 +8,19 @@ defmodule ChatWeb.Recovery.ViaNodeControllerTest do
   use ChatWeb.ConnCase, async: false
   use ChatWeb.DataCase, async: false
 
-  import Chat.Test.RecoveryDepositFixtures, only: [deposit_request: 2, stub_secret: 1]
+  import Custodian.Test.DepositFixtures, only: [deposit_request: 2, stub_secret: 1]
   import Chat.Test.RecoveryGatewayFixtures
   import Chat.Test.RecoveryNodeFixtures
-  import Chat.Test.RecoveryReleaseFixtures
+  import Custodian.Test.ReleaseFixtures
   import Chat.Test.RecoveryTunnelDevice
   import Support.LogHelper
 
   alias Chat.Recovery.Gateway
-  alias Chat.Test.RecoveryChain
 
   setup :allow_node
 
   setup do
-    Application.put_env(:chat, Custodian.Chain, rpc_opts: RecoveryChain.rpc_opts())
-    on_exit(fn -> Application.delete_env(:chat, Custodian.Chain) end)
+    stub_node_chain()
     start_supervised!(Custodian.Supervisor)
     await_node()
 

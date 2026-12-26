@@ -9,6 +9,7 @@ defmodule ChatWeb.Recovery.TunnelController do
   alias Chat.Recovery.Gateway
   alias Chat.Recovery.Gateway.Tunnel
   alias ChatWeb.Recovery.NotFoundController
+  alias ChatWeb.Utils.ClientIp
 
   # A descriptor with an operator's PQ signature is under 8 KiB
   @max_frame_size 64 * 1024
@@ -18,7 +19,7 @@ defmodule ChatWeb.Recovery.TunnelController do
       idle_timeout = Gateway.idle_timeout()
 
       state = %{
-        address: Gateway.address_key(conn.remote_ip),
+        address: Gateway.address_key(ClientIp.of(conn)),
         host: Gateway.host(),
         policy: Gateway.policy(),
         idle_timeout: idle_timeout,

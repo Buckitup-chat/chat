@@ -231,6 +231,9 @@ Per gateway, in its configuration, enforced under either policy:
   get `429`. This is accepted;
 - body size (default 64 KiB) and answer timeout (default 20 s).
 
+A client address is the peer's, or the last `X-Forwarded-For` entry when the
+peer is a reverse proxy listed in `TRUSTED_PROXIES` (none by default).
+
 Counters live in memory and reset on restart: they are abuse limits, not
 accounting.
 

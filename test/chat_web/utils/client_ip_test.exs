@@ -44,6 +44,18 @@ defmodule ChatWeb.Utils.ClientIpTest do
     assert ClientIp.of(from({172, 18, 0, 2}, "not-an-address"), @proxies) == {172, 18, 0, 2}
   end
 
+  test "from a socket's peer and its header values, the last value's last entry" do
+    assert ClientIp.of_peer({127, 0, 0, 1}, ["198.51.100.1", "203.0.113.7"], @proxies) ==
+             {203, 0, 113, 7}
+
+    assert ClientIp.of_peer({192, 168, 1, 20}, ["203.0.113.7"], @proxies) == {192, 168, 1, 20}
+    assert ClientIp.of_peer({127, 0, 0, 1}, [], @proxies) == {127, 0, 0, 1}
+  end
+
+  test "an IPv4 peer on a dual-stack socket comes out as IPv4, as a forwarded one does" do
+    assert ClientIp.of_peer({0, 0, 0, 0, 0, 0xFFFF, 0x0102, 0x0304}, [], @proxies) == {1, 2, 3, 4}
+  end
+
   test "malformed proxy addresses are skipped" do
     assert ClientIp.parse(["10.0.0.1", "nope", " 10.0.0.2 "]) == [{10, 0, 0, 1}, {10, 0, 0, 2}]
   end

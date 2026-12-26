@@ -15,19 +15,14 @@ defmodule Chat.Recovery.TunnelClients.Sync do
   def start_link(opts),
     do: GenServer.start_link(__MODULE__, opts, name: Keyword.fetch!(opts, :names).sync)
 
-  @doc "The node's endorsed descriptor, as its own `/info` serves it; `nil` before one is in force"
-  @spec own_descriptor() :: map() | nil
-  def own_descriptor do
-    case Endorsement.descriptor() do
-      {:ok, %{node_sig: sig} = descriptor} when sig != nil -> descriptor
-      _ -> nil
-    end
-  end
-
   @impl true
   def init(opts) do
     {names, opts} = Keyword.pop!(opts, :names)
-    opts = opts |> Keyword.delete(:name) |> Keyword.put_new(:descriptor, &own_descriptor/0)
+
+    opts =
+      opts
+      |> Keyword.delete(:name)
+      |> Keyword.put_new(:descriptor, &Endorsement.signed_descriptor/0)
 
     {:ok,
      %{
@@ -64,11 +59,10 @@ defmodule Chat.Recovery.TunnelClients.Sync do
     {:noreply, state}
   end
 
-  defp gateway_urls(%{urls: urls}) when is_list(urls),
-    do: urls |> Enum.filter(&NodeUrl.gateway?/1) |> Enum.uniq()
+  defp gateway_urls(nil), do: []
 
-  defp gateway_urls(%{"urls" => urls}), do: gateway_urls(%{urls: urls})
-  defp gateway_urls(_none), do: []
+  defp gateway_urls(%{urls: urls}),
+    do: urls |> Enum.filter(&NodeUrl.gateway?/1) |> Enum.uniq()
 
   # The registry drops a stopped client asynchronously: a dead pid is not running
   defp running(state) do

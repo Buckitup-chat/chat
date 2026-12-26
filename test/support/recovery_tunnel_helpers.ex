@@ -59,7 +59,7 @@ defmodule Chat.Test.RecoveryTunnelHelpers do
   end
 
   defp descriptor(ctx, hosts),
-    do: gateway_descriptor(ctx.key, ctx.operator, Enum.map(hosts, &via(ctx, &1)))
+    do: node_descriptor(ctx.key, ctx.operator, Enum.map(hosts, &via(ctx, &1)))
 
   @doc "The node's URL through the gateway `host`"
   def via(ctx, host), do: Gateway.via_url(host, ctx.key.id)
@@ -68,6 +68,9 @@ defmodule Chat.Test.RecoveryTunnelHelpers do
 
   @doc "The state of the tunnel to `host`"
   def state_of(ctx, host), do: ctx.name |> TunnelClients.states() |> Map.get(via(ctx, host))
+
+  @doc "Whether the tunnel to `host` is registered at its gateway"
+  def connected?(ctx, host), do: match?(%{state: :connected}, state_of(ctx, host))
 
   @doc "Forwards `frame` over the newest unread connection of the gateway `host`"
   def forward(host, frame) do

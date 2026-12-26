@@ -41,7 +41,7 @@ defmodule Chat.Recovery.TunnelClientFailuresTest do
     assert_receive {:gateway_answer, @gw, answer}, @wait
     assert answer == %{"req_id" => "r1", "status" => 500, "body" => %{"error" => "internal"}}
     refute_received {:gateway_closed, @gw}
-    assert %{state: :connected} = state_of(ctx, @gw)
+    assert connected?(ctx, @gw)
   end
 
   test "a gateway that never answers the registration is dialled again", ctx do
@@ -88,7 +88,7 @@ defmodule Chat.Recovery.TunnelClientFailuresTest do
     serve(ctx, @other_gw)
     descriptor = start_tunnels(ctx, [@gw], call: fn :health, _args -> {:ok, %{}} end)
     assert_receive {:gateway_registered, @gw, _id}, @wait
-    retry_until(@wait, fn -> assert match?(%{state: :connected}, state_of(ctx, @gw)) end)
+    retry_until(@wait, fn -> assert connected?(ctx, @gw) end)
     connected = state_of(ctx, @gw)
 
     endorse(ctx, descriptor, [@gw, @other_gw])
@@ -107,7 +107,7 @@ defmodule Chat.Recovery.TunnelClientFailuresTest do
     for failures <- 0..2 do
       assert_receive {:gateway_connected, @gw, socket}, @wait
       assert_receive {:gateway_registered, @gw, _id}, @wait
-      retry_until(@wait, fn -> assert match?(%{state: :connected}, state_of(ctx, @gw)) end)
+      retry_until(@wait, fn -> assert connected?(ctx, @gw) end)
       assert failures(ctx, @gw) == failures
       send(socket, :close)
       assert_receive {:gateway_closed, @gw}, @wait
@@ -118,6 +118,16 @@ defmodule Chat.Recovery.TunnelClientFailuresTest do
   end
 
   defp failures(ctx, host), do: ctx |> client(host) |> :sys.get_state() |> Map.fetch!(:failures)
+
+  defp client(ctx, host) do
+    [{pid, _status}] =
+      ctx.name
+      |> TunnelClients.names()
+      |> Map.fetch!(:registry)
+      |> Registry.lookup(via(ctx, host))
+
+    pid
+  end
 
   test "a gateway unlisted and listed again at once gets its tunnel back", ctx do
     serve(ctx, @gw)
@@ -135,15 +145,5 @@ defmodule Chat.Recovery.TunnelClientFailuresTest do
 
     assert_receive {:gateway_registered, @gw, _id}, @wait
     :sys.resume(cleaner)
-  end
-
-  defp client(ctx, host) do
-    [{pid, _status}] =
-      ctx.name
-      |> TunnelClients.names()
-      |> Map.fetch!(:registry)
-      |> Registry.lookup(via(ctx, host))
-
-    pid
   end
 end

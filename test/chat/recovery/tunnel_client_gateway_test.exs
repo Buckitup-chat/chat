@@ -22,7 +22,7 @@ defmodule Chat.Recovery.TunnelClientGatewayTest do
 
   setup do
     key = node_key()
-    descriptor = gateway_descriptor(key, create_account(), [Gateway.via_url(@host, key.id)])
+    descriptor = node_descriptor(key, create_account(), [Gateway.via_url(@host, key.id)])
     name = Module.concat(__MODULE__, "T#{System.unique_integer([:positive])}")
 
     %{key: key, descriptor: descriptor, name: name}

@@ -7,7 +7,7 @@ defmodule Chat.Recovery.TunnelClientTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.RecoveryFakeGateway, only: [stop_gateway: 1]
-  import Chat.Test.RecoveryGatewayFixtures, only: [gateway_descriptor: 3]
+  import Chat.Test.RecoveryGatewayFixtures, only: [node_descriptor: 3]
   import Chat.Test.RecoveryTunnelHelpers
   import Support.RetryHelper
 
@@ -32,7 +32,7 @@ defmodule Chat.Recovery.TunnelClientTest do
 
     assert_receive {:gateway_registered, @gw_a, node_id}, @wait
     assert node_id == ctx.key.id
-    retry_until(@wait, fn -> assert match?(%{state: :connected}, state_of(ctx, @gw_a)) end)
+    retry_until(@wait, fn -> assert connected?(ctx, @gw_a) end)
 
     forward(@gw_a, %{req_id: "r1", method: "GET", path: "/shares/s1", query: "nonce=n", body: %{}})
 
@@ -70,7 +70,7 @@ defmodule Chat.Recovery.TunnelClientTest do
 
     serve(ctx, @gw_a, port: port)
     assert_receive {:gateway_registered, @gw_a, _id}, @wait
-    retry_until(@wait, fn -> assert match?(%{state: :connected}, state_of(ctx, @gw_a)) end)
+    retry_until(@wait, fn -> assert connected?(ctx, @gw_a) end)
   end
 
   test "a gateway closing the tunnel gets the node back", ctx do
@@ -95,7 +95,7 @@ defmodule Chat.Recovery.TunnelClientTest do
     forward(@gw_b, %{req_id: "r2", method: "GET", path: "/health", query: "", body: %{}})
 
     assert_receive {:gateway_answer, @gw_b, %{"status" => 200}}, @wait
-    assert %{state: :connected} = state_of(ctx, @gw_b)
+    assert connected?(ctx, @gw_b)
     retry_until(@wait, fn -> assert state_of(ctx, @gw_a).state == :connecting end)
   end
 
@@ -117,21 +117,24 @@ defmodule Chat.Recovery.TunnelClientTest do
     end)
   end
 
-  test "pings the gateway, and opens anew a tunnel silent past the idle timeout", ctx do
+  test "pings the gateway", ctx do
     serve(ctx, @gw_a)
     start_tunnels(ctx, [@gw_a], ping_every: 30)
-    assert_receive {:gateway_ping, @gw_a}, @wait
 
-    stop_supervised!(TunnelClients)
-    serve(ctx, @gw_b)
-    start_tunnels(ctx, [@gw_b], ping_every: 50, idle_timeout: 10)
-    assert_receive {:gateway_registered, @gw_b, _id}, @wait
-    assert_receive {:gateway_closed, @gw_b}, @wait
-    assert_receive {:gateway_registered, @gw_b, _id}, @wait
+    assert_receive {:gateway_ping, @gw_a}, @wait
+  end
+
+  test "a tunnel silent past the idle timeout is opened anew", ctx do
+    serve(ctx, @gw_a)
+    start_tunnels(ctx, [@gw_a], ping_every: 50, idle_timeout: 10)
+
+    assert_receive {:gateway_registered, @gw_a, _id}, @wait
+    assert_receive {:gateway_closed, @gw_a}, @wait
+    assert_receive {:gateway_registered, @gw_a, _id}, @wait
   end
 
   test "a direct URL of the node opens no tunnel", ctx do
-    descriptor = gateway_descriptor(ctx.key, ctx.operator, ["https://node.example/recovery/node"])
+    descriptor = node_descriptor(ctx.key, ctx.operator, ["https://node.example/recovery/node"])
     start_supervised!({TunnelClients, name: ctx.name, descriptor: fn -> descriptor end})
 
     assert TunnelClients.states(ctx.name) == %{}

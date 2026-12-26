@@ -20,35 +20,21 @@ defmodule Chat.Recovery.TunnelClient do
 
   Its `t:Chat.Recovery.TunnelClient.Status.t/0`, for the owner's screen, is its value in the registry.
 
-  Options: `:url`, `:registry` and `:tasks`, the `Task.Supervisor` requests
-  are served under (required); `:descriptor`, `:sign` and
-  `:call`, the node's descriptor, key and facade; `:dial`, where to connect
-  for a gateway URL, the URL's own https host by default; and the timings.
+  Options, kept in `Chat.Recovery.TunnelClient.State`: `:url`, `:registry`,
+  `:tasks`, the `Task.Supervisor` requests are served under, and `:descriptor`,
+  which reads the node's descriptor (required); `:sign` and `:call`, the node's
+  key and facade; `:dial`, where to connect for a gateway URL, the URL's own
+  https host by default; and the timings.
   """
 
   use GenServer
 
   use Toolbox.OriginLog
 
-  alias Chat.Recovery.Gateway
   alias Chat.Recovery.TunnelClient.Frames
   alias Chat.Recovery.TunnelClient.Socket
+  alias Chat.Recovery.TunnelClient.State
   alias Chat.Recovery.TunnelClient.Status
-
-  # The gateway chooses its refusal text: the owner's screen and the log get this much
-  @max_reason 64
-
-  @defaults [
-    ping_every: :timer.seconds(25),
-    idle_timeout: :timer.seconds(60),
-    retry_after: :timer.seconds(1),
-    max_backoff: :timer.minutes(5),
-    connect_timeout: :timer.seconds(10),
-    registration_timeout: :timer.seconds(15),
-    call: &Custodian.call/2,
-    sign: &Custodian.KeyStore.AdminDb.sign/1,
-    descriptor: &Chat.Recovery.TunnelClients.Sync.own_descriptor/0
-  ]
 
   def child_spec(opts),
     do: %{id: {__MODULE__, Keyword.fetch!(opts, :url)}, start: {__MODULE__, :start_link, [opts]}}
@@ -69,33 +55,11 @@ defmodule Chat.Recovery.TunnelClient do
     # For `terminate/2`: the gateway learns of the close at once
     Process.flag(:trap_exit, true)
 
-    config =
-      @defaults
-      |> Keyword.merge(Application.get_env(:chat, __MODULE__, []))
-      |> Keyword.merge(opts)
-      |> Map.new()
-
-    uri = URI.parse(config.url)
-    dial = Map.get(config, :dial, fn %URI{host: host, port: port} -> {:https, host, port} end)
-
     state =
-      Map.merge(config, %{
-        host: Gateway.endpoint_host(uri),
-        path:
-          uri.path
-          |> String.split("/")
-          |> Enum.drop(-2)
-          |> Enum.concat(["tunnel"])
-          |> Enum.join("/"),
-        dial: dial.(uri),
-        socket: nil,
-        session: nil,
-        registered: false,
-        sent_descriptor: nil,
-        refused: nil,
-        failures: 0,
-        seen_at: now()
-      })
+      :chat
+      |> Application.get_env(__MODULE__, [])
+      |> Keyword.merge(opts)
+      |> State.new()
 
     {:ok, state, {:continue, :connect}}
   end
@@ -144,14 +108,14 @@ defmodule Chat.Recovery.TunnelClient do
   end
 
   defp connect(state) do
-    state = %{state | refused: nil, registered: false}
+    state = State.attempt(state)
 
     case Socket.connect(state.dial, state.path, state.connect_timeout) do
       {:ok, socket} ->
-        session = make_ref()
+        %{session: session} = state = State.opened(state, socket)
         Process.send_after(self(), {:ping, session}, state.ping_every)
         Process.send_after(self(), {:registration_deadline, session}, state.registration_timeout)
-        {:noreply, %{state | socket: socket, session: session, seen_at: now()}}
+        {:noreply, state}
 
       {:error, reason} ->
         back_off(state, reason)
@@ -162,7 +126,7 @@ defmodule Chat.Recovery.TunnelClient do
     case Socket.stream(state.socket, message) do
       {:ok, socket, frames} ->
         frames
-        |> Enum.reduce({:ok, %{state | socket: socket, seen_at: now()}}, &take_frame/2)
+        |> Enum.reduce({:ok, State.heard(state, socket)}, &take_frame/2)
         |> after_frames()
 
       {:error, socket, reason} ->
@@ -191,7 +155,7 @@ defmodule Chat.Recovery.TunnelClient do
       {:ok, %{"ok" => true}} when not state.registered -> accepted(state)
       # A descriptor update is answered `ok` too
       {:ok, %{"ok" => true}} -> {:ok, state}
-      {:ok, %{"error" => reason}} when is_binary(reason) -> {:ok, refused(state, reason)}
+      {:ok, %{"error" => reason}} when is_binary(reason) -> {:ok, State.refused(state, reason)}
       {:ok, %{"req_id" => _} = request} when state.registered -> serve(state, request)
       _ -> {:closed, state, :malformed}
     end
@@ -227,8 +191,6 @@ defmodule Chat.Recovery.TunnelClient do
     end
   end
 
-  defp refused(state, reason), do: %{state | refused: String.slice(reason, 0, @max_reason)}
-
   defp serve(state, request) do
     client = self()
     session = state.session
@@ -246,7 +208,7 @@ defmodule Chat.Recovery.TunnelClient do
   end
 
   defp ping(state) do
-    if now() - state.seen_at >= state.idle_timeout do
+    if State.idle?(state) do
       back_off(state, :idle)
     else
       Process.send_after(self(), {:ping, state.session}, state.ping_every)
@@ -269,9 +231,7 @@ defmodule Chat.Recovery.TunnelClient do
   defp back_off(state, reason) do
     if state.socket, do: Socket.close(state.socket)
 
-    delay =
-      (state.retry_after * 2 ** min(state.failures, 20)) |> min(state.max_backoff) |> jitter()
-
+    delay = State.backoff_delay(state)
     Process.send_after(self(), :connect, delay)
     next_attempt_at = DateTime.add(DateTime.utc_now(), delay, :millisecond)
     Status.put(state.registry, state.url, Status.down(state.refused, next_attempt_at))
@@ -280,17 +240,11 @@ defmodule Chat.Recovery.TunnelClient do
     |> Enum.concat([inspect(state.refused || reason)])
     |> log(:warning)
 
-    {:noreply,
-     %{state | socket: nil, session: nil, registered: false, failures: state.failures + 1}}
+    {:noreply, State.closed(state)}
   end
-
-  # Between half the delay and all of it: tunnels of many devices do not come back at once
-  defp jitter(delay), do: div(delay, 2) + :rand.uniform(div(delay, 2) + 1) - 1
 
   @impl true
   def terminate(_reason, state) do
     if state.socket, do: Socket.close(state.socket)
   end
-
-  defp now, do: System.monotonic_time(:millisecond)
 end

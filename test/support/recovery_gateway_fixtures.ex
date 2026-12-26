@@ -33,13 +33,22 @@ defmodule Chat.Test.RecoveryGatewayFixtures do
   end
 
   @doc """
-  A descriptor of `key`, endorsed by `operator` (an account), listing this
-  gateway unless `urls` is given. `overrides` replace fields after signing.
+  A descriptor of `key` as the gateway receives it, endorsed by `operator` (an
+  account), listing this gateway unless `urls` is given. `overrides` replace
+  fields after signing.
   """
   def gateway_descriptor(key, operator, urls \\ nil, overrides \\ %{}) do
+    key
+    |> node_descriptor(operator, urls || [Gateway.via_url(@host, key.id)])
+    |> Map.new(fn {field, value} -> {Atom.to_string(field), value} end)
+    |> Map.merge(overrides)
+  end
+
+  @doc "A descriptor of `key` as the node itself keeps it, endorsed by `operator` with `urls`"
+  def node_descriptor(key, operator, urls) do
     fields = %{
       id: key.id,
-      urls: urls || [Gateway.via_url(@host, key.id)],
+      urls: urls,
       chain: "eip155:11155111",
       contract: "0x" <> String.duplicate("ab", 20),
       operator: operator.user_hash,
@@ -48,14 +57,11 @@ defmodule Chat.Test.RecoveryGatewayFixtures do
 
     bytes = Descriptor.signed_bytes(fields)
 
-    fields
-    |> Map.new(fn {field, value} -> {Atom.to_string(field), value} end)
-    |> Map.merge(%{
-      "node_pubkey" => hex(key.public),
-      "node_sig" => key |> sign(bytes) |> hex(),
-      "operator_sig" => bytes |> EnigmaPq.sign(operator.sign_skey) |> Base.encode64()
+    Map.merge(fields, %{
+      node_pubkey: hex(key.public),
+      node_sig: key |> sign(bytes) |> hex(),
+      operator_sig: bytes |> EnigmaPq.sign(operator.sign_skey) |> Base.encode64()
     })
-    |> Map.merge(overrides)
   end
 
   @doc "The proof `key` sends to register at `host` with `challenge`"

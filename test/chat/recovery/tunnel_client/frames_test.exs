@@ -14,13 +14,7 @@ defmodule Chat.Recovery.TunnelClient.FramesTest do
            %{"id" => "s1", "nonce" => "n", "share" => "x"}},
           {"POST", "/shares/s1/release", "", :release, %{"id" => "s1", "share" => "x"}}
         ] do
-      frame = %{
-        "req_id" => "r",
-        "method" => method,
-        "path" => path,
-        "query" => query,
-        "body" => %{"share" => "x"}
-      }
+      frame = frame(method, path, %{"query" => query, "body" => %{"share" => "x"}})
 
       assert %{req_id: "r", status: 200, body: %{op: ^op, args: ^args}} =
                Frames.answer(frame, fn op, args -> {:ok, %{op: op, args: args}} end)
@@ -35,10 +29,8 @@ defmodule Chat.Recovery.TunnelClient.FramesTest do
           {"DELETE", "/shares/s1"},
           {"GET", "/shares/s1/release/more"}
         ] do
-      frame = %{"req_id" => "r", "method" => method, "path" => path, "query" => "", "body" => %{}}
-
       assert %{status: 404, body: %{error: "not_found"}} =
-               Frames.answer(frame, fn _op, _args -> flunk("reached the node") end)
+               Frames.answer(frame(method, path), fn _op, _args -> flunk("reached the node") end)
     end
 
     assert %{status: 404} =
@@ -46,13 +38,7 @@ defmodule Chat.Recovery.TunnelClient.FramesTest do
   end
 
   test "statuses are the node routes' own" do
-    frame = %{
-      "req_id" => "r",
-      "method" => "GET",
-      "path" => "/health",
-      "query" => "",
-      "body" => %{}
-    }
+    frame = frame("GET", "/health")
 
     assert %{status: 503, body: %{error: "not_running", reason: :offline}} =
              Frames.answer(frame, fn _, _ -> {:error, :not_running, :offline} end)
@@ -62,13 +48,7 @@ defmodule Chat.Recovery.TunnelClient.FramesTest do
   end
 
   test "a request that fails is answered still, with its req_id" do
-    frame = %{
-      "req_id" => "r",
-      "method" => "GET",
-      "path" => "/shares/s1",
-      "query" => "",
-      "body" => %{}
-    }
+    frame = frame("GET", "/shares/s1")
 
     for call <- [
           fn _, _ -> {:error, :refused, :reason_no_status_knows} end,
@@ -89,5 +69,10 @@ defmodule Chat.Recovery.TunnelClient.FramesTest do
 
     assert Frames.registration(%{"id" => key.id}, challenge, "gw.example", node_signer(key)) ==
              %{descriptor: %{"id" => key.id}, sig: tunnel_proof(key, challenge, "gw.example")}
+  end
+
+  defp frame(method, path, fields \\ %{}) do
+    %{"req_id" => "r", "method" => method, "path" => path, "query" => "", "body" => %{}}
+    |> Map.merge(fields)
   end
 end

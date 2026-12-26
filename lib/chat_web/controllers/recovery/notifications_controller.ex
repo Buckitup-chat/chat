@@ -12,6 +12,7 @@ defmodule ChatWeb.Recovery.NotificationsController do
 
   use ChatWeb, :controller
 
+  alias Chat.Pq.ReadGate
   alias Chat.Recovery.Config
   alias Chat.Recovery.Notifications
   alias Chat.Recovery.Notifications.Telegram
@@ -21,12 +22,20 @@ defmodule ChatWeb.Recovery.NotificationsController do
 
   @address ~r/\A0x[0-9a-f]{40}\z/i
 
-  @doc "`{wallet, kind, target, ts, sig}` → `201 {id, kind, secret}`; the secret is shown once"
+  @doc """
+  `{wallet, kind, target, ts, sig}` → `201 {id, kind, secret}`; the secret, of a
+  webhook only, is shown once.
+
+  `kind: "buckitup"` takes both halves of the owner: the wallet's signature over
+  the `user_hash` in `target`, and `auth: {challenge_id, signature}`, that
+  account's proof as `/electric/v1/ingest` takes it.
+  """
   def subscribe(conn, params) do
     with {:enabled, true} <- {:enabled, Config.enabled?(:notifications)},
          {:kind, "" <> kind} <- {:kind, params["kind"]},
          {:target, "" <> target} when target != "" <- {:target, params["target"]},
          {:ok, wallet} <- prove(params, {:subscribe, kind, target}),
+         :ok <- prove_account(kind, target, params["auth"]),
          {:ok, created} <- Notifications.subscribe(wallet, kind, target) do
       conn |> put_status(201) |> json(created)
     else
@@ -84,6 +93,19 @@ defmodule ChatWeb.Recovery.NotificationsController do
     end
   end
 
+  # A `buckitup` target is an account, which proves itself
+  defp prove_account("buckitup", user_hash, auth) do
+    with %{"challenge_id" => challenge_id, "signature" => signature} <- auth,
+         {:ok, _sign_pkey} <- ReadGate.verify_user(user_hash, challenge_id, signature) do
+      :ok
+    else
+      {:error, reason} -> {:error, {:unauthorized, "account not proven: #{reason}"}}
+      _ -> {:error, {:unauthorized, "auth with challenge_id and signature is required"}}
+    end
+  end
+
+  defp prove_account(_kind, _target, _auth), do: :ok
+
   defp ts!(params), do: params["ts"] |> unix_seconds() |> then(fn {:ok, ts} -> ts end)
 
   # A JSON body carries a number, a query a string
@@ -98,6 +120,10 @@ defmodule ChatWeb.Recovery.NotificationsController do
 
   defp unix_seconds(_), do: :error
 
+  # With the reason, for the client to offer the owner's vouch
+  defp refused(conn, {:witness_not_vouched = reason, message}),
+    do: conn |> refuse(403, message, %{reason: reason})
+
   defp refused(conn, {reason, message}) do
     status =
       case reason do
@@ -110,9 +136,11 @@ defmodule ChatWeb.Recovery.NotificationsController do
     conn |> refuse(status, message)
   end
 
-  defp refuse(conn, status, message) do
+  defp refuse(conn, status, message, extra \\ %{}) do
+    body = %{statusCode: status, error: Status.reason_phrase(status), message: message}
+
     conn
     |> put_status(status)
-    |> json(%{statusCode: status, error: Status.reason_phrase(status), message: message})
+    |> json(Map.merge(body, extra))
   end
 end

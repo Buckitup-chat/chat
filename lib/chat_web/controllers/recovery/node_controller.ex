@@ -7,7 +7,8 @@ defmodule ChatWeb.Recovery.NodeController do
   client would take the share for lost.
 
   `/endorsement` takes no session: only the device owner can make an endorsement
-  that passes (`Custodian.Endorsement`).
+  that passes (`Custodian.Endorsement`). Without the owner's vouch for the
+  KeyWitnessBot it answers `403 witness_not_vouched` (`Chat.Recovery.Node.Witness`).
   """
 
   use ChatWeb, :controller
@@ -24,10 +25,18 @@ defmodule ChatWeb.Recovery.NodeController do
   def endorse(conn, params), do: run(conn, :endorse, params)
 
   defp run(conn, op, args \\ %{}) do
-    {status, body} = op |> Node.call(args) |> Answer.to_http()
+    {status, body} = op |> Node.call(args) |> to_http()
 
     conn
     |> put_status(status)
     |> json(body)
+  end
+
+  defp to_http(result) do
+    case result do
+      # Chat's own refusal, which the node does not know
+      {:error, :refused, :witness_not_vouched = reason} -> {403, %{error: reason}}
+      _ -> Answer.to_http(result)
+    end
   end
 end

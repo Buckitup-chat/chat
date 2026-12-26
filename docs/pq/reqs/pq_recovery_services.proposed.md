@@ -830,12 +830,15 @@ from the server's KeyWitnessBot to the owner's `user_hash`.
 
 - **Enrolment** binds the two halves of the owner. The wallet signs the
   subscription, as for any subscription. The chat identity makes the request,
-  by the ingest PoP. The pair is stored with the subscription.
+  by the ingest PoP. The pair is stored with the subscription: `POST
+  …/subscriptions` `{wallet, kind: "buckitup", target: <user_hash>, ts, sig,
+  auth: {challenge_id, signature}}` → `201 {id, kind}`, `auth` as in
+  `/electric/v1/ingest`.
 - **Refused if the bot cannot write.** Notifications also run on servers with
   no node, where nobody may have vouched for the bot. If `Chat.Pq.WriteGate`
-  would refuse its rows, enrolment is refused as `witness_not_vouched`. If it
-  starts refusing later, deliveries wait with their attempts unspent, as
-  Telegram's do without a token.
+  would refuse its rows, enrolment is refused as `403` with `reason:
+  "witness_not_vouched"`. If it starts refusing later, deliveries wait with
+  their attempts unspent, as Telegram's do without a token.
 - **One sender, as for any subscription.** The message is an ordinary signed
   dialog row, and dialog sync carries it everywhere as one message.
 - **One message for owner and thief.** The server cannot tell who started a

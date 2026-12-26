@@ -8,6 +8,7 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
     only: [deposit_request: 2, deposit_request: 4, stub_secret: 1]
 
   import Chat.Test.RecoveryNodeFixtures
+  import Chat.Test.RecoveryWitnessFixtures
   import Custodian.Test.ReleaseFixtures
   import Support.Rewire
 
@@ -80,6 +81,7 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   describe "with the node running" do
     setup do
       stub_node_chain()
+      vouch_for_witness(create_owner())
       start_supervised!(Custodian.Supervisor)
       await_node()
       :ok

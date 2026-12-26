@@ -408,10 +408,15 @@ Custodian.Supervisor              started once the owner has endorsed the node
   ├─ Custodian.Store
   └─ Custodian.Api
 
-ChatWeb recovery node controller → Custodian.call/2 → the node
+ChatWeb recovery node controller → Chat.Recovery.Node.call/2 → Custodian.call/2 → the node
 ```
 
-Controllers call `Custodian.call/2`, which in the chat-VM mode is a function
+The node is a library of its own, `apps/custodian`, which knows nothing of
+chat. The application that runs it tells it at boot what it runs on
+(`Custodian.Host`: the repo, the key store, the deployment, the owner's key,
+the clock, the connectivity); chat does so in `Chat.Recovery.Node`.
+
+Controllers call `Chat.Recovery.Node.call/2`, which in the chat-VM mode is a function
 call and in the own-process mode an HTTP call to the node's localhost
 listener (§ Two ways to run). With no node running, it answers `503` for
 deposits and releases, and `/info` says why: not endorsed, offline, or a share

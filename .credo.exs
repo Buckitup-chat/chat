@@ -133,7 +133,14 @@
           {CredoNaming.Check.Consistency.ModuleFilename,
            [
              exit_status: 0,
-             excluded_paths: ["test/support", "priv", "rel", "mix.exs"],
+             excluded_paths: [
+               "test/support",
+               "apps/custodian/test/support",
+               "apps/custodian/test/own_support",
+               "priv",
+               "rel",
+               "mix.exs"
+             ],
              plugins: [CredoNaming.Check.Consistency.ModuleFilename.Plugins.Phoenix],
              acronyms: [
                {"GraphQL", "graphql"},

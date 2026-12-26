@@ -6,7 +6,7 @@ defmodule ChatWeb.Recovery.NotificationsControllerTest do
 
   import Chat.Test.RecoveryNotificationFixtures
   import Chat.Test.RecoveryReadApiFixtures, only: [configure_chain: 1]
-  import Chat.Test.RecoveryReleaseFixtures, only: [wallet: 0]
+  import Custodian.Test.ReleaseFixtures, only: [wallet: 0]
 
   alias Chat.Recovery.Notifications.Subscription
   alias Chat.Repo

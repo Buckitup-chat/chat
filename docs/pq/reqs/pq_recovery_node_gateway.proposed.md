@@ -143,7 +143,7 @@ gateway → device   {req_id, method, path: "/<rest>", query, body}
 device  → gateway  {req_id, status, body}
 ```
 
-- On the device, the frame goes to `Custodian.call/2` exactly as a direct
+- On the device, the frame goes to `Chat.Recovery.Node.call/2` exactly as a direct
   request to `/recovery/node/<rest>` would. The node does not know or care
   that it came through a tunnel.
 - **Nothing else crosses.** Only the node's public routes are forwarded:

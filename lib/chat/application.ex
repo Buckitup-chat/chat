@@ -15,6 +15,7 @@ defmodule Chat.Application do
   alias Chat.Recovery.Config, as: RecoveryConfig
   alias Chat.Recovery.Gateway, as: RecoveryGateway
   alias Chat.Recovery.Indexer, as: RecoveryIndexer
+  alias Chat.Recovery.Node, as: RecoveryNode
   alias Chat.Recovery.Notifications.Delivery.Sender, as: RecoverySender
   alias Chat.Recovery.Notifications.Telegram.Bot, as: RecoveryTelegramBot
   alias Chat.Recovery.TunnelClients, as: RecoveryTunnels
@@ -28,6 +29,7 @@ defmodule Chat.Application do
     Firmware.sweep()
     TurnConfig.setup()
     RecoveryConfig.setup()
+    RecoveryNode.setup()
 
     children =
       [
@@ -69,7 +71,7 @@ defmodule Chat.Application do
         {Chat.Recovery.Connectivity.Supervisor,
          services: [
            RecoveryIndexer.service(),
-           Custodian.Runner.service(),
+           RecoveryNode.service(),
            RecoveryGateway.service(),
            RecoveryTunnels.service(),
            RecoveryTelegramBot.service()

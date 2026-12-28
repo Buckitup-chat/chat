@@ -68,7 +68,7 @@ defmodule Chat.Recovery.Notifications.Delivery.SentLog do
           subscription_id: send.sub.id,
           event_id: send.payload.eventId,
           next_attempt_at: now + @lease,
-          inserted_at: DateTime.utc_now(:second)
+          inserted_at: DateTime.from_unix!(now)
         }
 
         __MODULE__
@@ -85,6 +85,16 @@ defmodule Chat.Recovery.Notifications.Delivery.SentLog do
         |> repo.update_all(set: [next_attempt_at: now + @lease])
         |> then(&match?({1, _}, &1))
     end
+  end
+
+  @doc "When the claimed delivery `key` was first claimed: the same for each of its attempts"
+  @spec first_claimed_at(String.t()) :: integer()
+  def first_claimed_at(key) do
+    query = from(l in __MODULE__, where: l.key == ^key, select: l.inserted_at)
+
+    query
+    |> Notifications.repo().one!()
+    |> DateTime.to_unix()
   end
 
   @doc "Marks the delivery sent at `now`"

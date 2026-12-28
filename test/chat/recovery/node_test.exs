@@ -63,7 +63,8 @@ defmodule Chat.Recovery.NodeTest do
     end
 
     test "chat in the vm mode runs the node, its tunnels and the watcher of their vouch" do
-      assert [{:node_witness, _, _}, {:node, _, _}, {:tunnels, _, _}] = Node.services()
+      assert [{:node_witness, _, _, :even_offline}, {:node, _, _}, {:tunnels, _, _}] =
+               Node.services()
     end
 
     test "chat as proxy runs neither" do

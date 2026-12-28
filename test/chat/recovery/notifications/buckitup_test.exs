@@ -133,6 +133,20 @@ defmodule Chat.Recovery.Notifications.BuckitupTest do
       for text <- texts, do: assert(text =~ "If this is not you, veto before executeAfter.")
     end
 
+    test "a retry of an alert stored but not marked sent adds no second message", ctx do
+      ctx |> enrol() |> json_response(201)
+      ctx.wallet.address |> secret_events(secret_id(), [{1, :voting}]) |> index()
+      assert 1 == Delivery.pass(Buckitup, ctx.now)
+      assert [message] = Repo.all(DialogMessage)
+
+      # The power went before `SentLog.mark_sent/2`: the lease runs out unsent
+      Repo.update_all(SentLog, set: [sent_at: nil])
+
+      assert 1 == Delivery.pass(Buckitup, ctx.now + 61)
+      assert [message] == Repo.all(DialogMessage)
+      assert 0 == Delivery.pass(Buckitup, ctx.now + 122)
+    end
+
     test "waits, attempts unspent, while the gate refuses the bot", ctx do
       put_gate(:guarded, ctx.account)
       vouch_for_witness(ctx.account)

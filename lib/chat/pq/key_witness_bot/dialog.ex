@@ -13,7 +13,6 @@ defmodule Chat.Pq.KeyWitnessBot.Dialog do
   alias Chat.Data.Schemas.DialogKey
   alias Chat.Data.Schemas.DialogMessage
   alias Chat.Data.Types.DialogHash
-  alias Chat.Data.Types.DialogMessageId
   alias Chat.Data.Types.DialogMessageSignHash
   alias Chat.Data.User
   alias Chat.Pq.Ingest
@@ -21,15 +20,24 @@ defmodule Chat.Pq.KeyWitnessBot.Dialog do
   alias Chat.Pq.KeyWitnessBot.Card
   alias Chat.TimeKeeper
 
-  @doc "Sends `text` to the user `peer_hash`, whose card must be on this server"
-  @spec send_text(String.t(), String.t()) :: :ok | {:error, term()}
-  def send_text(peer_hash, text) do
+  @doc """
+  Sends `text` to the user `peer_hash`, whose card must be on this server, as
+  the message `message_id`. One already stored is not sent again.
+  """
+  @spec send_text(String.t(), String.t(), String.t()) :: :ok | {:error, term()}
+  def send_text(peer_hash, text, message_id) do
+    if Dialog.get_message(message_id),
+      do: :ok,
+      else: write_message(peer_hash, text, message_id)
+  end
+
+  defp write_message(peer_hash, text, message_id) do
     with %{} = peer <- User.get_card(peer_hash) || {:error, :unknown_user},
          :ok <- Card.store(),
          message_key = KeyWitnessBot.message_key(peer_hash),
          :ok <- publish_key(peer, message_key) do
       peer_hash
-      |> message(text, message_key)
+      |> message(text, message_id, message_key)
       |> ingest("dialog_messages")
     end
   end
@@ -79,11 +87,11 @@ defmodule Chat.Pq.KeyWitnessBot.Dialog do
     {kem_ciphertext, EnigmaPq.aes_gcm_encrypt(message_key, wrap_key)}
   end
 
-  defp message(peer_hash, text, message_key) do
+  defp message(peer_hash, text, message_id, message_key) do
     sender_hash = KeyWitnessBot.user_hash()
 
     %DialogMessage{
-      message_id: DialogMessageId.generate(),
+      message_id: message_id,
       dialog_hash: DialogHash.for_pair(sender_hash, peer_hash),
       sender_hash: sender_hash,
       content_b64: text |> Jason.encode!() |> EnigmaPq.aes_gcm_encrypt(message_key),

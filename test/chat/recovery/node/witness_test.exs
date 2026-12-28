@@ -16,6 +16,7 @@ defmodule Chat.Recovery.Node.WitnessTest do
   alias Chat.Recovery.Node
   alias Chat.Recovery.Node.Witness
   alias Chat.Recovery.Node.Witness.Watcher
+  alias Chat.Recovery.TunnelClients
   alias Custodian.Endorsement
   alias Custodian.KeyStore
   alias Custodian.Runner
@@ -88,12 +89,13 @@ defmodule Chat.Recovery.Node.WitnessTest do
     assert down == Node.call(:holding, %{"id" => @secret_id})
   end
 
-  test "revoking a vouch stops the node, a new one starts it with the same key and shares", ctx do
+  test "revoking a vouch stops the node and its tunnels, a new one starts them with the same key and shares",
+       ctx do
     vouch_for_witness(ctx.owner)
     endorse_node(ctx.owner)
     start_switch()
-    start_supervised!({Watcher, switch: @switch, debounce: 10})
     retry_until(1_000, fn -> assert {:ok, _} = Node.call(:health) end)
+    assert Process.whereis(TunnelClients)
 
     owner_address = "0x" <> String.duplicate("a", 40)
     :ok = Custodian.Store.put(@secret_id, 1, "aa", owner_address, fresh_nonce())
@@ -101,14 +103,35 @@ defmodule Chat.Recovery.Node.WitnessTest do
 
     revoke_witness(ctx.owner, [:dialog_messages])
     notify_change()
-    retry_until(1_000, fn -> refute Process.whereis(Runner) end)
+    retry_until(1_000, fn -> refute Process.whereis(Runner) || Process.whereis(TunnelClients) end)
     assert {:error, :not_running, :witness_not_vouched} == Node.call(:release)
 
     vouch_for_witness(ctx.owner, [:dialog_messages])
     notify_change()
     retry_until(1_000, fn -> assert {:ok, %{nodeId: ^id, secrets: 1}} = Node.call(:health) end)
     assert {:ok, %{version: 1}} = Node.call(:holding, %{"id" => @secret_id})
+    retry_until(1_000, fn -> assert Process.whereis(TunnelClients) end)
   end
+
+  test "a vouch revoked while offline starts no node once online", ctx do
+    vouch_for_witness(ctx.owner)
+    endorse_node(ctx.owner)
+    start_switch(always_online: false, online_after: 10, offline_after: 10)
+    internet(true)
+    retry_until(1_000, fn -> assert Process.whereis(Runner) end)
+
+    internet(false)
+    retry_until(1_000, fn -> refute Process.whereis(Runner) end)
+    store_vouch(ctx.owner, write_scope("dialog_keys"), true)
+    notify_change()
+    retry_until(1_000, fn -> assert :not_vouched == Witness.known() end)
+
+    internet(true)
+    retry_until(1_000, fn -> assert Connectivity.online?(@switch) end)
+    refute Process.whereis(Runner) || Process.whereis(TunnelClients)
+  end
+
+  defp internet(up?), do: send(@switch, {:platform_response, {:internet, up?}})
 
   test "a deposit or release reaches no node still up after the revocation", ctx do
     vouch_for_witness(ctx.owner)
@@ -136,10 +159,9 @@ defmodule Chat.Recovery.Node.WitnessTest do
     :ok = owner |> endorsement(draft) |> Endorsement.accept()
   end
 
-  defp start_switch do
-    start_supervised!(
-      {Connectivity.Supervisor, name: @switch, services: [Node.service()], always_online: true}
-    )
+  defp start_switch(opts \\ [always_online: true]) do
+    services = Node.services(switch: @switch, debounce: 10)
+    start_supervised!({Connectivity.Supervisor, [name: @switch, services: services] ++ opts})
 
     Connectivity.online?(@switch)
     await_node()

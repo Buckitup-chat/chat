@@ -8,6 +8,7 @@ defmodule Chat.NetworkSynchronization.Electric.SyncBotCardPusherTest do
   alias Chat.Data.Schemas.UserCard
   alias Chat.Data.User
   alias Chat.NetworkSynchronization.Electric.SyncBotCardPusher
+  alias Chat.Pq.KeyWitnessBot
   alias Chat.Repo
   alias ChatSupport.Mocks.NetworkSynchronization.Electric.ServerIdentityMock
 
@@ -45,6 +46,16 @@ defmodule Chat.NetworkSynchronization.Electric.SyncBotCardPusherTest do
 
     assert :ok = SyncBotCardPusher.push(@peer_url)
     assert :ok = SyncBotCardPusher.push(@peer_url)
+  end
+
+  test "pushes the SyncBot's card alone, not the KeyWitnessBot's" do
+    put_server_identity()
+
+    assert :ok = SyncBotCardPusher.push(@peer_url)
+
+    assert [%UserCard{user_hash: pushed}] = Repo.all(UserCard)
+    assert pushed == ServerIdentityMock.user_hash()
+    refute pushed == KeyWitnessBot.user_hash()
   end
 
   test "push succeeds even in trust mode (user_card is never chain-gated)" do

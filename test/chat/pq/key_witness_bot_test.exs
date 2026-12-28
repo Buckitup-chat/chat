@@ -47,6 +47,15 @@ defmodule Chat.Pq.KeyWitnessBotTest do
     refute KeyWitnessBot |> :sys.get_status() |> inspect(limit: :infinity) =~ "skey"
   end
 
+  test "a bad value fails in the caller, not in the process that holds the keys" do
+    bot = Process.whereis(KeyWitnessBot)
+
+    assert_raise FunctionClauseError, fn -> KeyWitnessBot.message_key(nil) end
+    assert_raise FunctionClauseError, fn -> KeyWitnessBot.sign(nil) end
+
+    assert bot == Process.whereis(KeyWitnessBot)
+  end
+
   describe "the bot's card" do
     test "is a valid card of its own name, stored once" do
       :ok = KeyWitnessBot.Card.store()

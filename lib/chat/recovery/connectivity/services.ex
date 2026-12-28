@@ -9,6 +9,9 @@ defmodule Chat.Recovery.Connectivity.Services do
   until the next reconcile (the switch reconciles every minute), so it can
   never take chat down with it.
 
+  A service registered as `:even_offline` runs whenever its condition holds,
+  online or not.
+
   Starts and stops run inside the switch, so a service must start quickly (slow
   work goes to `handle_continue/2`) and must stop within 15 s, after which it
   is killed.
@@ -16,14 +19,21 @@ defmodule Chat.Recovery.Connectivity.Services do
 
   use Toolbox.OriginLog
 
+  @typedoc "`{id, child_spec_fun, condition_fun}`, and when it runs: `:online` unless given"
+  @type service ::
+          {atom(), (-> Supervisor.child_spec() | {module(), term()}), (-> boolean())}
+          | {atom(), (-> Supervisor.child_spec() | {module(), term()}), (-> boolean()),
+             :online | :even_offline}
+
   @stop_within :timer.seconds(15)
 
   @doc "Starts the services that should run and stops those that should not"
   def reconcile(names, online?) do
     names.table
     |> :ets.tab2list()
-    |> Enum.each(fn {id, child_spec_fun, condition_fun} ->
-      wanted? = online? and match?({:ok, true}, safely(id, condition_fun))
+    |> Enum.each(fn {id, child_spec_fun, condition_fun, runs} ->
+      wanted? =
+        (online? or runs == :even_offline) and match?({:ok, true}, safely(id, condition_fun))
 
       case {wanted?, running(names, id)} do
         {true, nil} -> start(names, id, child_spec_fun)
@@ -74,15 +84,20 @@ defmodule Chat.Recovery.Connectivity.Services do
   def create_table(names),
     do: :ets.new(names.table, [:named_table, :public, :set, read_concurrency: true])
 
-  def register(names, id, child_spec_fun, condition_fun) do
+  def register(names, id, child_spec_fun, condition_fun, runs \\ :online) do
     names.table
-    |> :ets.insert({id, child_spec_fun, condition_fun})
+    |> :ets.insert({id, child_spec_fun, condition_fun, runs})
   end
 
+  @spec register_all(map(), [service()]) :: :ok
   def register_all(names, services) do
     services
-    |> Enum.each(fn {id, child_spec_fun, condition_fun} ->
-      register(names, id, child_spec_fun, condition_fun)
+    |> Enum.each(fn
+      {id, child_spec_fun, condition_fun} ->
+        register(names, id, child_spec_fun, condition_fun)
+
+      {id, child_spec_fun, condition_fun, runs} ->
+        register(names, id, child_spec_fun, condition_fun, runs)
     end)
   end
 

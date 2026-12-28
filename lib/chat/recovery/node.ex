@@ -104,13 +104,13 @@ defmodule Chat.Recovery.Node do
 
   @doc """
   What the connectivity switch runs for the node: the node itself, the tunnels
-  to its gateways, and the watcher of the vouch both need. As `proxy` none,
-  whatever endorsement AdminDB still has: the node is another process', and a
-  server needs no tunnel.
+  to its gateways, and the watcher of the vouch both need (`watcher_opts` go to
+  it). As `proxy` none, whatever endorsement AdminDB still has: the node is
+  another process', and a server needs no tunnel.
   """
-  def services do
+  def services(watcher_opts \\ []) do
     case Config.node_mode() do
-      :vm -> [witness_service(), service(), TunnelClients.service(&may_run?/0)]
+      :vm -> [witness_service(watcher_opts), service(), TunnelClients.service(&may_run?/0)]
       :proxy -> []
     end
   end
@@ -126,8 +126,11 @@ defmodule Chat.Recovery.Node do
   # The last known vouch: the switch must not wait for the database
   defp may_run?, do: Witness.known() == :vouched and Endorsement.in_force?()
 
-  defp witness_service,
-    do: {:node_witness, fn -> {Witness.Watcher, []} end, fn -> Config.enabled?(:node) end}
+  # Offline too: a vouch revoked over LAN must be known before the node starts again
+  defp witness_service(opts) do
+    {:node_witness, fn -> {Witness.Watcher, opts} end, fn -> Config.enabled?(:node) end,
+     :even_offline}
+  end
 
   @doc "Whether the device is online. While the switch is down or restarting, no service runs."
   @spec online?() :: boolean()

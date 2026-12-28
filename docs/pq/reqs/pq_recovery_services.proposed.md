@@ -673,7 +673,8 @@ none of them. The read API stays up regardless.
   the node's `urls` (`pq_recovery_node_gateway` § On the device). The node
   and its tunnels need a stored endorsement and the owner's vouch for the
   KeyWitnessBot as well: online without either starts no node, and an
-  endorsement stored while offline takes effect once online.
+  endorsement stored while offline takes effect once online. The vouch is
+  watched while offline too, so one revoked over LAN starts no node later.
 - **The RPC can fail while the interface is up.** Being online only means
   the device may try. An RPC error backs the indexer off (exponential, up
   to a few minutes), and the node answers `503` for deposits and releases
@@ -840,7 +841,9 @@ from the server's KeyWitnessBot to the owner's `user_hash`.
   "witness_not_vouched"`. If it starts refusing later, deliveries wait with
   their attempts unspent, as Telegram's do without a token.
 - **One sender, as for any subscription.** The message is an ordinary signed
-  dialog row, and dialog sync carries it everywhere as one message.
+  dialog row, and dialog sync carries it everywhere as one message. Every
+  retry has the same `message_id`, so a delivery stored but not marked sent is
+  not repeated.
 - **One message for owner and thief.** The server cannot tell who started a
   round, so the text is the same either way: the secret, `round`, `type`,
   `executeAfter`, `expiresAt` and `event_id`, and "if this is not you, veto

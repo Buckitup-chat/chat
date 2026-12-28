@@ -7,7 +7,8 @@ defmodule Chat.Recovery.Node.Witness.Watcher do
   those close together once) and every 5 min, for a change nobody was told of.
   Until the database has answered once, at boot, it asks again every 5 s.
 
-  A service of the switch, so it runs while the device is online.
+  A service of the switch that runs offline too, so the last answer is never one
+  from before the device lost the internet.
   """
 
   use GenServer

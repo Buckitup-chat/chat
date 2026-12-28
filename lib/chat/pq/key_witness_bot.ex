@@ -48,12 +48,15 @@ defmodule Chat.Pq.KeyWitnessBot do
     %{user_hash: user_hash(), sign_pkey: Base.encode64(sign_pkey(), padding: false)}
   end
 
+  # The guards keep a bad value out of this process: a crash there would log the
+  # secret keys with the arguments of the failed call
   @spec sign(binary()) :: binary()
-  def sign(payload), do: GenServer.call(__MODULE__, {:sign, payload})
+  def sign(payload) when is_binary(payload), do: GenServer.call(__MODULE__, {:sign, payload})
 
   @doc "The key of the bot's messages to `peer_hash` (`pq_dialogs` § Key derivation)"
   @spec message_key(String.t()) :: binary()
-  def message_key(peer_hash), do: GenServer.call(__MODULE__, {:message_key, peer_hash})
+  def message_key(peer_hash) when is_binary(peer_hash),
+    do: GenServer.call(__MODULE__, {:message_key, peer_hash})
 
   @doc "A freshly signed `user_card` of the bot"
   def card, do: GenServer.call(__MODULE__, :card)

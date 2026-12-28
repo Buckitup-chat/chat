@@ -26,11 +26,12 @@ chat_dir
   phoenix_sync: [mode: :disabled],
   logger: [level: :info],
   chat: [
+    # `watchers: []` would remove nothing: the dev config's list is merged with it
     {ChatWeb.Endpoint,
      server: true,
      code_reloader: false,
-     watchers: [],
-     live_reload: [],
+     watchers: false,
+     live_reload: false,
      http: false,
      url: [scheme: "https", host: host, port: port],
      https: [
@@ -107,8 +108,10 @@ defmodule Acceptance.Instance do
   defp migrated? do
     path = Application.app_dir(:chat, "priv/repo/migrations")
 
+    # Creating the table here too could make chat's own migrator fail; until it
+    # exists the query raises
     Chat.Repo
-    |> Ecto.Migrator.migrations([path])
+    |> Ecto.Migrator.migrations([path], skip_table_creation: true)
     |> Enum.all?(fn {status, _version, _name} -> status == :up end)
   end
 

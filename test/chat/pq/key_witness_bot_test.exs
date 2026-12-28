@@ -6,6 +6,8 @@ defmodule Chat.Pq.KeyWitnessBotTest do
 
   import Chat.Test.ReadGateHelpers, only: [identity_with_card: 1, put_gate: 2]
   import Chat.Test.RecoveryWitnessFixtures, only: [vouch_for_witness: 1]
+  import Support.RetryHelper, only: [retry_until: 2]
+  import Support.Rewire
 
   alias Chat.Data.Schemas.UserCard
   alias Chat.Data.User
@@ -15,6 +17,18 @@ defmodule Chat.Pq.KeyWitnessBotTest do
   alias Chat.Pq.ServerIdentity
   alias Chat.Pq.WriteGate
   alias Chat.Repo
+
+  defmodule UserMock do
+    defdelegate upsert_card(changeset), to: User
+
+    def get_card(user_hash) do
+      if Application.get_env(:chat, __MODULE__) == :down,
+        do: raise("no database"),
+        else: User.get_card(user_hash)
+    end
+  end
+
+  rewire(Chat.Pq.KeyWitnessBot.Card, [{User, UserMock}, as: RetriedCard])
 
   test "device_identity names the bot, which is not the SyncBot", %{conn: conn} do
     identity = conn |> get("/electric/v1/device_identity") |> json_response(200)
@@ -85,6 +99,23 @@ defmodule Chat.Pq.KeyWitnessBotTest do
       :sys.get_state(KeyWitnessBot.Card)
 
       assert %UserCard{} = Repo.get(UserCard, KeyWitnessBot.user_hash())
+    end
+
+    @tag :capture_log
+    test "is stored by a retry after a failed write" do
+      Application.put_env(:chat, UserMock, :down)
+      on_exit(fn -> Application.delete_env(:chat, UserMock) end)
+
+      start_supervised!({RetriedCard, retry_after: 10})
+      assert %{retry: retry} = :sys.get_state(RetriedCard)
+      assert is_reference(retry)
+      assert nil == Repo.get(UserCard, KeyWitnessBot.user_hash())
+
+      Application.delete_env(:chat, UserMock)
+
+      retry_until(1_000, fn ->
+        assert %UserCard{} = Repo.get(UserCard, KeyWitnessBot.user_hash())
+      end)
     end
   end
 

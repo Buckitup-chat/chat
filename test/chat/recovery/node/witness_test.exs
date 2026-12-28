@@ -10,7 +10,6 @@ defmodule Chat.Recovery.Node.WitnessTest do
   import Chat.Test.RecoveryNodeFixtures
   import Chat.Test.RecoveryWitnessFixtures
   import Support.RetryHelper, only: [retry_until: 2]
-  import Support.Rewire
 
   alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Node
@@ -23,12 +22,6 @@ defmodule Chat.Recovery.Node.WitnessTest do
 
   @switch __MODULE__.Switch
   @secret_id "0x" <> String.duplicate("1", 64)
-
-  defmodule DatabaseDownMock do
-    def chain_distance(_owner, _subject, _scope, _depth), do: raise("no database")
-  end
-
-  rewire(Witness, [{Chat.Data.VouchToken, DatabaseDownMock}, as: DatabaseDownWitness])
 
   setup :allow_node
 
@@ -64,23 +57,11 @@ defmodule Chat.Recovery.Node.WitnessTest do
       allow_node()
       assert :not_vouched == Witness.check()
     end
-
-    @tag :capture_log
-    test "keeps the last answer when the database gives none", ctx do
-      assert :unknown == DatabaseDownWitness.check()
-
-      vouch_for_witness(ctx.owner)
-      assert :vouched == Witness.check()
-
-      # The rewired module has a store of its own: it stays without an answer
-      assert :unknown == DatabaseDownWitness.check()
-      assert :vouched == Witness.known()
-    end
   end
 
   test "an endorsed node does not start without the vouches, and says why", ctx do
     endorse_node(ctx.owner)
-    Witness.check()
+    Witness.refresh()
     start_switch()
 
     refute Process.whereis(Runner)

@@ -57,14 +57,16 @@ defmodule Chat.Recovery.Node do
 
   A draft also gets what chat knows: `url_candidates`, the URLs to offer the
   owner, from chat's endpoint and peers, and `device_id` and `key_witness_bot`,
-  whom the owner vouches for and on which device.
+  whom the owner vouches for and on which device. The bot is named only once its
+  card is stored, which the vouches refer to: `:store_unavailable` until then.
   """
   @spec call(Custodian.op(), map()) :: Custodian.result() | Witness.missing()
   def call(op, args \\ %{}) do
     mode = Config.node_mode()
 
     with {:ok, draft} when op == :draft <-
-           Witness.guard(op, mode, fn -> run(mode, op, args) end) do
+           Witness.guard(op, mode, fn -> run(mode, op, args) end),
+         :ok <- store_witness_card() do
       {:ok,
        Map.merge(draft, %{
          url_candidates: draft |> node_id() |> url_candidates(),
@@ -72,6 +74,11 @@ defmodule Chat.Recovery.Node do
          key_witness_bot: KeyWitnessBot.public()
        })}
     end
+  end
+
+  defp store_witness_card do
+    with {:error, _reason} <- KeyWitnessBot.Card.store(),
+         do: {:error, :not_running, :store_unavailable}
   end
 
   defp run(:vm, op, args), do: Custodian.call(op, args)

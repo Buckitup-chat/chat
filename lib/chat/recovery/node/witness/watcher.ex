@@ -5,7 +5,8 @@ defmodule Chat.Recovery.Node.Witness.Watcher do
 
   Checks when it starts, on every vouch token change (`Chat.Data.VouchToken.Changes`,
   those close together once) and every 5 min, for a change nobody was told of.
-  Until the database has answered once, at boot, it asks again every 5 s.
+  When the database gives no answer, as at boot, it asks again every 5 s until
+  it does.
 
   A service of the switch that runs offline too, so the last answer is never one
   from before the device lost the internet.
@@ -57,7 +58,7 @@ defmodule Chat.Recovery.Node.Witness.Watcher do
   end
 
   defp check(state) do
-    case Witness.check() do
+    case Witness.refresh() do
       :unknown ->
         schedule(state, state.retry_after)
 

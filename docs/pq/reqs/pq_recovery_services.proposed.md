@@ -402,7 +402,9 @@ that key. The endorsement goes over HTTP:
   They are sent first: `vouch_token` ingest is never chain-gated.
   - Without a live vouch from the owner for both, the endorsement is refused
     as `witness_not_vouched` and changes nothing. A wider vouch from the owner
-    that covers both counts.
+    that covers both counts. The vouches may take a moment to reach the unit
+    the check reads, so a client that gets this `403` right after posting them
+    waits about a second and sends the endorsement again.
   - It is required in every access mode, `open` included: a switch to
     `guarded` or `trust` must not silence the alerts.
   - It is a condition of running, not only of endorsing. Revoking it opts the
@@ -414,6 +416,10 @@ that key. The endorsement goes over HTTP:
     vouches. In the own-process mode chat does not forward an endorsement, a
     deposit or a release without the vouch and answers for the node. It cannot
     stop the node's process, which is reachable only on localhost.
+  - While the database cannot confirm the vouch, an endorsement, a deposit or a
+    release is refused as `503 store_unavailable`: the last answer may be from
+    before a revocation. A running node is not stopped for it, and the reads go
+    by the last answer.
 - **Only the device owner is the operator.** An endorsement by any other
   account is refused. On our servers, the owner is the account of our set
   that owns the server, and it endorses through the same screen.
@@ -845,9 +851,10 @@ from the server's KeyWitnessBot to the owner's `user_hash`.
   retry has the same `message_id`, so a delivery stored but not marked sent is
   not repeated.
 - **One message for owner and thief.** The server cannot tell who started a
-  round, so the text is the same either way: the secret, `round`, `type`,
-  `executeAfter`, `expiresAt` and `event_id`, and "if this is not you, veto
-  before `executeAfter`". It confirms the owner's own recovery and warns of
+  round, so the text is the same either way: the secret, `round`, `type` and
+  `event_id`, on `QUORUM_REACHED` also `executeAfter` and `expiresAt`, and "If
+  this is not you, veto before executeAfter. Until expiresAt a veto still ends
+  the access." It confirms the owner's own recovery and warns of
   anyone else's.
 
 #### KeyWitnessBot
@@ -864,7 +871,9 @@ either.
   and independent of it.
 - **Own `user_card`** named `KeyWitnessBot_<device_id>`, stored into
   PostgreSQL after migrations as the SyncBot card is: a direct write that keeps
-  the newer `owner_timestamp` and never triggers `OwnerBootstrap`. Cards are
+  the newer `owner_timestamp` and never triggers `OwnerBootstrap`. A failed
+  write is retried, and an endorsement draft names the bot only once its card is
+  stored (`503 store_unavailable` until then), because the vouches refer to it. Cards are
   read-exempt, so it reaches the owner's devices through sync.
 - **Write access to dialogs on its own device only.** It passes the write gate
   like any user, with no exemption: in `guarded` and `trust` it needs the

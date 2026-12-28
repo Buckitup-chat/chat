@@ -55,7 +55,7 @@ defmodule Chat.Test.RecoveryWitnessFixtures do
 
   defp store_vouches(owner, shapes, deleted_flag) do
     Enum.each(shapes, &store_vouch(owner, write_scope(&1), deleted_flag))
-    Witness.check()
+    Witness.refresh()
 
     :ok
   end

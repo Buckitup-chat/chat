@@ -8,15 +8,14 @@ defmodule Chat.Recovery.Node.Witness do
   `Chat.Pq.KeyWitnessBot.shapes/0` here; a chain through others does not count, a
   wider vouch does. Required in every access mode.
 
-  - `check/0` asks the database, and keeps the answer;
-  - `known/0` is the last answer. The connectivity switch and the read routes go
-    by it: they must not wait for the database;
+  - `check/0` asks the database. A deposit, a release or an endorsement goes by
+    nothing else: while the database gives no answer it is refused;
+  - `refresh/0` asks and keeps the answer, for `Witness.Watcher` and an endorsement;
+  - `known/0` is the last kept answer. The connectivity switch and the read routes
+    go by it, so a restart of Postgres does not stop the node;
   - `Witness.Watcher` checks on every vouch change and has the switch start or
     stop the node;
   - `guard/3` keeps a request from a node that lacks the vouch.
-
-  A check the database fails says nothing about the vouch: the last answer
-  stays, so a restart of Postgres does not stop the node.
   """
 
   use Toolbox.OriginLog
@@ -30,19 +29,35 @@ defmodule Chat.Recovery.Node.Witness do
 
   @key __MODULE__
 
-  @typedoc "`:unknown` until the database has answered once about this owner"
+  @typedoc "`:unknown` while the database has given no answer about this owner"
   @type vouch :: :vouched | :not_vouched | :unknown
 
   @type missing ::
           {:error, :refused, :witness_not_vouched}
           | {:error, :not_running, :witness_not_vouched | Custodian.reason()}
 
-  @doc "Whether the owner vouches for the bot now, or the last answer if the database gives none"
+  @doc "Whether the owner vouches for the bot now, `:unknown` if the database gives no answer"
   @spec check() :: vouch()
   def check do
+    {_owner, vouch} = ask_about_owner()
+
+    vouch
+  end
+
+  @doc "`check/0` that keeps its answer for `known/0`, unless a later check has kept one"
+  @spec refresh() :: vouch()
+  def refresh do
+    asked_at = System.unique_integer([:monotonic])
+    {owner, vouch} = ask_about_owner()
+    if vouch != :unknown, do: keep(owner, vouch, asked_at)
+
+    vouch
+  end
+
+  defp ask_about_owner do
     case OwnerBootstrap.owner() do
-      nil -> :not_vouched
-      %{user_hash: owner} -> owner |> ask() |> tap(&keep(owner, &1))
+      nil -> {nil, :not_vouched}
+      %{user_hash: owner} -> {owner, ask(owner)}
     end
   rescue
     error -> check_failed(inspect(error.__struct__))
@@ -50,11 +65,11 @@ defmodule Chat.Recovery.Node.Witness do
     :exit, reason -> check_failed(inspect(reason))
   end
 
-  @doc "The last answer about the present owner"
+  @doc "The last kept answer about the present owner"
   @spec known() :: vouch()
   def known do
     with %{user_hash: owner} <- OwnerBootstrap.owner(),
-         {^owner, vouch} <- :persistent_term.get(@key, :none) do
+         {^owner, vouch, _asked_at} <- :persistent_term.get(@key, :none) do
       vouch
     else
       nil -> :not_vouched
@@ -77,12 +92,22 @@ defmodule Chat.Recovery.Node.Witness do
     VouchToken.chain_distance(owner, bot, scope, 1) == {:ok, 1}
   end
 
-  defp keep(owner, vouch), do: :persistent_term.put(@key, {owner, vouch})
+  # A slow check may end after one that was asked later, whose answer is newer
+  defp keep(owner, vouch, asked_at) do
+    keep_newest = fn ->
+      case :persistent_term.get(@key, :none) do
+        {_owner, _vouch, kept_at} when kept_at > asked_at -> :ok
+        _ -> :persistent_term.put(@key, {owner, vouch, asked_at})
+      end
+    end
+
+    :global.trans({@key, self()}, keep_newest, [node()])
+  end
 
   defp check_failed(reason) do
     ["the KeyWitnessBot's vouch is not checked: ", reason] |> log(:warning)
 
-    known()
+    {nil, :unknown}
   end
 
   @doc """
@@ -90,6 +115,7 @@ defmodule Chat.Recovery.Node.Witness do
 
   - an endorsement is refused without the vouch, and the stored one stays;
   - a deposit or a release reaches no node without it, not even one about to stop;
+  - all three answer `:store_unavailable` while the database cannot confirm it;
   - `:info` and, of a node in the chat VM, the other reads say that the vouch is
     what the node lacks.
   """
@@ -109,14 +135,14 @@ defmodule Chat.Recovery.Node.Witness do
   defp guard_endorsement(mode, run) do
     if mode == :vm and not Endorsement.allowed?(),
       do: run.(),
-      else: run_vouched(run, {:error, :refused, :witness_not_vouched})
+      else: run_vouched(refresh(), run, {:error, :refused, :witness_not_vouched})
   end
 
   defp guard_shares(mode, run),
-    do: run_vouched(run, {:error, :not_running, down_reason(mode)})
+    do: run_vouched(check(), run, {:error, :not_running, down_reason(mode)})
 
-  defp run_vouched(run, refusal) do
-    case check() do
+  defp run_vouched(vouch, run, refusal) do
+    case vouch do
       :vouched -> run.()
       :not_vouched -> refusal
       :unknown -> {:error, :not_running, :store_unavailable}
@@ -128,11 +154,15 @@ defmodule Chat.Recovery.Node.Witness do
   defp guard_proxied_info(run) do
     case run.() do
       {:ok, descriptor} = answer when not is_map_key(descriptor, "reason") ->
-        guard_answer(check(), answer)
+        guard_answer(checked_or_known(), answer)
 
       answer ->
         answer
     end
+  end
+
+  defp checked_or_known do
+    with :unknown <- check(), do: known()
   end
 
   defp guard_answer(:not_vouched, _answer), do: {:error, :not_running, :witness_not_vouched}

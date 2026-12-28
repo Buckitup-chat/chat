@@ -16,19 +16,20 @@ defmodule Chat.Recovery.Notifications.Buckitup.Message do
     secret: #{payload.secretId}
     round: #{payload.round}
     type: #{payload.type}
-    executeAfter: #{payload |> Map.get(:executeAfter) |> time()}
-    expiresAt: #{payload |> Map.get(:expiresAt) |> time()}
-    event: #{payload.eventId}
+    #{times(payload)}event: #{payload.eventId}
 
-    If this is not you, veto before executeAfter.\
+    If this is not you, veto before executeAfter. Until expiresAt a veto still ends the access.\
     """
   end
 
   defp headline("RECOVERY_STARTED"), do: "Recovery of your secret has started."
   defp headline("QUORUM_REACHED"), do: "Recovery of your secret has reached its quorum."
 
-  # The chain sets both times once the round has its quorum
-  defp time(nil), do: "set once the quorum is reached"
+  # The payload has both times on `QUORUM_REACHED` alone
+  defp times(%{executeAfter: execute_after, expiresAt: expires_at}),
+    do: "executeAfter: #{time(execute_after)}\nexpiresAt: #{time(expires_at)}\n"
+
+  defp times(_payload), do: ""
 
   defp time(unix) do
     date = unix |> String.to_integer() |> DateTime.from_unix!()

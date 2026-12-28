@@ -7,6 +7,9 @@ defmodule Chat.Recovery.NodeTest do
   import Chat.Test.RecoveryWitnessFixtures
   import Support.Rewire
 
+  alias Chat.Data.Schemas.UserCard
+  alias Chat.Data.User
+  alias Chat.Pq.KeyWitnessBot
   alias Chat.Recovery.Node
   alias Custodian.Endorsement
 
@@ -18,6 +21,11 @@ defmodule Chat.Recovery.NodeTest do
     def online?, do: exit({:noproc, {GenServer, :call, [:connectivity, :online?, 5000]}})
   end
 
+  defmodule CardMock do
+    def store, do: {:error, "DBConnection.ConnectionError"}
+  end
+
+  rewire(Node, [{Chat.Pq.KeyWitnessBot.Card, CardMock}, as: CardlessNode])
   rewire(Node, [{Chat.Recovery.Connectivity, OfflineMock}, as: OfflineNode])
   rewire(Node, [{Chat.Recovery.Connectivity, DownMock}, as: SwitchDownNode])
 
@@ -30,6 +38,14 @@ defmodule Chat.Recovery.NodeTest do
     assert draft.contract == "0x45907bd5636ccece1819fcd6433dec71c78f3bb3"
     # `localhost` is not a name to offer
     assert draft.url_candidates == []
+  end
+
+  test "a draft names the bot only once its card is stored" do
+    assert nil == User.get_card(KeyWitnessBot.user_hash())
+    assert {:error, :not_running, :store_unavailable} == CardlessNode.call(:draft)
+
+    assert {:ok, %{key_witness_bot: %{user_hash: bot_hash}}} = Node.call(:draft)
+    assert %UserCard{user_hash: ^bot_hash} = User.get_card(bot_hash)
   end
 
   test "no node where the configuration does not allow one" do

@@ -3,7 +3,9 @@
 // `work` holds the checkouts, `run` the data and logs of one run; `stopAll` stops it.
 
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 
 const HERE = import.meta.dirname;
@@ -25,14 +27,30 @@ export const RPC_URL = `http://127.0.0.1:${PORTS.anvil}`;
 export const RELAYER_URL = `http://127.0.0.1:${PORTS.relayer}`;
 
 const children = new Map();
+/** What exited by itself: a run with any is not accepted, whatever its results. */
+export const crashed = [];
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-export async function waitFor(what, check, seconds = 60) {
-  for (let i = 0; i < seconds * 2; i++) {
+export async function waitFor(what, check, { seconds = 60, every = 500 } = {}) {
+  for (let i = 0; i < (seconds * 1000) / every; i++) {
+    // Whatever answers in place of a process that is gone is not of this run
+    if (crashed.length > 0) throw new Error(`${crashed.join(', ')} exited while waiting for ${what}`);
     try { if (await check()) return; } catch { /* not up yet */ }
-    await sleep(500);
+    await sleep(every);
   }
   throw new Error(`gave up waiting for ${what}`);
+}
+
+/** Refuses to start beside the leftovers of another run: they would answer in place of this one's. */
+export async function requirePortsFree(ports) {
+  const taken = (port) => new Promise((done) => {
+    const server = createServer();
+    server.once('error', () => done(true));
+    server.listen(port, '127.0.0.1', () => server.close(() => done(false)));
+  });
+  const busy = [];
+  for (const port of ports) if (await taken(port)) busy.push(port);
+  if (busy.length > 0) throw new Error(`ports in use: ${busy.join(', ')}; is another run, or what is left of one, still up?`);
 }
 
 /** Starts `command`, its output in `<run>/logs/<name>.log`. */
@@ -45,20 +63,25 @@ export function start(run, name, command, args, options = {}) {
     child.once('error', (e) => { console.error(`${name}: ${e.message}`); done(-1); });
   });
   child.exited.then((code) => {
-    if (children.delete(name) && !child.stopping) console.error(`${name} exited by itself (${code}), see logs/${name}.log`);
+    children.delete(name);
+    if (child.stopping) return;
+    crashed.push(name);
+    console.error(`${name} exited by itself (${code}), see logs/${name}.log`);
   });
   children.set(name, child);
   return child;
 }
 
+/** Resolves with whether there was a live process to stop. */
 export async function stop(name) {
   const child = children.get(name);
-  if (!child) return;
+  // False too for one that exited a moment ago
+  if (!child?.kill('SIGTERM')) return false;
   child.stopping = true;
-  child.kill('SIGTERM');
   const killer = setTimeout(() => child.kill('SIGKILL'), 15_000);
   await child.exited;
   clearTimeout(killer);
+  return true;
 }
 
 // Postgres last: the instances still write while they stop
@@ -67,20 +90,32 @@ export async function stopAll() {
   await stop('postgres');
 }
 
-/** A checkout of its own at the revision the spec names, installed and built. */
+/**
+ * A checkout of its own at the revision the spec names, installed and built.
+ * One kept from an earlier run is used again only for the same commit and patch.
+ */
 export function checkout(work, name) {
   const dir = join(work, name);
-  if (existsSync(join(dir, '.ready'))) return dir;
-  const [revision, patch] = name === 'backitup-secret-recovery-sdk' ? [SDK_REVISION, join(HERE, 'sdk-v3-chat.patch')] : [BACKEND_REVISION];
+  const [revision, patch] = name === 'backitup-secret-recovery-sdk'
+    ? [process.env.SDK_REVISION || SDK_REVISION, join(HERE, 'sdk-v3-chat.patch')]
+    : [process.env.BACKEND_REVISION || BACKEND_REVISION];
+  const commit = execFileSync('git', ['rev-parse', '--verify', `${revision}^{commit}`], { cwd: join(REPOS, name) }).toString().trim();
+  const ready = join(dir, '.ready');
+  const built = `${commit} ${patch ? createHash('sha256').update(readFileSync(patch)).digest('hex') : 'unpatched'}\n`;
+  console.log(`${name} at ${commit}`);
+  if (existsSync(ready) && readFileSync(ready, 'utf8') === built) return dir;
   const run = (command, ...args) => execFileSync(command, args, { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'] });
 
+  rmSync(ready, { force: true });
+  // `--shared`: a commit fetched into the source later is here too
   if (!existsSync(dir)) execFileSync('git', ['clone', '-q', '--shared', '--no-checkout', join(REPOS, name), dir]);
-  run('git', 'checkout', '-q', '-f', process.env[patch ? 'SDK_REVISION' : 'BACKEND_REVISION'] || revision);
+  run('git', 'checkout', '-q', '-f', commit);
+  run('git', 'clean', '-fdxq');
   // An SDK that has several URLs needs no patch
   if (patch && !readFileSync(join(dir, 'src/node/protocol.ts'), 'utf8').includes('urls:')) run('git', 'apply', patch);
   run('npm', 'ci', '--no-audit', '--no-fund', '--loglevel=error');
   run('npm', 'run', 'build');
-  writeFileSync(join(dir, '.ready'), '');
+  writeFileSync(ready, built);
   return dir;
 }
 
@@ -127,6 +162,8 @@ export async function startRelayer(run, work) {
       ...process.env, ...CHAIN, RPC_URL, PORT: PORTS.relayer, START_BLOCK: '1',
       MONGODB_URL: `mongodb://127.0.0.1:${PORTS.mongo}/recovery`,
       DISPATCHER_PK: '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
+      // The developer's own would start a real bot, or turn the reference indexer off
+      TM_TOKEN: '', INDEXER_ENABLED: 'true',
       INDEXER_POLL_MS: '2000', INDEXER_BLOCKS_BEHIND: '1',
       // Two full runs at once, from one address
       GAS_BUDGET_PER_HOUR: '3000000000', CALLS_PER_CALLER_PER_HOUR: '1000', CALLS_PER_HOUR: '10000',
@@ -174,7 +211,7 @@ export async function startInstance(run, { name, host, port, tls, node = false, 
   await waitFor(`${name} (logs/${name}.log)`, () => {
     ready = readFileSync(join(run, 'logs', `${name}.log`), 'utf8').match(/^READY ?(.*)$/m);
     return ready || !children.has(name);
-  }, 120);
+  }, { seconds: 120 });
   if (!ready) throw new Error(`${name} stopped while starting, see logs/${name}.log`);
   return ready[1];
 }

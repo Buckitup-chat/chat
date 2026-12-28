@@ -44,9 +44,7 @@ chat_dir
      port: "PG_PORT" |> env!.() |> String.to_integer(),
      username: "postgres",
      database: env!.("PG_DATABASE"),
-     pool_size: 6},
-    # Every scenario comes from one address
-    {Chat.Recovery.Gateway, max_requests_per_node: 10_000, max_requests_per_address: 10_000}
+     pool_size: 6}
   ]
 )
 # Persistent: loading an application must not put its defaults back

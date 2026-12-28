@@ -21,10 +21,22 @@ const strip = (value) => {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !MONGO_FIELDS.includes(key)).map(([key, v]) => [key, strip(v)]));
 };
 
+// A failed request is an answer too: retried and reported as any other difference
 async function get(base, path) {
-  const res = await fetch(base + path);
-  return { status: res.status, body: strip(await res.json()) };
+  try {
+    const res = await fetch(base + path, { signal: AbortSignal.timeout(15_000) });
+    const text = await res.text();
+    try {
+      return { status: res.status, body: strip(JSON.parse(text)) };
+    } catch {
+      return { status: res.status, error: `not JSON: ${text.slice(0, 200)}` };
+    }
+  } catch (e) {
+    return { status: 0, error: e.cause?.code ?? e.message };
+  }
 }
+
+const listOf = (body) => (Array.isArray(body) ? body : []);
 
 /** The ids of the secrets the scenarios of `reports` created. */
 export function secretIds(reports) {
@@ -38,35 +50,44 @@ export async function checkParity(elixir, typescript, reports) {
   const differences = [];
   let compared = 0;
 
+  // Equal means that both know the answer: two equal errors compare nothing.
   // The TypeScript API promises no order of the guardians, so theirs is not compared
   const same = async (path, order = (body) => body) => {
     let pair;
     // An indexer may be a pass behind, and a round may turn between the two reads
     for (let i = 0; i < 10; i++) {
       pair = await Promise.all([get(elixir, path), get(typescript, path)]);
-      if (isDeepStrictEqual(...pair.map(({ status, body }) => [status, order(body)]))) { compared++; return pair[0].body; }
+      if (pair.every(({ status, error }) => status === 200 && !error) && isDeepStrictEqual(...pair.map(({ body }) => order(body)))) { compared++; return pair[0].body; }
       await sleep(3000);
     }
     differences.push({ path, elixir: pair[0], typescript: pair[1] });
     return pair[1].body;
   };
+  const notEmpty = (path, body) => {
+    if (Array.isArray(body) && body.length === 0) differences.push({ path, expected: 'at least one' });
+    return listOf(body);
+  };
   const bySlot = (shares) => Array.isArray(shares) ? shares.toSorted((a, b) => a.version - b.version || a.stealthAddress.localeCompare(b.stealthAddress)) : shares;
 
   for (const id of ids) {
     const secret = await same(`/secrets/${id}`);
+    // Reported already, and the rest is asked by its fields
+    if (!secret?.owner) continue;
     await same(`/secrets?owner=${secret.owner}`);
     await same(`/secrets/${id}/round-state`);
     await same(`/events?id=${id}&limit=500`);
     for (const account of new Set([secret.owner, secret.recoveryRecipient, STRANGER])) {
       await same(`/secrets/${id}/can-decrypt?account=${account}`);
     }
-    for (const { stealthAddress } of await same(`/secrets/${id}/guardians`, bySlot)) {
+    const guardians = `/secrets/${id}/guardians`;
+    for (const { stealthAddress } of notEmpty(guardians, await same(guardians, bySlot))) {
       await same(`/secrets/${id}/shares/${stealthAddress}`);
     }
   }
 
   // The guardians' wallets are in no secret: they are those that registered keys
-  const registered = await same('/events?name=StealthMetaAddressSet&limit=500');
+  const registrations = '/events?name=StealthMetaAddressSet&limit=500';
+  const registered = notEmpty(registrations, await same(registrations));
   for (const { args } of registered) await same(`/meta-address?wallet=${args.registrant}&scheme=${args.scheme}`);
 
   return { secrets: ids.length, wallets: registered.length, compared, differences };

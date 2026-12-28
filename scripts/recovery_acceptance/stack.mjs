@@ -53,8 +53,12 @@ export async function requirePortsFree(ports) {
   if (busy.length > 0) throw new Error(`ports in use: ${busy.join(', ')}; is another run, or what is left of one, still up?`);
 }
 
+let ending = false;
+
 /** Starts `command`, its output in `<run>/logs/<name>.log`. */
 export function start(run, name, command, args, options = {}) {
+  // An interrupted run is still starting its stack while that is being stopped
+  if (ending) throw new Error(`${name} not started: the stack is stopping`);
   mkdirSync(join(run, 'logs'), { recursive: true });
   const log = openSync(join(run, 'logs', `${name}.log`), 'w');
   const child = spawn(command, args, { stdio: ['ignore', log, log], ...options });
@@ -86,6 +90,7 @@ export async function stop(name) {
 
 // Postgres last: the instances still write while they stop
 export async function stopAll() {
+  ending = true;
   await Promise.all([...children.keys()].filter((name) => name !== 'postgres').map(stop));
   await stop('postgres');
 }
@@ -121,7 +126,7 @@ export function checkout(work, name) {
 
 export async function startPostgres(run) {
   const data = join(run, 'pg');
-  if (!existsSync(data)) execFileSync('initdb', ['-D', data, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--no-sync'], { stdio: 'ignore' });
+  if (!existsSync(data)) execFileSync('initdb', ['-D', data, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--no-sync'], { stdio: ['ignore', 'ignore', 'inherit'] });
   const settings = { port: PORTS.pg, listen_addresses: '127.0.0.1', unix_socket_directories: '', wal_level: 'logical', fsync: 'off', shared_buffers: '64MB', max_connections: 120 };
   start(run, 'postgres', 'postgres', ['-D', data, ...Object.entries(settings).flatMap(([key, value]) => ['-c', `${key}=${value}`])]);
   await waitFor('Postgres', () => psql('SELECT 1'));

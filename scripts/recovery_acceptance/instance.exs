@@ -26,12 +26,13 @@ chat_dir
   phoenix_sync: [mode: :disabled],
   logger: [level: :info],
   chat: [
-    # `watchers: []` would remove nothing: the dev config's list is merged with it
+    # `[]` would remove neither: the dev config's lists are merged with it. The
+    # live reload plug fails on `false`
     {ChatWeb.Endpoint,
      server: true,
      code_reloader: false,
      watchers: false,
-     live_reload: false,
+     live_reload: nil,
      http: false,
      url: [scheme: "https", host: host, port: port],
      https: [

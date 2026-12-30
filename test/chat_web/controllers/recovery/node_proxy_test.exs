@@ -9,15 +9,20 @@ defmodule ChatWeb.Recovery.NodeProxyTest do
   use ChatWeb.DataCase, async: false
 
   import Chat.Test.RecoveryNodeFixtures
+  import Chat.Test.RecoveryWitnessFixtures
   import Custodian.Test.DepositFixtures, only: [deposit_request: 2, stub_secret: 1]
   import Custodian.Test.ReleaseFixtures
   import ExUnit.CaptureLog
 
+  alias Chat.Pq.KeyWitnessBot
   alias Custodian.Listener
 
   setup [:allow_node, :stub_node_chain]
 
   setup do
+    owner = create_owner()
+    vouch_for_witness(owner)
+
     # The listener's processes read the chain stub too
     Req.Test.set_req_test_to_shared()
     on_exit(&Req.Test.set_req_test_to_private/0)
@@ -27,7 +32,7 @@ defmodule ChatWeb.Recovery.NodeProxyTest do
     start_supervised!({Listener, port: 0})
     configure_node(%{node_mode: :proxy, node_url: "http://127.0.0.1:#{Listener.port()}"})
 
-    :ok
+    %{owner: owner}
   end
 
   test "deposit, holding check and release work through the proxy", %{conn: conn} do
@@ -61,8 +66,7 @@ defmodule ChatWeb.Recovery.NodeProxyTest do
   end
 
   test "the owner's endorsement goes through, a posted key is replaced with that of chat's owner",
-       %{conn: conn} do
-    owner = create_owner()
+       %{conn: conn, owner: owner} do
     draft = conn |> get("/recovery/node/endorsement/draft") |> json_response(200)
     assert %{"url_candidates" => [], "current" => nil} = draft
 
@@ -83,6 +87,29 @@ defmodule ChatWeb.Recovery.NodeProxyTest do
              conn
              |> post("/recovery/node/endorsement", endorsement(owner, atomized(draft)))
              |> json_response(200)
+  end
+
+  test "without the owner's vouch chat forwards no endorsement, deposit or release",
+       %{conn: conn, owner: owner} do
+    draft = conn |> get("/recovery/node/endorsement/draft") |> json_response(200)
+    assert draft["key_witness_bot"]["user_hash"] == KeyWitnessBot.user_hash()
+    body = endorsement(owner, atomized(draft))
+    conn |> post("/recovery/node/endorsement", body) |> json_response(200)
+    assert %{"operator_sig" => "" <> _} = conn |> get("/recovery/node/info") |> json_response(200)
+
+    revoke_witness(owner)
+    down = %{"error" => "not_running", "reason" => "witness_not_vouched"}
+    id = secret_id()
+
+    assert down == conn |> post("/recovery/node/shares", %{}) |> json_response(503)
+    assert down == conn |> post("/recovery/node/shares/#{id}/release", %{}) |> json_response(503)
+    assert down == conn |> get("/recovery/node/info") |> json_response(503)
+
+    assert %{"error" => "witness_not_vouched"} ==
+             conn |> post("/recovery/node/endorsement", body) |> json_response(403)
+
+    assert %{"error" => "not_held"} ==
+             conn |> get("/recovery/node/shares/#{id}") |> json_response(404)
   end
 
   defp atomized(draft), do: %{id: draft["id"], chain: draft["chain"], contract: draft["contract"]}

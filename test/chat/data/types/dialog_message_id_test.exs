@@ -32,6 +32,23 @@ defmodule Chat.Data.Types.DialogMessageIdTest do
     end
   end
 
+  describe "derive/2" do
+    test "gives the same valid id for the same seed and time, and another for another" do
+      id = DialogMessageId.derive("event:sub", 1_791_200_000)
+
+      assert {:ok, id} == DialogMessageId.cast(id)
+      assert id == DialogMessageId.derive("event:sub", 1_791_200_000)
+      refute id == DialogMessageId.derive("event:other", 1_791_200_000)
+    end
+
+    test "sorts by the time, among generated ids too" do
+      now = System.os_time(:second)
+
+      assert DialogMessageId.derive("a", now - 5) < DialogMessageId.derive("a", now)
+      assert DialogMessageId.derive("a", now - 5) < DialogMessageId.generate()
+    end
+  end
+
   describe "dump/1" do
     test "dumps valid dialog_message_id" do
       assert {:ok, @valid_id} = DialogMessageId.dump(@valid_id)

@@ -33,4 +33,16 @@ defmodule Chat.Data.Types.DialogMessageId do
   def generate do
     @prefix <> String.downcase(UUIDv7.generate())
   end
+
+  @doc """
+  The id of a message authored at `unix_time` (seconds), the same for the same
+  `seed`: a sender that repeats a message repeats its id. Clients order
+  messages by the time in the id, so it must be the real one.
+  """
+  @spec derive(String.t(), non_neg_integer()) :: String.t()
+  def derive(seed, unix_time) do
+    <<rand_a::12, rand_b::62, _::bitstring>> = EnigmaPq.hash(seed)
+
+    @prefix <> Ecto.UUID.load!(<<unix_time * 1000::48, 7::4, rand_a::12, 2::2, rand_b::62>>)
+  end
 end

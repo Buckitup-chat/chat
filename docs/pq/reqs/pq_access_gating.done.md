@@ -64,12 +64,13 @@ The server identity is a user like any other on the wire, so it needs a `user_ca
 
 ### Device Identity Endpoint
 
-`GET /electric/v1/device_identity` — always accessible (no Electric readiness, no auth). Returns the three things a peer needs to know about this device:
+`GET /electric/v1/device_identity` — always accessible (no Electric readiness, no auth). Returns what a peer or a client needs to know about this device:
 
 ```json
 {
   "device_id": "<serial number>",
   "sync_bot": { "user_hash": "u_…", "sign_pkey": "<base64>" },
+  "key_witness_bot": { "user_hash": "u_…", "sign_pkey": "<base64>" },
   "admin":    { "user_hash": "u_…", "sign_pkey": "<base64>" }
 }
 ```
@@ -78,6 +79,7 @@ The server identity is a user like any other on the wire, so it needs a `user_ca
 |-------|---------|-----------|
 | `device_id` | Device serial number. Scopes are `device.<device_id>.storage.*` | never |
 | `sync_bot` | This device's SyncBot identity — the `user_hash` that will request read sessions on the peer | `ServerIdentity` not started (shouldn't happen) |
+| `key_witness_bot` | The identity this device sends recovery alerts with ([pq_recovery_services § KeyWitnessBot](pq_recovery_services.proposed.md#keywitnessbot)). It opens no read session and is not to be vouched for on a peer | its process not started (shouldn't happen) |
 | `admin` | The owner / vouch-chain root of this device | no owner registered yet |
 
 A peer uses this to know **which `user_hash` to vouch for** — the `sync_bot.user_hash` is who will be authenticating when reading shapes from the peer.

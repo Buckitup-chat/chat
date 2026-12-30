@@ -128,14 +128,16 @@ defmodule Chat.Recovery.Notifications.BuckitupTest do
       assert quorum =~ "executeAfter: #{execute_after} ("
       assert quorum =~ "expiresAt: #{ctx.now + 7200} ("
       assert quorum =~ ~r/event: \S+/
-      refute started =~ "executeAfter:"
-      refute started =~ "expiresAt:"
 
-      veto =
-        "If this is not you, veto before executeAfter. " <>
-          "Until expiresAt a veto still ends the access."
+      assert String.ends_with?(
+               quorum,
+               "\n\nIf this is not you, veto before executeAfter. " <>
+                 "Until expiresAt a veto still ends the access."
+             )
 
-      for text <- texts, do: assert(text =~ veto)
+      assert String.ends_with?(started, "\n\nIf this is not you, veto now.")
+      refute started =~ "executeAfter"
+      refute started =~ "expiresAt"
     end
 
     test "a retry of an alert stored but not marked sent adds no second message", ctx do

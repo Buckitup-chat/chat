@@ -18,7 +18,7 @@ defmodule Chat.Recovery.Notifications.Buckitup.Message do
     type: #{payload.type}
     #{times(payload)}event: #{payload.eventId}
 
-    If this is not you, veto before executeAfter. Until expiresAt a veto still ends the access.\
+    #{veto(payload.type)}\
     """
   end
 
@@ -30,6 +30,12 @@ defmodule Chat.Recovery.Notifications.Buckitup.Message do
     do: "executeAfter: #{time(execute_after)}\nexpiresAt: #{time(expires_at)}\n"
 
   defp times(_payload), do: ""
+
+  defp veto("RECOVERY_STARTED"), do: "If this is not you, veto now."
+
+  defp veto("QUORUM_REACHED"),
+    do:
+      "If this is not you, veto before executeAfter. Until expiresAt a veto still ends the access."
 
   defp time(unix) do
     date = unix |> String.to_integer() |> DateTime.from_unix!()

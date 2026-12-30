@@ -852,10 +852,11 @@ from the server's KeyWitnessBot to the owner's `user_hash`.
   not repeated.
 - **One message for owner and thief.** The server cannot tell who started a
   round, so the text is the same either way: the secret, `round`, `type` and
-  `event_id`, on `QUORUM_REACHED` also `executeAfter` and `expiresAt`, and "If
-  this is not you, veto before executeAfter. Until expiresAt a veto still ends
-  the access." It confirms the owner's own recovery and warns of
-  anyone else's.
+  `event_id`, then a line by type. `RECOVERY_STARTED` lists no times and
+  ends with "If this is not you, veto now." `QUORUM_REACHED` also has
+  `executeAfter` and `expiresAt`, and ends with "If this is not you, veto before
+  executeAfter. Until expiresAt a veto still ends the access." It confirms the
+  owner's own recovery and warns of anyone else's.
 
 #### KeyWitnessBot
 

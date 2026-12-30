@@ -1,4 +1,4 @@
-.PHONY: apps-check apps-test check test test-brief ci-check ci-test too_long empty_db help assets
+.PHONY: apps-check apps-test check test test-brief recovery-acceptance ci-check ci-test too_long empty_db help assets
 
 help:
 	@clear
@@ -73,6 +73,11 @@ test-brief:
 		if [ -f _build/test_failures.txt ]; then cat _build/test_failures.txt; \
 		else echo "Suite did not finish (exit $$status). Last log lines:"; tail -n 40 _build/test_full.log; fi; \
 		exit $$status
+
+## Recovery services end to end: the SDK harness against six local nodes (scripts/recovery_acceptance/README.md)
+recovery-acceptance:
+	MIX_ENV=dev mix compile
+	node scripts/recovery_acceptance/run.mjs $(WORK)
 
 coverage:
 	MIX_ENV=test mix coveralls.html

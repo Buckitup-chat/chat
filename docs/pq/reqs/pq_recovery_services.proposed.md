@@ -938,6 +938,9 @@ avoids.
   - `NODES` lists six nodes: scenarios 4 and 5 need six and are skipped
     otherwise.
   - With six Elixir nodes and the TypeScript relayer.
+  - `make recovery-acceptance` runs it, the gateway run and the parity check below
+    on a local chain with the deployment's own bytecode
+    (`scripts/recovery_acceptance/README.md`).
 - **Indexer and read API: parity.** After a harness run, every read endpoint
   returns the same JSON from the Elixir and the TypeScript indexer for every
   secret the run created.

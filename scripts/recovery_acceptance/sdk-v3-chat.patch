@@ -1,0 +1,258 @@
+diff --git a/harness/run.mjs b/harness/run.mjs
+index 92cc435..c02dc74 100644
+--- a/harness/run.mjs
++++ b/harness/run.mjs
+@@ -22,6 +22,7 @@ import {
+   buildNodeDepositMessage,
+   buildNodeReleaseMessage,
+   decryptNodeRelease,
++  encryptNodeRelease,
+   verifyNodeDescriptorSignature,
+   nonceKey,
+   registryNonceKey,
+@@ -50,7 +51,8 @@ const DEMO_PIN = '1234';
+ // (one day) ahead of the executing block.
+ const SIGNATURE_LIFETIME_SEC = 3600;
+ 
+-// Node custodians: NODES=[id@]url,… (as node_set lists them), else six local
++// Node custodians: NODES=[id@]url[ url…],… (as node_set lists them; a node's URLs
++// are tried in order), else six local
+ // ones on ports 4001-4006. A node's id is derived from its key, so checkNodes()
+ // reads it from the node's signed descriptor — and holds a listed id, the
+ // signature and the contract to it — before anything is spent.
+@@ -59,16 +61,16 @@ const NODES = process.env.NODES
+       const at = entry.indexOf('@');
+       const [id, url] = at > 0 ? [entry.slice(0, at), entry.slice(at + 1)] : [null, entry];
+       if (!url) throw new Error(`Bad NODES entry: ${entry}`);
+-      return { id, url: url.replace(/\/$/, '') };
++      return { id, urls: url.split(/\s+/).map((u) => u.replace(/\/$/, '')) };
+     })
+-  : Array.from({ length: 6 }, (_, i) => ({ id: null, url: `http://localhost:${4001 + i}/recovery/node` }));
++  : Array.from({ length: 6 }, (_, i) => ({ id: null, urls: [`http://localhost:${4001 + i}/recovery/node`] }));
+ // A node listed twice would hold two of a scenario's shares under one id, and the second overwrites the first.
+ const refuseTwice = (key) => {
+-  const seen = NODES.map((n) => n[key]).filter(Boolean);
++  const seen = NODES.flatMap((n) => n[key]).filter(Boolean);
+   const twice = seen.find((v, i) => seen.indexOf(v) !== i);
+   if (twice) throw new Error(`NODES lists ${twice} twice`);
+ };
+-refuseTwice('url');
++refuseTwice('urls');
+ 
+ const chain = defineChain({
+   id: CHAIN_ID,
+@@ -151,27 +153,30 @@ async function checkDomains() {
+   }));
+ }
+ 
+-/** Every node signs its descriptor, under the id it is listed with, for the chain and contract the run signs for. */
++/** Every node signs its descriptor, under the id it is listed with, for the chain and contract the run signs for: through each of its URLs. */
+ async function checkNodes() {
+-  await Promise.all(NODES.map(async (node) => {
+-    let res, d;
+-    try {
+-      res = await fetch(`${node.url}/info`);
+-      d = await res.json();
+-    } catch (e) {
+-      throw new Error(`node at ${node.url} does not answer /info: ${e.message}`);
+-    }
+-    if (!res.ok) throw new Error(`node at ${node.url} answers /info ${res.status}: ${d?.error ?? ''}`);
+-    if (!verifyNodeDescriptorSignature(d)) throw new Error(`node at ${node.url} does not sign its descriptor`);
+-    // Any node can serve another's descriptor: it is public and signed. It has to name the URL it came from.
+-    if (d.url !== node.url) throw new Error(`node at ${node.url} serves the descriptor of ${d.url}`);
+-    if (node.id && d.id !== node.id) throw new Error(`node at ${node.url} is ${d.id}, listed as ${node.id}`);
+-    if (d.chain !== `eip155:${CHAIN_ID}` || d.contract !== SECRET_RECOVERY.toLowerCase()) {
+-      throw new Error(`node ${d.id} serves ${d.contract} on ${d.chain}, not ${SECRET_RECOVERY} on eip155:${CHAIN_ID}`);
+-    }
+-    node.id = d.id;
+-  }));
+-  refuseTwice('id'); // a node listed twice, or under two URLs
++  await Promise.all(NODES.flatMap((node) => node.urls.map((url) => checkNodeAt(node, url))));
++  refuseTwice('id'); // a node listed twice, or under two entries
++}
++
++async function checkNodeAt(node, url) {
++  let res, d;
++  try {
++    res = await fetch(`${url}/info`);
++    d = await res.json();
++  } catch (e) {
++    throw new Error(`node at ${url} does not answer /info: ${e.message}`);
++  }
++  if (!res.ok) throw new Error(`node at ${url} answers /info ${res.status}: ${d?.error ?? ''}`);
++  if (!verifyNodeDescriptorSignature(d)) throw new Error(`node at ${url} does not sign its descriptor`);
++  // Any node can serve another's descriptor: it is public and signed. It has to name the URL it came from.
++  if (!d.urls.includes(url)) throw new Error(`node at ${url} serves the descriptor of ${d.urls.join(' ')}`);
++  if (node.id && d.id !== node.id) throw new Error(`node at ${url} is ${d.id}, listed as ${node.id}`);
++  if (d.chain !== `eip155:${CHAIN_ID}` || d.contract !== SECRET_RECOVERY.toLowerCase()) {
++    throw new Error(`node ${d.id} serves ${d.contract} on ${d.chain}, not ${SECRET_RECOVERY} on eip155:${CHAIN_ID}`);
++  }
++  node.id = d.id;
++  node.pubkey = d.node_pubkey;
+ }
+ 
+ // viem hashes the primary type and what it references, so the whole TYPES
+@@ -213,18 +218,57 @@ async function relayerPost(path, body) {
+ // one's clock may trail this machine's.
+ const nodeTs = () => Math.floor(Date.now() / 1000) - 5;
+ 
+-async function depositNodeShare(node, body, ownerPk) {
+-  const ts = nodeTs();
+-  const nonce = randomUUID();
+-  const sig = await privateKeyToAccount(ownerPk).signMessage({ message: buildNodeDepositMessage({ nodeId: node.id, ...body, nonce, ts }) });
+-  const res = await fetch(`${node.url}/shares`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ts, nonce, sig }) });
++// Above what a gateway gives its device to answer.
++const NODE_TIMEOUT_MS = 40_000;
++
++/**
++ * Sends the request `signed(nonce)` makes to the node's URLs in order: 503, 504,
++ * a network error and a timeout move on to the next. Each is a new request, with
++ * a nonce of its own, so one that reached the node after all is not counted twice.
++ */
++async function nodePost(node, path, signed) {
++  let failure;
++  for (const url of node.urls) {
++    try {
++      const res = await postWithinLimits(`${url}${path}`, signed);
++      if (res.status !== 503 && res.status !== 504) return res;
++      failure = { res };
++    } catch (e) {
++      failure = { why: `${url} ${e.cause?.code ?? e.name}` };
++    }
++  }
++  if (failure.res) return failure.res;
++  throw new Error(`node ${node.id} is not reachable: ${failure.why}`);
++}
++
++/** A gateway's 429 says when to come back: every scenario's requests come from one address. */
++async function postWithinLimits(url, signed) {
++  for (let i = 0; ; i++) {
++    const body = JSON.stringify(await signed(randomUUID()));
++    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(NODE_TIMEOUT_MS) });
++    if (res.status !== 429 || i === 5) return res;
++    const seconds = Number(res.headers.get('retry-after')) || 5;
++    console.log(`rate limited by ${url}, again in ${seconds}s`);
++    await sleep(seconds * 1000);
++  }
++}
++
++// The signature is over the plaintext share's digest; the share itself goes encrypted to the node key.
++async function depositNodeShare(node, { id, version, share }, ownerPk) {
++  const share_ecies = await encryptNodeRelease(share, node.pubkey);
++  const res = await nodePost(node, '/shares', async (nonce) => {
++    const ts = nodeTs();
++    const sig = await privateKeyToAccount(ownerPk).signMessage({ message: buildNodeDepositMessage({ nodeId: node.id, id, version, share, nonce, ts }) });
++    return { id, version, share_ecies, ts, nonce, sig };
++  });
+   if (!res.ok) throw new Error(`node ${node.id} deposit (${res.status}): ${await res.text()}`);
+ }
+ async function fetchNodeShareRaw(node, id, recipient, recipientPk) {
+-  const ts = nodeTs();
+-  const nonce = randomUUID();
+-  const sig = await privateKeyToAccount(recipientPk).signMessage({ message: buildNodeReleaseMessage({ nodeId: node.id, id, recipient, nonce, ts }) });
+-  return fetch(`${node.url}/shares/${id}/release`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recipient, ts, nonce, sig }) });
++  return nodePost(node, `/shares/${id}/release`, async (nonce) => {
++    const ts = nodeTs();
++    const sig = await privateKeyToAccount(recipientPk).signMessage({ message: buildNodeReleaseMessage({ nodeId: node.id, id, recipient, nonce, ts }) });
++    return { recipient, ts, nonce, sig };
++  });
+ }
+ async function fetchNodeShare(node, id, recipient, recipientPk) {
+   const res = await fetchNodeShareRaw(node, id, recipient, recipientPk);
+@@ -541,7 +585,7 @@ async function main() {
+   const skipped = wanted.filter((s) => s.nodes > NODES.length);
+   const list = wanted.filter((s) => !skipped.includes(s));
+   console.log(`\n=== Backitup headless E2E — ${list.length} scenario(s) on chain ${CHAIN_ID} ===`);
+-  console.log(`relayer=${RELAYER_URL}\ncontract=${SECRET_RECOVERY}\nregistry=${KEY_REGISTRY}\nnodes=${NODES.map((n) => (n.id ? `${n.id}@${n.url}` : n.url)).join(', ')}\n`);
++  console.log(`relayer=${RELAYER_URL}\ncontract=${SECRET_RECOVERY}\nregistry=${KEY_REGISTRY}\nnodes=${NODES.map((n) => (n.id ? `${n.id}@${n.urls.join(' ')}` : n.urls.join(' '))).join(', ')}\n`);
+   await checkDomains();
+   await checkNodes();
+ 
+diff --git a/src/node/protocol.ts b/src/node/protocol.ts
+index 07ac2d6..d629186 100644
+--- a/src/node/protocol.ts
++++ b/src/node/protocol.ts
+@@ -24,7 +24,8 @@ export const nodeIdOf = (compressedPublicKey: Uint8Array | string): string => {
+ 
+ export interface NodeDescriptorFields {
+   id: string;
+-  url: string;
++  /** Its base URLs, its own or through gateways, in the owner's order of preference. */
++  urls: string[];
+   /** CAIP-2, e.g. `eip155:11155111`. */
+   chain: string;
+   contract: string;
+@@ -36,7 +37,7 @@ export interface NodeDescriptorFields {
+ 
+ export interface NodeDescriptor {
+   id: string;
+-  url: string;
++  urls: string[];
+   chain: string;
+   contract: string;
+   operator: string;
+@@ -50,7 +51,7 @@ export interface NodeDescriptor {
+ /** The bytes the node and its operator both sign. */
+ export const nodeDescriptorBytes = (d: NodeDescriptorFields): Uint8Array =>
+   utf8ToBytes(
+-    ['buckitup/recovery-node/v1', d.id, d.url, d.chain, d.contract.toLowerCase(), d.operator, String(d.issuedAt)].join('\n'),
++    ['buckitup/recovery-node/v1', d.id, d.urls.join(' '), d.chain, d.contract.toLowerCase(), d.operator, String(d.issuedAt)].join('\n'),
+   );
+ 
+ /** The node's half of a descriptor: its public key and its signature over the descriptor bytes. */
+@@ -65,14 +66,14 @@ export const signNodeDescriptor = async (
+ 
+ /**
+  * True when the descriptor is the node's: its public key hashes to its id and
+- * signs the descriptor bytes. The caller checks the rest: that `url` is where
+- * it fetched the descriptor (any node can serve another's), and the
++ * signs the descriptor bytes. The caller checks the rest: that `urls` has the
++ * one it fetched the descriptor from (any node can serve another's), and the
+  * operator's endorsement, ML-DSA-87 under a user card.
+  */
+ export const verifyNodeDescriptorSignature = (d: NodeDescriptor): boolean => {
+   try {
+     if (nodeIdOf(d.node_pubkey) !== d.id) return false;
+-    const bytes = nodeDescriptorBytes({ id: d.id, url: d.url, chain: d.chain, contract: d.contract, operator: d.operator, issuedAt: d.issued_at });
++    const bytes = nodeDescriptorBytes({ id: d.id, urls: d.urls, chain: d.chain, contract: d.contract, operator: d.operator, issuedAt: d.issued_at });
+     const sig = bytesOf(d.node_sig);
+     return sig.length === 64 && secp.verify(sig, sha3_256(bytes), bytesOf(d.node_pubkey), { strict: true });
+   } catch {
+diff --git a/test/nodeProtocol.test.ts b/test/nodeProtocol.test.ts
+index 96b29ba..29c1115 100644
+--- a/test/nodeProtocol.test.ts
++++ b/test/nodeProtocol.test.ts
+@@ -31,20 +31,20 @@ describe('node id', () => {
+ describe('node descriptor', () => {
+   const fields = {
+     id: nodeIdOf(secp.getPublicKey(NODE_KEY, true)),
+-    url: 'https://node.example/recovery/node',
++    urls: ['https://node.example/recovery/node', 'https://gw.example/recovery/via/n_1'],
+     chain: 'eip155:11155111',
+     contract: '0xD9FFD20F2DB9c774b9f0237c4837f52DCbD937a7',
+     operator: 'u_' + 'a'.repeat(128),
+     issuedAt: 1791200000,
+   };
+   const descriptor = async (): Promise<NodeDescriptor> => ({
+-    id: fields.id, url: fields.url, chain: fields.chain, contract: fields.contract.toLowerCase(), operator: fields.operator,
++    id: fields.id, urls: fields.urls, chain: fields.chain, contract: fields.contract.toLowerCase(), operator: fields.operator,
+     issued_at: fields.issuedAt, ...(await signNodeDescriptor(NODE_KEY, fields)), operator_sig: null,
+   });
+ 
+   it('signs the bytes the spec names, contract lowercased', () => {
+     expect(Buffer.from(nodeDescriptorBytes(fields)).toString('utf8')).toBe(
+-      `buckitup/recovery-node/v1\n${fields.id}\nhttps://node.example/recovery/node\neip155:11155111\n` +
++      `buckitup/recovery-node/v1\n${fields.id}\nhttps://node.example/recovery/node https://gw.example/recovery/via/n_1\neip155:11155111\n` +
+         `0xd9ffd20f2db9c774b9f0237c4837f52dcbd937a7\n${fields.operator}\n1791200000`,
+     );
+   });
+@@ -52,7 +52,8 @@ describe('node descriptor', () => {
+   it('verifies as the node\'s, and not once any field, the key or the id changes', async () => {
+     const d = await descriptor();
+     expect(verifyNodeDescriptorSignature(d)).toBe(true);
+-    expect(verifyNodeDescriptorSignature({ ...d, url: 'https://other.example/recovery/node' })).toBe(false);
++    expect(verifyNodeDescriptorSignature({ ...d, urls: ['https://other.example/recovery/node'] })).toBe(false);
++    expect(verifyNodeDescriptorSignature({ ...d, urls: [...d.urls].reverse() })).toBe(false);
+     expect(verifyNodeDescriptorSignature({ ...d, operator: 'u_' + 'b'.repeat(128) })).toBe(false);
+     expect(verifyNodeDescriptorSignature({ ...d, issued_at: d.issued_at + 1 })).toBe(false);
+     const other = await signNodeDescriptor(RECIPIENT_KEY, fields);

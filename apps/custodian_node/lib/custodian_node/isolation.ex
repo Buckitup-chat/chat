@@ -8,7 +8,9 @@ defmodule CustodianNode.Isolation do
   Chat's migrations create the tables, so run this once after them, as a
   superuser: a role can hand a table only to a role it is a member of, and
   making chat's role a member of the node's would give chat its rights.
-  Later migrations of these tables run as the node's role or a superuser.
+  Later migrations of these tables run as a superuser. Do not run all of chat's
+  pending migrations that way: the tables they create would belong to the
+  superuser and not to chat's role. The deploy step is defined in #1070.
 
       DATABASE_URL=ecto://postgres:PASSWORD@localhost/chat bin/custodian_node eval \\
         'CustodianNode.Isolation.run("recovery_node", "chat")'

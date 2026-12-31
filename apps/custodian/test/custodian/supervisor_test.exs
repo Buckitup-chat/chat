@@ -21,6 +21,7 @@ defmodule Custodian.SupervisorTest do
   end
 
   test "counts promoted shares only" do
+    :ok = KeyStore.load_or_create()
     :ok = Store.put(secret_id("1"), 1, "aa", @depositor, fresh_nonce())
     :ok = Store.stage(secret_id("2"), 1, "bb", @depositor, fresh_nonce())
     start_node()
@@ -66,14 +67,14 @@ defmodule Custodian.SupervisorTest do
   end
 
   test "never serves a store a newer node has migrated, nor makes a key" do
-    set_store_format(2)
+    set_store_format(3)
     start_node(retry_after: 1)
 
     assert {:error, :not_running, _} = Custodian.call(:health)
     assert nil == MemoryKeyStore.private_key()
 
     # No retry: not even a store that became usable is looked at again
-    set_store_format(1)
+    set_store_format(2)
     Process.sleep(20)
     await_node()
     assert :error == Api.identity()
@@ -88,7 +89,7 @@ defmodule Custodian.SupervisorTest do
     assert {:ok, %{reason: :not_endorsed}} = Custodian.call(:info)
     refute Api.store_unusable?()
 
-    set_store_format(1)
+    set_store_format(2)
     send(api, {:store_migrated, :unit})
     await_node()
     assert {:ok, _} = Custodian.call(:health)

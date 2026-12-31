@@ -38,21 +38,22 @@ defmodule Custodian.Store.Claims do
   end
 
   @doc """
-  Whether the claim `share` fits under the caps. A repost of the depositor's
-  own claim always does; a new one is refused when its secret id has
-  #{@per_id} claims, its depositor has claims for #{@ids_per_depositor} ids, or
-  it would be the node's #{@ids + 1}th id.
+  Whether the claim `share` fits under the caps, which claims made for another
+  node key do not fill. A repost of the depositor's own claim always does; a new
+  one is refused when its secret id has #{@per_id} claims, its depositor has
+  claims for #{@ids_per_depositor} ids, or it would be the node's #{@ids + 1}th id.
   """
   @spec room(Share.t(), Ecto.Repo.t()) :: :ok | {:error, :too_many_claims}
-  def room(%Share{secret_id: secret_id, depositor: depositor}, repo) do
-    claims = staged() |> where([s], s.secret_id == ^secret_id)
-    by_depositor = staged() |> where([s], s.depositor == ^depositor)
+  def room(%Share{secret_id: secret_id, depositor: depositor} = share, repo) do
+    node_claims = staged() |> where([s], s.node_id == ^share.node_id)
+    claims = node_claims |> where([s], s.secret_id == ^secret_id)
+    by_depositor = node_claims |> where([s], s.depositor == ^depositor)
 
     cond do
       claims |> where([s], s.depositor == ^depositor) |> repo.exists?() -> :ok
       repo.aggregate(claims, :count) >= @per_id -> {:error, :too_many_claims}
       ids(by_depositor, repo) >= @ids_per_depositor -> {:error, :too_many_claims}
-      not repo.exists?(claims) and ids(staged(), repo) >= @ids -> {:error, :too_many_claims}
+      not repo.exists?(claims) and ids(node_claims, repo) >= @ids -> {:error, :too_many_claims}
       true -> :ok
     end
   end

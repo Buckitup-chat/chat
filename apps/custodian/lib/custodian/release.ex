@@ -149,7 +149,7 @@ defmodule Custodian.Release do
     end
   end
 
-  # A share this node key cannot open was deposited under another key: not held
+  # The store holds only shares made for this node key: one that does not open is damaged
   defp open(share) do
     case KeyStore.decrypt(share.share_ecies) do
       {:ok, plaintext} ->

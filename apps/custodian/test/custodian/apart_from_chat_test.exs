@@ -12,7 +12,6 @@ defmodule Custodian.ApartFromChatTest do
   alias Custodian.Api
   alias Custodian.Endorsement
   alias Custodian.KeyStore.CubDb
-  alias Custodian.Store
 
   @depositor "0x" <> String.duplicate("0c", 20)
 
@@ -84,7 +83,8 @@ defmodule Custodian.ApartFromChatTest do
     setup %{tmp_dir: dir} do
       stop_supervised!(CubDb)
       start_supervised!({CubDb, data_dir: Path.join(dir, "new")})
-      :ok = Store.stage("0x" <> String.duplicate("ab", 32), 1, "ecies", @depositor, fresh_nonce())
+      insert_share("0x" <> String.duplicate("ab", 32), "ecies", @depositor)
+      :ok
     end
 
     test "answers the draft and an endorsement as unusable, and makes no key", ctx do
@@ -118,7 +118,7 @@ defmodule Custodian.ApartFromChatTest do
     await_node()
     assert :error == Api.identity()
 
-    set_store_format(1)
+    set_store_format(2)
     # Longer than the backoff's longest delay
     Process.sleep(50)
     await_node()

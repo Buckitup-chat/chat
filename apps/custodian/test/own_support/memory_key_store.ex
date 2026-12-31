@@ -12,6 +12,9 @@ defmodule Custodian.Test.MemoryKeyStore do
   @doc "The private key, `nil` before `load_or_create/0`"
   def private_key, do: get(:key)
 
+  @doc "Puts `private_key` in place of the node's, as a restored store would"
+  def put_key(private_key), do: Agent.update(__MODULE__, &Map.put(&1, :key, private_key))
+
   def forget_key, do: Agent.update(__MODULE__, &Map.delete(&1, :key))
 
   @impl true

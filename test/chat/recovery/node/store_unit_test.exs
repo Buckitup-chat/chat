@@ -15,6 +15,7 @@ defmodule Chat.Recovery.Node.StoreUnitTest do
   alias Chat.Repo
   alias Chat.Storage.Unit
   alias Chat.TimeKeeper
+  alias Custodian.KeyStore
   alias Custodian.Store
   alias Custodian.Store.Nonce
   alias Custodian.Store.Share
@@ -30,6 +31,7 @@ defmodule Chat.Recovery.Node.StoreUnitTest do
   setup do
     :ok = Sandbox.checkout(Repo)
     Sandbox.mode(Repo, {:shared, self()})
+    :ok = KeyStore.load_or_create()
     default = :persistent_term.get(@default_key, nil)
     on_exit(fn -> :persistent_term.put(@default_key, default) end)
   end
@@ -52,8 +54,8 @@ defmodule Chat.Recovery.Node.StoreUnitTest do
     switch_default(unit)
     assert :ok = Store.check_format()
 
-    set_store_format(2)
-    assert {:error, {:store_format, 2}} = Store.check_format()
+    set_store_format(3)
+    assert {:error, {:store_format, 3}} = Store.check_format()
   end
 
   test "a share is held after a switch, and after switching back", %{unit_a: unit} do

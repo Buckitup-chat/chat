@@ -54,6 +54,21 @@ defmodule Custodian.Test.NodeFixtures do
   def set_store_format(format),
     do: Host.repo().query!("UPDATE recovery_node_meta SET store_format = $1", [format])
 
+  @doc """
+  Puts a share in the store as an older node did (store format 1), so it names
+  no node key: `share_ecies` promoted for `owner`.
+  """
+  def insert_share(secret_id, share_ecies, owner) do
+    Host.repo().query!(
+      """
+      INSERT INTO recovery_node_shares
+        (secret_id, state, depositor, version, share_ecies, inserted_at)
+      VALUES ($1, 'promoted', $2, 1, $3, now())
+      """,
+      [secret_id, owner, share_ecies]
+    )
+  end
+
   @doc "A fresh nonce signed now, for `Custodian.Store.put/5` and `stage/5`"
   def fresh_nonce,
     do: {"t" <> Integer.to_string(System.unique_integer([:positive])), Host.now_unix()}

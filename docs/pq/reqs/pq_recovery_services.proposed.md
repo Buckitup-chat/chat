@@ -175,7 +175,12 @@ threshold instead: a secret split *k*-of-*n* across nodes survives the loss of
     (`GET /recovery/node/shares/:id` answers `404`) shows the loss.
   - If only the key store is lost, the node gets a new key and id and needs a
     new endorsement, while the old shares stay in Postgres and no longer open.
-    It must not count them or report them as held.
+    It must not count them or report them as held. So each share names the
+    node id it was made for, and the node looks only at those of its present
+    id: a new deposit of the same secret, whatever its version, goes beside
+    the old share. The old shares are kept, and are held again if the lost key
+    comes back. Shares stored before they named an id are tried with the node
+    key when the node starts; those that do not open are not held.
 
 **The node id is derived from the node key**: `n_` + lowercase hex of the first
 16 bytes of `SHA3-256(node public key)`. The key is a secp256k1 key the node
@@ -509,7 +514,9 @@ key of one cannot be opened with the key of the other.
   takes the superuser's `DATABASE_URL`): the node's role owns
   `recovery_node_shares`, `recovery_node_nonces` and `recovery_node_meta`,
   and chat's role and `PUBLIC` have no grant on them. A later migration of
-  these tables runs as the node's role or a superuser. The node finds an
+  these tables runs as a superuser. Do not run all of chat's pending
+  migrations as one: the tables they create would belong to it and not to
+  chat's role; the deploy step is defined in #1070. The node finds an
   older store by asking again with backoff: no `"storage"` message reaches
   its VM.
 - **HTTP on localhost only.** The node listens on `127.0.0.1:RECOVERY_NODE_PORT`

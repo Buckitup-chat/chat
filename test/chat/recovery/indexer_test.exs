@@ -201,19 +201,18 @@ defmodule Chat.Recovery.IndexerTest do
       Connectivity.register(id, spec, condition)
       reconcile!()
     end
-
-    # `reconcile/1` is a cast: a call after it returns once it is done
-    defp reconcile! do
-      Connectivity.reconcile()
-      Connectivity.online?()
-    end
   end
 
   # Helpers
 
   defp configure(_context) do
     config = :persistent_term.get(Config)
-    on_exit(fn -> :persistent_term.put(Config, config) end)
+
+    # Reconciled, or what the app's own switch started here outlives the test
+    on_exit(fn ->
+      :persistent_term.put(Config, config)
+      reconcile!()
+    end)
 
     RecoveryChain.deployment()
     |> Map.merge(%{rpc_url: "http://rpc.test", reorg_depth: @reorg_depth, indexer: true})
@@ -222,6 +221,12 @@ defmodule Chat.Recovery.IndexerTest do
 
   defp put_config(changes),
     do: :persistent_term.put(Config, Config |> :persistent_term.get() |> Map.merge(changes))
+
+  # `reconcile/1` is a cast: a call after it returns once it is done
+  defp reconcile! do
+    Connectivity.reconcile()
+    Connectivity.online?()
+  end
 
   defp start_indexer(opts \\ []) do
     [rpc_opts: RecoveryChain.rpc_opts(), poll_every: 10]

@@ -102,6 +102,23 @@ defmodule Chat.Recovery.Notifications.CatchingUpTest do
       assert 1 == deliver()
     end
 
+    test "more new blocks than one pass reads hold alerts back at once",
+         %{owner: owner, cancelled: [added, started, cancelled]} do
+      logs = [at_block(added, 5_500), at_block(started, 5_501), at_block(cancelled, 8_000)]
+
+      RecoveryChain.stub(@head + 5_000, logs, refuse_from: 8_000)
+      wait_until_indexed!(&(&1 >= 7_000))
+      await_running_pass()
+
+      assert 0 == deliver()
+
+      RecoveryChain.stub(@head + 5_000, logs)
+      wait_until_indexed!(&(&1 == @last + 5_000))
+
+      assert 0 == deliver()
+      assert {:ok, []} == ReadApi.alerts(owner)
+    end
+
     test "it stays so while the chain has no new block" do
       caught_up_minutes_ago(11)
 

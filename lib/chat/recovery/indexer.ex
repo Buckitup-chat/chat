@@ -143,7 +143,10 @@ defmodule Chat.Recovery.Indexer do
       # A range cut by a failure stays cut while catching up, so a provider's limit
       # is not hit on every other pass, and is full again once caught up
       {:ok, :behind} ->
-        %{passed(state) | rewound: repo} |> schedule(0)
+        state = passed(state)
+        # A round may look live until the blocks left are read
+        CaughtUp.forget()
+        %{state | rewound: repo} |> schedule(0)
 
       {:error, reason} ->
         state |> back_off(reason)

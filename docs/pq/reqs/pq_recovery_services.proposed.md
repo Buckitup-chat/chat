@@ -763,9 +763,14 @@ trains owners to ignore the real one.
 
 So alerts wait for the index, on every channel and in the app:
 - they go out while the indexer had every block up to the chain's head within
-  the last 10 minutes. A shorter RPC failure holds nothing back;
+  the last 10 minutes. A shorter RPC failure holds nothing back. The 10 minutes
+  end at once when the indexer finds more blocks missing than one pass reads:
+  alerts then wait until it has caught up;
+- there is no deadline: while the RPC is down for longer, alerts wait;
 - a restart of the indexer, which every offline period of a device ends with,
-  and a switch of the Default unit start over: the head must be reached again;
+  starts over: the head must be reached again;
+- each unit's database has to be caught up itself, whatever was reached in
+  another, and a drive plugged in anew starts over;
 - a waiting alert is late, not lost. It spends no attempt, and goes out once
   the index has caught up if its round is still live. The log says when alerts
   start and stop waiting;

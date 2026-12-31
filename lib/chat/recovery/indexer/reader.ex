@@ -30,7 +30,8 @@ defmodule Chat.Recovery.Indexer.Reader do
   `:behind` when more blocks are left after this range, `:caught_up` when none
   are. With no block to read: `:idle` when all up to the head are indexed, and
   `:waiting` when the RPC node's head is before that, as of a node that lags, or
-  before the start block.
+  before the start block. A rewind waits too then: it would only read blocks
+  the index has had, and take that node's head for the chain's.
   """
   @spec pass(module(), source(), boolean(), pos_integer()) ::
           {:ok, :idle | :waiting | :behind | :caught_up} | Rpc.error()
@@ -40,7 +41,7 @@ defmodule Chat.Recovery.Indexer.Reader do
       from = next_block(cursor, source, rewind?)
       last = head - @blocks_behind
 
-      if from > last do
+      if behind_index?(last, cursor) or from > last do
         Store.saw_head(repo, source.deployment, head)
         {:ok, if(match?(%{indexed_block: ^last}, cursor), do: :idle, else: :waiting)}
       else
@@ -71,6 +72,10 @@ defmodule Chat.Recovery.Indexer.Reader do
       {:ok, if(to < last, do: :behind, else: :caught_up)}
     end
   end
+
+  defp behind_index?(_last, nil), do: false
+  defp behind_index?(_last, %{indexed_block: nil}), do: false
+  defp behind_index?(last, %{indexed_block: indexed}), do: last < indexed
 
   defp next_block(cursor, %{deployment: %{start_block: start_block}} = source, rewind?) do
     case cursor do

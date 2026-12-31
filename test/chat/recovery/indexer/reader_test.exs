@@ -131,6 +131,27 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
     assert {:ok, :waiting} = pass()
   end
 
+  test "a rewind does not start on an RPC node whose head is before what is indexed" do
+    RecoveryChain.stub(@head)
+    pass()
+    assert_received {:read, _}
+    RecoveryChain.stub(@head - 3)
+
+    assert {:ok, :waiting} = pass(rewind?: true, reorg_depth: 20)
+    refute_received {:read, _}
+    assert %Cursor{indexed_block: @last, head_block: head} = cursor()
+    assert head == @head - 3
+  end
+
+  test "a rewind with the head exactly at what is indexed reads the range again" do
+    RecoveryChain.stub(@head)
+    pass()
+    assert_received {:read, _}
+
+    assert {:ok, :caught_up} = pass(rewind?: true, reorg_depth: 20)
+    assert_received {:read, from..@last//1} when from == @last + 1 - 20
+  end
+
   test "before the start block it notes the head only" do
     RecoveryChain.stub(@first)
 

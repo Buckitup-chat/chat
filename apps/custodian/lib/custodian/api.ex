@@ -3,7 +3,8 @@ defmodule Custodian.Api do
   What the node answers. Reached through `Custodian.call/2` only.
 
   The process decides whether the node serves. It checks the store's format,
-  makes the node key if there is none and then publishes the node's identity.
+  makes the node key if there is none, finds which older shares it opens and
+  then publishes the node's identity.
   Operations run in the caller, so a slow one does not hold the others.
 
   - A store that does not answer (Postgres down or starting) is asked again
@@ -116,7 +117,8 @@ defmodule Custodian.Api do
 
   defp check(state) do
     with :ok <- safely(state.check_format),
-         :ok <- KeyStore.load_or_create() do
+         :ok <- KeyStore.load_or_create(),
+         :ok <- safely(&Store.label_shares/0) do
       :ets.insert(__MODULE__, {:identity, %{id: KeyStore.id()}})
       {:noreply, %{state | waiting_migration: false}}
     else

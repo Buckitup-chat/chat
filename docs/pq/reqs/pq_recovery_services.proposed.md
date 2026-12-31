@@ -175,7 +175,12 @@ threshold instead: a secret split *k*-of-*n* across nodes survives the loss of
     (`GET /recovery/node/shares/:id` answers `404`) shows the loss.
   - If only the key store is lost, the node gets a new key and id and needs a
     new endorsement, while the old shares stay in Postgres and no longer open.
-    It must not count them or report them as held.
+    It must not count them or report them as held. So each share names the
+    node id it was made for, and the node looks only at those of its present
+    id: a new deposit of the same secret, whatever its version, goes beside
+    the old share. The old shares are kept, and are held again if the lost key
+    comes back. Shares stored before they named an id are tried with the node
+    key when the node starts; those that do not open are not held.
 
 **The node id is derived from the node key**: `n_` + lowercase hex of the first
 16 bytes of `SHA3-256(node public key)`. The key is a secp256k1 key the node

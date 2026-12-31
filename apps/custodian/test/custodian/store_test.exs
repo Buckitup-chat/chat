@@ -3,12 +3,17 @@ defmodule Custodian.StoreTest do
 
   import Custodian.Test.NodeFixtures, only: [fresh_nonce: 0]
 
+  alias Custodian.KeyStore
   alias Custodian.Store
   alias Custodian.Store.Share
 
   @secret_id "0x" <> String.duplicate("ab", 32)
   @owner "0x" <> String.duplicate("0c", 20)
   @squatter "0x" <> String.duplicate("0d", 20)
+
+  setup do
+    :ok = KeyStore.load_or_create()
+  end
 
   describe "put" do
     test "holds the deposit as received, replacing it with a newer or equal version" do
@@ -110,7 +115,7 @@ defmodule Custodian.StoreTest do
     test "refuses a store a newer node has migrated" do
       Repo.query!("UPDATE recovery_node_meta SET store_format = store_format + 1")
 
-      assert {:error, {:store_format, 2}} = Store.check_format()
+      assert {:error, {:store_format, 3}} = Store.check_format()
     end
 
     test "tells an older store from an unusable one: its migrations have not run yet" do

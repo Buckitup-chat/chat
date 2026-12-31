@@ -68,7 +68,7 @@ defmodule Chat.Recovery.Node.EndorsedNodeTest do
   end
 
   test "an endorsed node says its store is unusable", ctx do
-    set_store_format(2)
+    set_store_format(3)
     endorse_node(ctx.owner)
     start_switch(always_online: true)
     await_node()
@@ -77,7 +77,7 @@ defmodule Chat.Recovery.Node.EndorsedNodeTest do
   end
 
   test "a restarted node forgets that its store was unusable", ctx do
-    set_store_format(2)
+    set_store_format(3)
     endorse_node(ctx.owner)
     start_switch(always_online: true)
     await_node()
@@ -86,7 +86,7 @@ defmodule Chat.Recovery.Node.EndorsedNodeTest do
     stop_supervised!(Connectivity.Supervisor)
     refute Api.store_unusable?()
 
-    set_store_format(1)
+    set_store_format(2)
     start_switch(always_online: true)
     assert node_runs?()
   end
@@ -107,14 +107,14 @@ defmodule Chat.Recovery.Node.EndorsedNodeTest do
     start_switch(always_online: true)
     await_node()
 
-    set_store_format(1)
+    set_store_format(2)
     migrated()
 
     retry_until(500, fn -> assert {:ok, _} = Node.call(:health) end)
   end
 
   test "a store of a newer format stays unusable after the migrations", ctx do
-    set_store_format(2)
+    set_store_format(3)
     endorse_node(ctx.owner)
     start_switch(always_online: true)
     await_node()

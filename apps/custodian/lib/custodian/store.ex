@@ -8,6 +8,10 @@ defmodule Custodian.Store do
   the host keeps them out of its sync and backups. The key is in the
   `Custodian.KeyStore`, apart from them.
 
+  A share is the node's only if it was made for its present key, so each names
+  that key's node id. A node that lost its key keeps the older shares, which it
+  cannot open, but does not hold, count or replace them.
+
   Secret ids and addresses are `0x` hex in either case, stored in lowercase.
 
   Staged claims expire by the host's clock. In chat a client can push it ahead
@@ -17,12 +21,14 @@ defmodule Custodian.Store do
   import Ecto.Query
 
   alias Custodian.Host
+  alias Custodian.KeyStore
   alias Custodian.Store.Claims
+  alias Custodian.Store.NodeKey
   alias Custodian.Store.Nonces
   alias Custodian.Store.Share
 
   # Raised together with the migration that changes the tables
-  @format 1
+  @format 2
 
   @typedoc "A request's nonce and the `ts` it was signed at"
   @type nonce :: {String.t(), integer()}
@@ -48,6 +54,13 @@ defmodule Custodian.Store do
 
   # Shares
 
+  @doc """
+  Names the node key on the shares stored before they had one, see
+  `Custodian.Store.NodeKey`. Call it once the node has its key, before it serves.
+  """
+  @spec label_shares() :: :ok
+  def label_shares, do: NodeKey.label_shares(repo())
+
   @doc "The promoted share of `secret_id`, or `nil`. A staged claim is not a holding."
   @spec holding(String.t()) :: Share.t() | nil
   def holding(secret_id) do
@@ -61,14 +74,14 @@ defmodule Custodian.Store do
   @spec claims?(String.t()) :: boolean()
   def claims?(secret_id), do: secret_id |> String.downcase() |> staged() |> repo().exists?()
 
-  @doc "Whether the node holds any share, staged claims included"
+  @doc "Whether the store has any share, staged claims and those of another node key included"
   @spec any_share?() :: boolean()
   def any_share?, do: repo().exists?(Share)
 
   @doc "How many secrets the node holds a promoted share of."
   @spec holdings_count() :: non_neg_integer()
   def holdings_count,
-    do: from(s in Share, where: s.state == :promoted) |> repo().aggregate(:count)
+    do: own() |> where([s], s.state == :promoted) |> repo().aggregate(:count)
 
   @doc """
   Stores the share deposited by the on-chain `owner` of the secret, in place of
@@ -86,8 +99,8 @@ defmodule Custodian.Store do
 
     held =
       share.secret_id
-      |> promoted()
-      |> or_where([s], s.secret_id == ^share.secret_id and s.depositor == ^share.depositor)
+      |> own()
+      |> where([s], s.state == :promoted or s.depositor == ^share.depositor)
 
     share.secret_id
     |> locked(fn repo ->
@@ -134,7 +147,7 @@ defmodule Custodian.Store do
   defp upsert_claim(share, repo) do
     repo.insert!(share,
       on_conflict: {:replace, [:version, :share_ecies]},
-      conflict_target: [:secret_id, :state, :depositor]
+      conflict_target: [:secret_id, :state, :depositor, :node_id]
     )
 
     :ok
@@ -218,23 +231,25 @@ defmodule Custodian.Store do
       secret_id: String.downcase(secret_id),
       state: state,
       depositor: String.downcase(depositor),
+      node_id: KeyStore.id(),
       version: version,
       share_ecies: share_ecies,
       inserted_at: Host.now()
     }
   end
 
-  defp promoted(secret_id),
-    do: from(s in Share, where: s.secret_id == ^secret_id and s.state == :promoted)
+  # Every read and write of shares starts here: those of another key are not the node's
+  defp own, do: from(s in Share, where: s.node_id == ^KeyStore.id())
+  defp own(secret_id), do: own() |> where([s], s.secret_id == ^secret_id)
 
-  defp staged(secret_id),
-    do: from(s in Share, where: s.secret_id == ^secret_id and s.state == :staged)
+  defp promoted(secret_id), do: secret_id |> own() |> where([s], s.state == :promoted)
+  defp staged(secret_id), do: secret_id |> own() |> where([s], s.state == :staged)
 
   defp newer?(query, version, repo),
     do: query |> where([s], s.version > ^version) |> repo.exists?()
 
   defp replace_all(%Share{secret_id: secret_id} = share, repo) do
-    from(s in Share, where: s.secret_id == ^secret_id) |> repo.delete_all()
+    secret_id |> own() |> repo.delete_all()
     repo.insert!(share)
 
     :ok

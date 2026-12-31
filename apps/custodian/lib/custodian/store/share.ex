@@ -6,6 +6,10 @@ defmodule Custodian.Store.Share do
   `promoted` is the share of a secret's on-chain owner, one per secret.
   `staged` is a deposit made before the secret is on chain, one per depositor:
   anyone can claim a secret id, so claims must not displace each other.
+
+  `node_id` names the node key the share was made for. `""` is on a share
+  stored before this column was, which no key of the node has opened yet
+  (`Custodian.Store.NodeKey`).
   """
 
   use Ecto.Schema
@@ -16,6 +20,7 @@ defmodule Custodian.Store.Share do
     field(:secret_id, :string, primary_key: true)
     field(:state, Ecto.Enum, values: [:staged, :promoted], primary_key: true)
     field(:depositor, :string, primary_key: true)
+    field(:node_id, :string, primary_key: true, default: "")
     field(:version, :integer)
     field(:share_ecies, :string)
     # A staged claim's age: `Custodian.Store.sweep_claims/0` drops it after a

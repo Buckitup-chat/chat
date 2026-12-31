@@ -9,6 +9,7 @@ defmodule Custodian.StoreClaimCapsTest do
 
   import Custodian.Test.NodeFixtures, only: [fresh_nonce: 0]
   alias Custodian.Host
+  alias Custodian.KeyStore
   alias Custodian.Store
   alias Custodian.Store.Share
 
@@ -16,6 +17,8 @@ defmodule Custodian.StoreClaimCapsTest do
   @day 24 * 60 * 60
 
   setup do
+    :ok = KeyStore.load_or_create()
+
     %{id: secret_id(0)}
   end
 
@@ -71,6 +74,7 @@ defmodule Custodian.StoreClaimCapsTest do
   # Claims staged straight into the table, one per `{secret_id, depositor}`
   defp flood(range, pair) do
     inserted_at = Host.now()
+    node_id = KeyStore.id()
 
     rows =
       for i <- range do
@@ -82,7 +86,8 @@ defmodule Custodian.StoreClaimCapsTest do
           depositor: depositor,
           version: 1,
           share_ecies: "x",
-          inserted_at: inserted_at
+          inserted_at: inserted_at,
+          node_id: node_id
         }
       end
 

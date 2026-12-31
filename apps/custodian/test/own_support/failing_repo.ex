@@ -39,6 +39,8 @@ defmodule Custodian.Test.FailingRepo do
   def query!(sql, params), do: pass(:query!, [sql, params])
   def insert_all(schema, rows, opts), do: pass(:insert_all, [schema, rows, opts])
   def exists?(query), do: pass(:exists?, [query])
+  def all(query), do: pass(:all, [query])
+  def update_all(query, updates), do: pass(:update_all, [query, updates])
   def aggregate(query, aggregate), do: pass(:aggregate, [query, aggregate])
   def delete_all(query), do: pass(:delete_all, [query])
 

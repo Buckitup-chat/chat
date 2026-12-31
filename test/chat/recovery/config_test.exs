@@ -93,6 +93,8 @@ defmodule Chat.Recovery.ConfigTest do
           {"NODE_ALLOWED", "yes"},
           {"RPC_URL", "rpc.example"},
           {"RPC_URL", "ftp://rpc.example"},
+          {"RPC_URL", "ws://rpc.example:8546"},
+          {"RPC_URL", "wss://rpc.example"},
           {"RPC_URL", "https://"},
           {"SECRET_RECOVERY_ADDRESS", "0x45907bD5"},
           {"KEY_REGISTRY_ADDRESS", "8364c4550CA2171A9bB2277B74C8B73ae2eBF21c"}
@@ -103,8 +105,8 @@ defmodule Chat.Recovery.ConfigTest do
     end
   end
 
-  test "websocket RPC URLs are accepted" do
-    for url <- ["ws://rpc.example:8546", "wss://rpc.example"] do
+  test "http and https RPC URLs are accepted" do
+    for url <- ["http://127.0.0.1:8545", "https://rpc.example"] do
       @chain |> Map.put("RPC_URL", url) |> setup_config()
 
       assert Config.rpc_url() == url

@@ -18,10 +18,11 @@ defmodule Chat.Recovery.Config do
   runs in its own release (`apps/custodian_node`).
 
   An empty variable counts as unset; a malformed one fails the boot with its
-  name. `RPC_URL` takes an `http`, `https`, `ws` or `wss` URL with a host, the
-  addresses `0x` and 40 hex digits (no checksum check). Without `RPC_URL` and
-  both contract addresses every service is off, whatever its own switch says;
-  with them, `CHAIN_ID` is required.
+  name. `RPC_URL` takes an `http` or `https` URL with a host
+  (`RecoveryCore.Eth.Rpc` has no websocket), the addresses `0x` and 40 hex
+  digits (no checksum check). Without `RPC_URL` and both contract addresses
+  every service is off, whatever its own switch says; with them, `CHAIN_ID` is
+  required.
   """
 
   @key __MODULE__
@@ -31,7 +32,7 @@ defmodule Chat.Recovery.Config do
   @default_node_url "http://127.0.0.1:4401"
   @booleans %{"true" => true, "false" => false}
   @address ~r/^0x[0-9a-fA-F]{40}$/
-  @rpc_schemes ~W(http https ws wss)
+  @rpc_schemes ~W(http https)
   @address_hint "0x and 40 hex digits"
   @chain_keys [:rpc_url, :secret_recovery_address, :key_registry_address]
 
@@ -39,7 +40,7 @@ defmodule Chat.Recovery.Config do
   def setup do
     %{
       chain_id: env_int("CHAIN_ID", nil, 1),
-      rpc_url: env_valid("RPC_URL", &rpc_url?/1, "an http, https, ws or wss URL with a host"),
+      rpc_url: env_valid("RPC_URL", &rpc_url?/1, "an http or https URL with a host"),
       secret_recovery_address: env_valid("SECRET_RECOVERY_ADDRESS", &address?/1, @address_hint),
       key_registry_address: env_valid("KEY_REGISTRY_ADDRESS", &address?/1, @address_hint),
       start_block: env_int("START_BLOCK", nil, 1),

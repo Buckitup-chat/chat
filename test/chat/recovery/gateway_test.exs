@@ -7,6 +7,7 @@ defmodule Chat.Recovery.GatewayTest do
 
   alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Gateway
+  alias Chat.Recovery.Gateway.RateLimiter
   alias Chat.Recovery.Gateway.Tunnels
 
   doctest Gateway, only: [address_key: 1]
@@ -57,15 +58,24 @@ defmodule Chat.Recovery.GatewayTest do
     end
 
     test "comes after the endpoint's, whose URL names the host" do
-      # which_children/1 lists the last started child first
-      started =
-        Chat.Supervisor
-        |> Supervisor.which_children()
-        |> Enum.map(fn {id, _pid, _type, _modules} -> id end)
-        |> Enum.filter(&(&1 in [ChatWeb.Endpoint, Connectivity.Supervisor]))
-        |> Enum.reverse()
-
-      assert started == [ChatWeb.Endpoint, Connectivity.Supervisor]
+      assert start_order(Chat.Supervisor, [ChatWeb.Endpoint, Connectivity.Supervisor]) ==
+               [ChatWeb.Endpoint, Connectivity.Supervisor]
     end
+
+    test "starts the request limiter before the registry `running?/0` looks at" do
+      put_gateway_config(host: "gw.example")
+      start_supervised!(Gateway)
+
+      assert start_order(Gateway, [Tunnels, RateLimiter]) == [RateLimiter, Tunnels]
+    end
+  end
+
+  # which_children/1 lists the last started child first
+  defp start_order(supervisor, ids) do
+    supervisor
+    |> Supervisor.which_children()
+    |> Enum.map(fn {id, _pid, _type, _modules} -> id end)
+    |> Enum.filter(&(&1 in ids))
+    |> Enum.reverse()
   end
 end

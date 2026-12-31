@@ -1,8 +1,7 @@
 # PQ Partner Venue Messaging
 
 A partner platform runs its own BuckitUp server and lets its users write
-privately to the venues it lists. YourTake is the first partner; nothing here
-is specific to it.
+privately to the venues it lists. Nothing here is specific to one partner.
 
 Status: proposed. Every statement about current behaviour was checked against
 the backend at 28157924, the frontend at b687fa6 and `@buckitup/pq-client`

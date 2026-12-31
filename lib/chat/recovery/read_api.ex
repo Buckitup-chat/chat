@@ -14,12 +14,14 @@ defmodule Chat.Recovery.ReadApi do
   contract addresses, and those that read the index `{:error, :not_indexed}`
   until something was indexed: an empty index would look like no secret. During
   the first catch-up the answers are partial; `health/0` says how far it is.
+  Alerts are not given out of a partial index: `alerts/1`.
   """
 
   alias Chat.Db
   alias Chat.Recovery.Alerts
   alias Chat.Recovery.Config
   alias Chat.Recovery.Indexer
+  alias Chat.Recovery.Indexer.CaughtUp
   alias Chat.Recovery.Indexer.Store
   alias Chat.Recovery.ReadApi.Events
   alias Chat.Recovery.ReadApi.Secret
@@ -36,7 +38,13 @@ defmodule Chat.Recovery.ReadApi do
   @max_pass_age 60
 
   @type error ::
-          {:error, :not_configured | :not_indexed | :not_found | :unreachable | :bad_answer}
+          {:error,
+           :not_configured
+           | :not_indexed
+           | :catching_up
+           | :not_found
+           | :unreachable
+           | :bad_answer}
 
   @doc "The secrets `owner` added, the newest first"
   @spec secrets(String.t()) :: {:ok, [map()]} | error()
@@ -51,10 +59,16 @@ defmodule Chat.Recovery.ReadApi do
     end
   end
 
-  @doc "Alerts of the live rounds on the secrets `owner` added (`Chat.Recovery.Alerts`)"
+  @doc """
+  Alerts of the live rounds on the secrets `owner` added (`Chat.Recovery.Alerts`).
+
+  `:catching_up` unless the index was up to the chain's head lately
+  (`Chat.Recovery.Indexer.CaughtUp`): a round it shows live may be long over.
+  """
   @spec alerts(String.t()) :: {:ok, [map()]} | error()
   def alerts(owner) do
-    with {:ok, repo, contracts} <- index() do
+    with {:ok, repo, contracts} <- index(),
+         {:caught_up, true} <- {:caught_up, CaughtUp.recent?(repo)} do
       now = TimeKeeper.now_unix()
       %{chain_id: chain_id, secret_recovery_address: contract} = contracts
 
@@ -62,8 +76,15 @@ defmodule Chat.Recovery.ReadApi do
       |> owned_secrets(contracts, owner)
       |> Enum.flat_map(&Alerts.of_secret(&1, chain_id, contract, now))
       |> then(&{:ok, &1})
+    else
+      {:caught_up, false} -> {:error, :catching_up}
+      {:error, _} = error -> error
     end
   end
+
+  @doc "Whether alerts are held back until the index catches up"
+  @spec alerts_held?() :: boolean()
+  def alerts_held?, do: not CaughtUp.recent?(Db.repo())
 
   @spec secret(String.t()) :: {:ok, map()} | error()
   def secret(id) do

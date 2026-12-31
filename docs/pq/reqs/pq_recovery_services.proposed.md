@@ -702,11 +702,13 @@ none of them. The read API stays up regardless.
   a reboot, after an offline period, or after a crash. Inserts are
   idempotent, keyed by the chain, transaction hash and log index. The first
   start reads from `START_BLOCK`.
-- **Catching up alerts nothing stale.** A device back after days re-reads
-  old events. § Only live rounds alert keeps it from sending alarms for
-  rounds that are over.
+- **Catching up alerts nothing.** A device back after days re-reads old
+  events, and a round looks live until its cancellation is read too. No alert
+  goes out until the index is up to the chain's head (§ Only live rounds
+  alert).
 - **The read API while offline or behind.** The read endpoints keep serving
-  what is indexed. `GET /recovery/api/health` reports `indexing` (true or
+  what is indexed, except the alerts (§ Only live rounds alert).
+  `GET /recovery/api/health` reports `indexing` (true or
   false), `indexed_block` and `head_block` (the last seen), so a client can
   tell stale data from current data. Its `status` is `ok` only if the indexer
   read the chain in the last 60 seconds. Until something was indexed, the
@@ -759,6 +761,17 @@ from `START_BLOCK`, or a device back online after days, re-reads old events
 and sends nothing for rounds that are over. A false alarm on the veto path
 trains owners to ignore the real one.
 
+So alerts wait for the index, on every channel and in the app:
+- they go out while the indexer had every block up to the chain's head within
+  the last 10 minutes. A shorter RPC failure holds nothing back;
+- a restart of the indexer, which every offline period of a device ends with,
+  and a switch of the Default unit start over: the head must be reached again;
+- a waiting alert is late, not lost. It spends no attempt, and goes out once
+  the index has caught up if its round is still live. The log says when alerts
+  start and stop waiting;
+- the head is what the RPC node says it is. A node that itself lags behind the
+  chain cannot be told from a current one, unless it is behind the index.
+
 ### In the app: one alert at any number of servers
 
 Alerts for the app are derived from the index, not from subscriptions:
@@ -767,7 +780,7 @@ Alerts for the app are derived from the index, not from subscriptions:
   `wallet`, with `eventId`, `chainId`, `contract`, `secretId`, `round`, `type`,
   `executeAfter` and `expiresAt`;
 - every indexing server returns the same rows for the same blocks, whether or
-  not the owner subscribed there;
+  not the owner subscribed there, and `503` while its alerts wait for the index;
 - the client keys them by `event_id` and shows each once;
 - the client also reads its own secrets' round state from the chain, so the
   alert does not depend on any server being up.

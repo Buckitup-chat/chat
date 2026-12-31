@@ -6,7 +6,8 @@ defmodule Chat.Recovery.Notifications.Delivery.Plan do
   and at most the channel's `per_wallet` of one wallet.
 
   The alerts are asked again on every pass, so an alert whose round closed is
-  neither sent nor retried. Part of `Chat.Recovery.Notifications.Delivery`.
+  neither sent nor retried. While the index catches up there are none: they wait,
+  no attempt spent. Part of `Chat.Recovery.Notifications.Delivery`.
   """
 
   alias Chat.Recovery.Notifications

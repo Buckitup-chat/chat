@@ -23,6 +23,7 @@ defmodule Chat.Recovery.Indexer do
   import Chat.Db, only: [repo: 0]
 
   alias Chat.Recovery.Config
+  alias Chat.Recovery.Indexer.CaughtUp
   alias Chat.Recovery.Indexer.Reader
   alias Chat.Recovery.Indexer.Store
 
@@ -85,6 +86,7 @@ defmodule Chat.Recovery.Indexer do
   def init(opts) do
     opts = Keyword.merge(@defaults, opts)
     :persistent_term.erase(@last_pass)
+    CaughtUp.forget()
 
     state = %{
       source: %{
@@ -125,11 +127,18 @@ defmodule Chat.Recovery.Indexer do
     end
     |> safely()
     |> case do
-      {:ok, :idle} ->
+      {:ok, :waiting} ->
         %{passed(state) | range: Reader.max_range()} |> schedule(state.poll_every)
 
+      {:ok, :idle} ->
+        state = passed(state)
+        CaughtUp.mark(repo)
+        %{state | range: Reader.max_range()} |> schedule(state.poll_every)
+
       {:ok, :caught_up} ->
-        %{passed(state) | range: Reader.max_range(), rewound: repo} |> schedule(state.poll_every)
+        state = passed(state)
+        CaughtUp.mark(repo)
+        %{state | range: Reader.max_range(), rewound: repo} |> schedule(state.poll_every)
 
       # A range cut by a failure stays cut while catching up, so a provider's limit
       # is not hit on every other pass, and is full again once caught up

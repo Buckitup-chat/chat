@@ -27,19 +27,22 @@ defmodule Chat.Recovery.Indexer.Reader do
   it starts `reorg_depth` blocks before the cursor, though never before the
   start block.
 
-  `:idle` when there is no block to read yet, `:behind` when more are left
-  after this range, `:caught_up` when none are.
+  `:behind` when more blocks are left after this range, `:caught_up` when none
+  are. With no block to read: `:idle` when all up to the head are indexed, and
+  `:waiting` when the RPC node's head is before that, as of a node that lags, or
+  before the start block.
   """
   @spec pass(module(), source(), boolean(), pos_integer()) ::
-          {:ok, :idle | :behind | :caught_up} | Rpc.error()
+          {:ok, :idle | :waiting | :behind | :caught_up} | Rpc.error()
   def pass(repo, source, rewind?, range \\ @max_range) do
     with {:ok, head} <- Rpc.block_number(source.rpc_url, source.rpc_opts) do
-      from = repo |> Store.cursor(source.deployment) |> next_block(source, rewind?)
+      cursor = Store.cursor(repo, source.deployment)
+      from = next_block(cursor, source, rewind?)
       last = head - @blocks_behind
 
       if from > last do
         Store.saw_head(repo, source.deployment, head)
-        {:ok, :idle}
+        {:ok, if(match?(%{indexed_block: ^last}, cursor), do: :idle, else: :waiting)}
       else
         index(repo, source, from..min(from + range - 1, last), {last, head})
       end

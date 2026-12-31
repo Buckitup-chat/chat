@@ -116,10 +116,25 @@ defmodule Chat.Recovery.Indexer.ReaderTest do
     %{source() | deployment: %{RecoveryChain.deployment() | chain_id: chain_id}}
   end
 
-  test "with no block to read it notes the head only" do
-    RecoveryChain.stub(@first)
+  test "with every block up to the head indexed there is none to read" do
+    RecoveryChain.stub(@head)
+    pass()
 
     assert {:ok, :idle} = pass()
+  end
+
+  test "an RPC node whose head is before what is indexed is not at the chain's head" do
+    RecoveryChain.stub(@head)
+    pass()
+    RecoveryChain.stub(@head - 1)
+
+    assert {:ok, :waiting} = pass()
+  end
+
+  test "before the start block it notes the head only" do
+    RecoveryChain.stub(@first)
+
+    assert {:ok, :waiting} = pass()
     refute_received {:read, _}
     assert %Cursor{indexed_block: nil, head_block: @first} = cursor()
   end

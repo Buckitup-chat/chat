@@ -1,6 +1,7 @@
 defmodule Enigma.Secp256k1 do
   @moduledoc """
-  secp256k1 keys, ECDH and ECDSA (SHA-256) on top of `:crypto`.
+  secp256k1 keys, ECDH and ECDSA on top of `:crypto`, constant time in the
+  private key.
 
   Public keys are 33 byte compressed points, signatures are 64 byte `r || s`
   with low S, as `@noble/secp256k1` on the frontend requires.
@@ -28,6 +29,14 @@ defmodule Enigma.Secp256k1 do
 
   def sign(data, private) do
     :crypto.sign(:ecdsa, :sha256, data, [private, @curve])
+    |> der_to_compact()
+  end
+
+  @doc "Signs a 32 byte `digest` as it is, whichever hash made it. Two signatures of one digest differ."
+  @spec sign_digest(<<_::256>>, <<_::256>>) :: <<_::512>>
+  def sign_digest(<<_::256>> = digest, private) do
+    # `:sha256` only names the digest's size: nothing is hashed
+    :crypto.sign(:ecdsa, :sha256, {:digest, digest}, [private, @curve])
     |> der_to_compact()
   end
 

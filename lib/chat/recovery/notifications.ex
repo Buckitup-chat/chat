@@ -65,21 +65,16 @@ defmodule Chat.Recovery.Notifications do
   """
   @spec subscribe(String.t(), String.t(), String.t()) :: {:ok, created()} | {:error, refusal()}
   def subscribe(wallet, kind, target) do
-    with :ok <- check_request(kind, target) do
-      case kind do
-        "webhook" ->
-          subscribe_webhook(wallet, target)
-
-        "buckitup" ->
-          subscribe_account(wallet, target)
-
-        "telegram" ->
-          {:error,
-           {:bad_request,
-            "a telegram subscription is made from the chat it delivers to, not here"}}
-      end
-    end
+    with :ok <- check_request(kind, target),
+         do: subscribe_channel(wallet, kind, target)
   end
+
+  defp subscribe_channel(wallet, "webhook", target), do: subscribe_webhook(wallet, target)
+  defp subscribe_channel(wallet, "buckitup", target), do: subscribe_account(wallet, target)
+  defp subscribe_channel(_wallet, "telegram", _target), do: {:error, telegram_refusal()}
+
+  defp telegram_refusal,
+    do: {:bad_request, "a telegram subscription is made from the chat it delivers to, not here"}
 
   defp subscribe_webhook(wallet, target) do
     case Webhook.validate_target(target) do

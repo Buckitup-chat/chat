@@ -57,9 +57,11 @@ defmodule ChatWeb.Plugs.JsonParsersTest do
   defp next_chunk(<<chunk::binary-size(8192), rest::binary>>), do: {chunk, rest}
   defp next_chunk(rest), do: {rest, ""}
 
+  # A connection of its own: Cowboy closes one whose chunked body it refused,
+  # and Req could take that one from its pool for the next request
   defp post_json(url, body) do
-    response =
-      Req.post!(url, body: body, headers: [content_type: "application/json"], retry: false)
+    headers = [content_type: "application/json", connection: "close"]
+    response = Req.post!(url, body: body, headers: headers, retry: false)
 
     {response.status, response.body}
   end

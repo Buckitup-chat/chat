@@ -92,6 +92,24 @@ defmodule Custodian.ReleaseTest do
       assert {:error, :refused, :recipient_mismatch} = Release.release(request, "n_other", [])
     end
 
+    test "fields the node would sign for are bounded before the signature is checked", ctx do
+      request = %{
+        release_request(ctx.owner, ctx.id)
+        | "sig" => "0x" <> String.duplicate("11", 65)
+      }
+
+      # A signature checked first would be the reason
+      assert {:error, :refused, :invalid_signature} = Release.release(request, node_id(), [])
+
+      for broken <- [
+            %{request | "nonce" => "n" <> String.duplicate("\u0301", 64)},
+            %{request | "nonce" => "n" <> <<0>>},
+            %{request | "ts" => String.duplicate("1", 20)}
+          ] do
+        assert {:error, :refused, :malformed} = Release.release(broken, node_id(), [])
+      end
+    end
+
     test "a nonce is used once, also by a refused release", ctx do
       stub_contract(can_decrypt: false)
       request = release_request(ctx.owner, ctx.id)

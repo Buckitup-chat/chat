@@ -21,6 +21,9 @@ defmodule ChatWeb.Recovery.NotificationsController do
   alias Plug.Conn.Status
 
   @address ~r/\A0x[0-9a-f]{40}\z/i
+  # `r‖s‖v` as `0x` hex
+  @max_sig 132
+  @max_ts_digits 19
 
   @doc """
   `{wallet, kind, target, ts, sig}` → `201 {id, kind, secret}`; the secret, of a
@@ -34,6 +37,8 @@ defmodule ChatWeb.Recovery.NotificationsController do
     with {:enabled, true} <- {:enabled, Config.enabled?(:notifications)},
          {:kind, "" <> kind} <- {:kind, params["kind"]},
          {:target, "" <> target} when target != "" <- {:target, params["target"]},
+         # Before the proof, which hashes both
+         :ok <- Notifications.check_request(kind, target),
          {:ok, wallet} <- prove(params, {:subscribe, kind, target}),
          :ok <- prove_account(kind, target, params["auth"]),
          {:ok, created} <- Notifications.subscribe(wallet, kind, target) do
@@ -81,6 +86,7 @@ defmodule ChatWeb.Recovery.NotificationsController do
     with {:wallet, "" <> wallet} <- {:wallet, params["wallet"]},
          {:address, true} <- {:address, wallet =~ @address},
          {:sig, "" <> sig} when sig != "" <- {:sig, params["sig"]},
+         {:sig_size, true} <- {:sig_size, byte_size(sig) <= @max_sig},
          {:ts, {:ok, ts}} <- {:ts, unix_seconds(params["ts"])},
          :ok <- OwnerProof.check(purpose, wallet, ts, sig) do
       {:ok, wallet}
@@ -88,6 +94,7 @@ defmodule ChatWeb.Recovery.NotificationsController do
       {:wallet, _} -> {:error, {:bad_request, "wallet is required"}}
       {:address, false} -> {:error, {:bad_request, "wallet must be an Ethereum address"}}
       {:sig, _} -> {:error, {:bad_request, "sig is required"}}
+      {:sig_size, false} -> {:error, {:bad_request, "sig must be at most #{@max_sig} bytes"}}
       {:ts, :error} -> {:error, {:unauthorized, "ts must be unix seconds"}}
       {:error, reason} -> {:error, {:unauthorized, reason}}
     end
@@ -111,7 +118,7 @@ defmodule ChatWeb.Recovery.NotificationsController do
   # A JSON body carries a number, a query a string
   defp unix_seconds(ts) when is_integer(ts) and ts >= 0, do: {:ok, ts}
 
-  defp unix_seconds("" <> digits) do
+  defp unix_seconds("" <> digits) when byte_size(digits) <= @max_ts_digits do
     case Integer.parse(digits) do
       {ts, ""} when ts >= 0 -> {:ok, ts}
       _ -> :error

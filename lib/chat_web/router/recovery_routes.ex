@@ -12,8 +12,11 @@ defmodule ChatWeb.Router.RecoveryRoutes do
       pipeline :recovery_api do
         plug CORSPlug, origin: "*"
 
+        # The largest request, a deposit, takes 17 KB. 64 KiB is also what a gateway
+        # forwards by default: a larger `:max_body` of its needs more here too.
         plug ChatWeb.Plugs.JsonParsers,
           parsers: [:json],
+          length: 64 * 1024,
           pass: ["*/*"],
           json_decoder: Phoenix.json_library()
 

@@ -32,6 +32,17 @@ defmodule ChatWeb.Recovery.NotFoundControllerTest do
     assert get_resp_header(response, "access-control-allow-origin") == ["*"]
   end
 
+  test "a cross-origin POST with a body over 64 KiB answers JSON 413 with CORS", %{conn: conn} do
+    response =
+      conn
+      |> put_req_header("origin", "https://elsewhere.example")
+      |> put_req_header("content-type", "application/json")
+      |> post("/recovery/node/shares", Jason.encode!(%{nonce: String.duplicate("n", 64 * 1024)}))
+
+    assert json_response(response, 413) == %{"error" => "too_large"}
+    assert get_resp_header(response, "access-control-allow-origin") == ["*"]
+  end
+
   test "an HTML-accepting client still gets the JSON 404", %{conn: conn} do
     response =
       conn

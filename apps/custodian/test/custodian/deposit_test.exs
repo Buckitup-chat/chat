@@ -181,6 +181,9 @@ defmodule Custodian.DepositTest do
             %{good | "version" => 9_223_372_036_854_775_808},
             %{good | "share_ecies" => ""},
             %{good | "nonce" => String.duplicate("n", 129)},
+            %{good | "nonce" => "n" <> String.duplicate("\u0301", 64)},
+            %{good | "nonce" => "n" <> <<0>>},
+            %{good | "sig" => good["sig"] <> "00"},
             Map.delete(good, "sig")
           ] do
         assert {:error, :refused, :malformed} = deposit(broken)

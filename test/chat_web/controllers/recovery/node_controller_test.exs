@@ -5,7 +5,7 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
   use ChatWeb.DataCase, async: false
 
   import Custodian.Test.DepositFixtures,
-    only: [deposit_request: 2, deposit_request: 4, stub_secret: 1]
+    only: [deposit_request: 2, deposit_request: 3, deposit_request: 4, stub_secret: 1]
 
   import Chat.Test.RecoveryNodeFixtures
   import Chat.Test.RecoveryWitnessFixtures
@@ -90,6 +90,18 @@ defmodule ChatWeb.Recovery.NodeControllerTest do
     test "health answers 200", %{conn: conn} do
       assert %{"nodeId" => "n_" <> _, "secrets" => 0} =
                conn |> get("/recovery/node/health") |> json_response(200)
+    end
+
+    test "the largest share there may be fits the limit of a body", %{conn: conn} do
+      owner = wallet()
+      stub_secret(owner: owner)
+      body = owner |> deposit_request(secret_id(), String.duplicate("s", 8192)) |> Jason.encode!()
+
+      assert %{"ok" => true} =
+               conn
+               |> put_req_header("content-type", "application/json")
+               |> post("/recovery/node/shares", body)
+               |> json_response(200)
     end
 
     test "a deposit is held, and its refusals answer 400, 401, 409 and 503", %{conn: conn} do

@@ -26,6 +26,7 @@ defmodule Chat.Recovery.Notifications do
 
   @max_per_wallet 5
   @max_target 2048
+  @kinds ~W(buckitup telegram webhook)
 
   @type refusal ::
           {:bad_request | :conflict | :not_found | :unauthorized | :witness_not_vouched,
@@ -37,7 +38,25 @@ defmodule Chat.Recovery.Notifications do
         }
 
   @doc """
-  Subscribes `wallet` to a channel:
+  Whether `kind` is a channel and `target` within its size. Cheap, for a caller
+  to ask before it hashes both for the wallet's proof.
+  """
+  @spec check_request(String.t(), String.t()) :: :ok | {:error, refusal()}
+  def check_request(kind, target) do
+    cond do
+      kind not in @kinds ->
+        {:error, {:bad_request, "kind must be one of: #{Enum.join(@kinds, ", ")}"}}
+
+      byte_size(target) > @max_target ->
+        {:error, {:bad_request, "target must be at most #{@max_target} bytes"}}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc """
+  Subscribes `wallet` to a channel, once `check_request/2` passes:
   - `"webhook"` at the URL `target`: the answer has its HMAC secret, the only
     time the secret is shown;
   - `"buckitup"`, dialog messages to the account `target` (a `user_hash`), which
@@ -46,24 +65,24 @@ defmodule Chat.Recovery.Notifications do
   """
   @spec subscribe(String.t(), String.t(), String.t()) :: {:ok, created()} | {:error, refusal()}
   def subscribe(wallet, kind, target) do
-    case kind do
-      "webhook" ->
-        subscribe_webhook(wallet, target)
+    with :ok <- check_request(kind, target) do
+      case kind do
+        "webhook" ->
+          subscribe_webhook(wallet, target)
 
-      "buckitup" ->
-        subscribe_account(wallet, target)
+        "buckitup" ->
+          subscribe_account(wallet, target)
 
-      "telegram" ->
-        {:error,
-         {:bad_request, "a telegram subscription is made from the chat it delivers to, not here"}}
-
-      _ ->
-        {:error, {:bad_request, "kind must be one of: buckitup, telegram, webhook"}}
+        "telegram" ->
+          {:error,
+           {:bad_request,
+            "a telegram subscription is made from the chat it delivers to, not here"}}
+      end
     end
   end
 
   defp subscribe_webhook(wallet, target) do
-    case validate_target(target) do
+    case Webhook.validate_target(target) do
       :ok ->
         wallet
         |> normalize_wallet()
@@ -92,12 +111,6 @@ defmodule Chat.Recovery.Notifications do
       error ->
         error
     end
-  end
-
-  defp validate_target(target) do
-    if byte_size(target) > @max_target,
-      do: {:error, "target must be at most #{@max_target} bytes"},
-      else: Webhook.validate_target(target)
   end
 
   @doc """

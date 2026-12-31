@@ -57,6 +57,24 @@ defmodule ChatWeb.Recovery.NotificationsControllerTest do
              conn |> subscribe(owner, %{"target" => "http://x.example.com"}) |> json_response(400)
   end
 
+  test "oversized fields are refused before the proof is checked", %{conn: conn, owner: owner} do
+    bad_sig = "0x" <> String.duplicate("11", 64) <> "1b"
+
+    # With a signature over something else, a proof checked first would answer 401
+    for {attrs, message} <- [
+          {%{"target" => @url <> String.duplicate("a", 2048)},
+           "target must be at most 2048 bytes"},
+          {%{"kind" => String.duplicate("k", 2048)}, "kind must be one of"},
+          {%{"sig" => bad_sig <> "00"}, "sig must be at most 132 bytes"}
+        ] do
+      refused = conn |> subscribe(owner, Map.merge(%{"sig" => bad_sig}, attrs))
+
+      assert json_response(refused, 400)["message"] =~ message
+    end
+
+    assert [] == Repo.all(Subscription)
+  end
+
   test "a target twice, or a sixth subscription, is a conflict", %{conn: conn, owner: owner} do
     assert conn |> subscribe(owner) |> json_response(201)
 

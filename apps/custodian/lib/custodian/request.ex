@@ -9,7 +9,13 @@ defmodule Custodian.Request do
 
   alias Custodian.Store
 
+  # Bytes: a grapheme or a character may take any number of them
   @max_nonce 128
+  # `r‖s‖v` as `0x` hex
+  @max_sig 132
+  # The `ts` column is a BIGINT
+  @max_ts 9_223_372_036_854_775_807
+  @max_ts_digits 19
 
   @doc "A secret id: `0x` and 32 bytes of hex, in either case"
   @spec secret_id?(term()) :: boolean()
@@ -19,19 +25,31 @@ defmodule Custodian.Request do
   @spec address?(term()) :: boolean()
   def address?(address), do: is_binary(address) and address =~ ~r/\A0x[0-9a-fA-F]{40}\z/
 
-  @doc "A nonce and a signature a request can carry"
+  @doc """
+  A nonce and a signature a request can carry. Both are measured here, before
+  anything is hashed: Keccak-256 is pure Elixir and slow on a long message.
+  Postgres stores no NUL in a text.
+  """
   @spec nonce_and_sig?(term(), term()) :: boolean()
   def nonce_and_sig?(nonce, sig) do
-    is_binary(nonce) and nonce != "" and String.length(nonce) <= @max_nonce and
-      is_binary(sig) and sig != ""
+    is_binary(nonce) and byte_size(nonce) in 1..@max_nonce and
+      not String.contains?(nonce, <<0>>) and
+      is_binary(sig) and byte_size(sig) in 1..@max_sig
   end
 
-  @doc "The request's `ts`, unix seconds, as a number or its digits"
+  @doc "The request's `ts`, unix seconds, as a number or its digits. Signed too, so bounded."
   @spec parse_ts(term()) :: {:ok, non_neg_integer()} | :error
   def parse_ts(ts) do
     case ts do
-      ts when is_integer(ts) and ts >= 0 -> {:ok, ts}
-      "" <> digits -> with {ts, ""} when ts >= 0 <- Integer.parse(digits), do: {:ok, ts}
+      ts when is_integer(ts) and ts in 0..@max_ts -> {:ok, ts}
+      "" <> digits when byte_size(digits) <= @max_ts_digits -> parse_digits(digits)
+      _ -> :error
+    end
+  end
+
+  defp parse_digits(digits) do
+    case Integer.parse(digits) do
+      {ts, ""} when ts in 0..@max_ts -> {:ok, ts}
       _ -> :error
     end
   end

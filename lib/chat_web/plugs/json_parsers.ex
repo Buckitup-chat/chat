@@ -1,7 +1,7 @@
 defmodule ChatWeb.Plugs.JsonParsers do
   @moduledoc """
-  `Plug.Parsers` that answers a malformed body with a JSON 400 instead of
-  raising.
+  `Plug.Parsers` that answers a malformed body with a JSON 400, and one over
+  its `:length` with a JSON 413, instead of raising.
 
   A raise is rendered on the conn from before the pipeline, so the answer
   lacks the CORS headers set earlier and a cross-origin `fetch` sees only a
@@ -16,10 +16,14 @@ defmodule ChatWeb.Plugs.JsonParsers do
   def call(conn, opts) do
     Plug.Parsers.call(conn, opts)
   rescue
-    Plug.Parsers.ParseError ->
-      conn
-      |> put_status(400)
-      |> json(%{error: "malformed_body"})
-      |> halt()
+    Plug.Parsers.ParseError -> conn |> refuse(400, "malformed_body")
+    Plug.Parsers.RequestTooLargeError -> conn |> refuse(413, "too_large")
+  end
+
+  defp refuse(conn, status, error) do
+    conn
+    |> put_status(status)
+    |> json(%{error: error})
+    |> halt()
   end
 end

@@ -1,14 +1,15 @@
 defmodule ChatWeb.Recovery.TunnelController do
   @moduledoc """
   `GET /recovery/tunnel`: a device's WebSocket upgrade into a gateway tunnel
-  (`pq_recovery_node_gateway` § Registration). `404` while no gateway runs here.
+  (`pq_recovery_node_gateway` § Registration). `ChatWeb.Recovery.GatewayDownController`
+  answers while no gateway runs here.
   """
 
   use ChatWeb, :controller
 
   alias Chat.Recovery.Gateway
   alias Chat.Recovery.Gateway.Tunnel
-  alias ChatWeb.Recovery.NotFoundController
+  alias ChatWeb.Recovery.GatewayDownController
 
   # A descriptor with an operator's PQ signature is under 8 KiB
   @max_frame_size 64 * 1024
@@ -33,7 +34,7 @@ defmodule ChatWeb.Recovery.TunnelController do
       )
       |> halt()
     else
-      NotFoundController.show(conn, params)
+      GatewayDownController.show(conn, params)
     end
   end
 end

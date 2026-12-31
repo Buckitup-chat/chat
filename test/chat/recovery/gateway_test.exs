@@ -5,6 +5,7 @@ defmodule Chat.Recovery.GatewayTest do
 
   import Chat.Test.RecoveryGatewayFixtures, only: [put_gateway_config: 1]
 
+  alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Gateway
   alias Chat.Recovery.Gateway.Tunnels
 
@@ -53,6 +54,18 @@ defmodule Chat.Recovery.GatewayTest do
       put_gateway_config([])
 
       assert {:error, {{%ArgumentError{}, _stack}, _child}} = start_supervised(Gateway)
+    end
+
+    test "comes after the endpoint's, whose URL names the host" do
+      # which_children/1 lists the last started child first
+      started =
+        Chat.Supervisor
+        |> Supervisor.which_children()
+        |> Enum.map(fn {id, _pid, _type, _modules} -> id end)
+        |> Enum.filter(&(&1 in [ChatWeb.Endpoint, Connectivity.Supervisor]))
+        |> Enum.reverse()
+
+      assert started == [ChatWeb.Endpoint, Connectivity.Supervisor]
     end
   end
 end

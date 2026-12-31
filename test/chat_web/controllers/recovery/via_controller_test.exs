@@ -6,14 +6,31 @@ defmodule ChatWeb.Recovery.ViaControllerTest do
 
   import Chat.Test.RecoveryGatewayFixtures
   import Chat.Test.RecoveryNodeFixtures, only: [create_account: 0]
+  import Chat.Test.RecoveryReadApiFixtures, only: [configure_chain: 1]
   import Chat.Test.RecoveryTunnelDevice
   import Support.LogHelper
 
   alias Chat.Recovery.Gateway
 
-  test "answers 404 while no gateway runs here", %{conn: conn} do
-    assert %{"error" => "not_found"} ==
-             conn |> get("/recovery/via/n_00/health") |> json_response(404)
+  test "answers 404 when this server is no gateway", %{conn: conn} do
+    configure_chain(%{gateway: :off})
+    path = "/recovery/via/#{node_key().id}/health"
+
+    assert %{"error" => "not_found"} == conn |> get(path) |> json_response(404)
+  end
+
+  test "answers 503 for node routes only while the gateway is enabled but not running",
+       %{conn: conn} do
+    configure_chain(%{gateway: :open})
+    via = "/recovery/via/#{node_key().id}"
+
+    holding = get(conn, via <> "/shares/0x01")
+    assert %{"error" => "gateway_down"} == json_response(holding, 503)
+    assert ["*"] == get_resp_header(holding, "access-control-allow-origin")
+
+    for path <- [via <> "/chat", "/recovery/via/n_00/health"] do
+      assert %{"error" => "not_found"} == conn |> get(path) |> json_response(404)
+    end
   end
 
   describe "with the gateway running" do

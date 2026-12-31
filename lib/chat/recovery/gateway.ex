@@ -27,7 +27,8 @@ defmodule Chat.Recovery.Gateway do
   | `:answer_timeout` | 20 s for the device to answer a forwarded request |
 
   The host is resolved once, at start: a config that names none fails the
-  gateway service instead of every upgrade.
+  gateway service instead of every upgrade. The endpoint's URL is known once the
+  endpoint has started, so `Chat.Application` starts the services after it.
   """
 
   use Supervisor

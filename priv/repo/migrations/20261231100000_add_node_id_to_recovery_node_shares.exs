@@ -6,7 +6,7 @@ defmodule Chat.Repo.Migrations.AddNodeIdToRecoveryNodeShares do
   when it starts (`Custodian.Store.NodeKey`).
 
   On a server that ran `CustodianNode.Isolation` chat's role does not own the
-  table: run this as the node's role or a superuser.
+  table: run this as a superuser.
   """
 
   use Ecto.Migration

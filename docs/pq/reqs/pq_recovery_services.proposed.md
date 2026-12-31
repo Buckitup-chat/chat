@@ -514,7 +514,9 @@ key of one cannot be opened with the key of the other.
   takes the superuser's `DATABASE_URL`): the node's role owns
   `recovery_node_shares`, `recovery_node_nonces` and `recovery_node_meta`,
   and chat's role and `PUBLIC` have no grant on them. A later migration of
-  these tables runs as the node's role or a superuser. The node finds an
+  these tables runs as a superuser. Do not run all of chat's pending
+  migrations as one: the tables they create would belong to it and not to
+  chat's role; the deploy step is defined in #1070. The node finds an
   older store by asking again with backoff: no `"storage"` message reaches
   its VM.
 - **HTTP on localhost only.** The node listens on `127.0.0.1:RECOVERY_NODE_PORT`

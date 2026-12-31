@@ -15,11 +15,12 @@ defmodule Chat.TimeKeeper.Source do
     end)
   end
 
-  @doc "Read persisted unix timestamp from file."
+  @doc "Read persisted unix timestamp from file; `nil` when it holds no time."
   def read_persisted_time(path) do
     with {:ok, content} <- File.read(path),
-         {unix, _} <- content |> String.trim() |> Integer.parse() do
-      DateTime.from_unix!(unix)
+         {unix, _} <- content |> String.trim() |> Integer.parse(),
+         {:ok, time} <- DateTime.from_unix(unix) do
+      time
     else
       _ -> nil
     end
@@ -60,10 +61,16 @@ defmodule Chat.TimeKeeper.Source do
     <<0x1B>> <> :binary.copy(<<0>>, 47)
   end
 
-  defp parse_ntp_response(<<_::binary-size(40), seconds::32, _fraction::32, _::binary>>)
-       when seconds > @ntp_epoch_offset do
-    {:ok, seconds - @ntp_epoch_offset}
-  end
+  # Leap indicator 3 and stratum 0 are of a server that has no time itself
+  defp parse_ntp_response(response) do
+    case response do
+      <<leap::2, _version::3, _mode::3, stratum, _::binary-size(38), seconds::32, _fraction::32,
+        _::binary>>
+      when leap != 3 and stratum != 0 and seconds > @ntp_epoch_offset ->
+        {:ok, seconds - @ntp_epoch_offset}
 
-  defp parse_ntp_response(_), do: :error
+      _ ->
+        :error
+    end
+  end
 end

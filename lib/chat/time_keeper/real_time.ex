@@ -14,6 +14,20 @@ defmodule Chat.TimeKeeper.RealTime do
   # 300 s request window of the recovery node.
   @client_lead 60
 
+  @build_timestamp System.os_time(:second)
+
+  # Ten years, more than a firmware stays in use
+  @unverified_lead 3_653 * 24 * 60 * 60
+
+  @doc "When this firmware was built, in unix seconds: real time can't be before it"
+  def build_timestamp, do: @build_timestamp
+
+  @doc """
+  The latest time taken from a source that is not trusted, a client or the time
+  file, while real time is unknown
+  """
+  def unverified_limit, do: @build_timestamp + @unverified_lead
+
   @doc "Records the time a network source answered. It keeps running from here."
   def put(unix) when is_integer(unix) do
     :persistent_term.put(@key, unix - System.monotonic_time(:second))
@@ -26,11 +40,12 @@ defmodule Chat.TimeKeeper.RealTime do
 
   @doc """
   Whether a client's time may move the clock. The limit counts from real time,
-  not from the current clock, so repeated pushes don't add up.
+  not from the current clock, so repeated pushes don't add up. While real time is
+  unknown it is `unverified_limit/0`: a wild time would break the clock.
   """
   def allows?(client_unix) do
     case unix() do
-      nil -> true
+      nil -> client_unix <= unverified_limit()
       real_unix -> client_unix <= real_unix + @client_lead
     end
   end

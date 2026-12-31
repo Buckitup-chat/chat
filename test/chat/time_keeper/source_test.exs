@@ -89,6 +89,20 @@ defmodule Chat.TimeKeeper.SourceTest do
     end
   end
 
+  describe "try_ntp/1 with a server that has no time itself" do
+    test "refuses stratum 0" do
+      put_ntp_response(@unix + @ntp_epoch_offset, <<0::2, 4::3, 4::3, 0>>)
+
+      assert :error = rewire(Source, inet: InetOk, gen_udp: UdpReply).try_ntp(10)
+    end
+
+    test "refuses leap indicator 3" do
+      put_ntp_response(@unix + @ntp_epoch_offset, <<3::2, 4::3, 4::3, 2>>)
+
+      assert :error = rewire(Source, inet: InetOk, gen_udp: UdpReply).try_ntp(10)
+    end
+  end
+
   describe "read_persisted_time/1" do
     @describetag :tmp_dir
 
@@ -103,6 +117,13 @@ defmodule Chat.TimeKeeper.SourceTest do
       assert nil == dir |> Path.join("missing") |> Source.read_persisted_time()
     end
 
+    test "returns nil for a time past what DateTime takes", %{tmp_dir: dir} do
+      path = Path.join(dir, "time")
+      File.write!(path, "253402300800")
+
+      assert nil == Source.read_persisted_time(path)
+    end
+
     test "returns nil for garbage content", %{tmp_dir: dir} do
       path = Path.join(dir, "time")
       File.write!(path, "not a time")
@@ -115,7 +136,8 @@ defmodule Chat.TimeKeeper.SourceTest do
     assert "priv/timekeeper_time" == Source.persist_path()
   end
 
-  defp put_ntp_response(seconds) do
-    Process.put(:ntp_response, <<0::size(40 * 8), seconds::32, 0::32>>)
+  # Leap indicator 0, version 4, mode 4 (server), stratum 2: a synchronised server
+  defp put_ntp_response(seconds, header \\ <<0::2, 4::3, 4::3, 2>>) do
+    Process.put(:ntp_response, <<header::binary, 0::size(38 * 8), seconds::32, 0::32>>)
   end
 end

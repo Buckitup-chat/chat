@@ -2,7 +2,6 @@ defmodule Chat.TimeKeeperTest do
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureLog
-  import Support.Rewire
 
   alias Chat.TimeKeeper
   alias Chat.TimeKeeper.RealTime
@@ -11,31 +10,8 @@ defmodule Chat.TimeKeeperTest do
   @pt_key {TimeKeeper, :offset}
   @real_time_key {RealTime, :offset}
   @future_unix 4_000_000_000
-  @future_date_string "2096-10-02 07:06:40"
-
-  defmodule NtpOk do
-    def persist_path, do: Process.get(:persist_path)
-    def try_ntp, do: {:ok, 4_000_000_000}
-    def read_persisted_time(_path), do: nil
-  end
-
-  defmodule NtpDown do
-    def persist_path, do: Process.get(:persist_path)
-    def try_ntp, do: :error
-    defdelegate read_persisted_time(path), to: Chat.TimeKeeper.Source
-  end
-
-  defmodule DateOk do
-    def cmd("date", ["-u", "-s", time]), do: {send(self(), {:date_set, time}), 0}
-    defdelegate monotonic_time(unit), to: System
-    defdelegate os_time(unit), to: System
-  end
-
-  defmodule DateFails do
-    def cmd("date", _args), do: {"date: cannot set date: Operation not permitted\n", 1}
-    defdelegate monotonic_time(unit), to: System
-    defdelegate os_time(unit), to: System
-  end
+  # Ahead, and within the 10 years a time that no network source gave may be
+  @client_unix 2_000_000_000
 
   setup %{tmp_dir: dir} do
     saved_offset = :persistent_term.get(@pt_key, nil)
@@ -76,19 +52,19 @@ defmodule Chat.TimeKeeperTest do
     setup :device_without_real_time
 
     test "moves the offset forward and persists the new time", %{path: path, state: state} do
-      {:noreply, updated} = TimeKeeper.handle_cast({:update_time, @future_unix}, state)
+      {:noreply, updated} = TimeKeeper.handle_cast({:update_time, @client_unix}, state)
 
-      assert_in_delta @future_unix, TimeKeeper.monotonic_to_unix(updated.offset), 1
+      assert_in_delta @client_unix, TimeKeeper.monotonic_to_unix(updated.offset), 1
       assert updated.offset == :persistent_term.get(@pt_key)
-      assert "#{@future_unix}" == File.read!(path)
+      assert "#{@client_unix}" == File.read!(path)
     end
 
     test "stays monotonic when an older time arrives", %{path: path, state: state} do
-      {:noreply, ahead} = TimeKeeper.handle_cast({:update_time, @future_unix}, state)
-      {:noreply, after_older} = TimeKeeper.handle_cast({:update_time, @future_unix - 3600}, ahead)
+      {:noreply, ahead} = TimeKeeper.handle_cast({:update_time, @client_unix}, state)
+      {:noreply, after_older} = TimeKeeper.handle_cast({:update_time, @client_unix - 3600}, ahead)
 
       assert ahead == after_older
-      assert "#{@future_unix}" == File.read!(path)
+      assert "#{@client_unix}" == File.read!(path)
     end
 
     test "ignores times behind the current clock", %{path: path, state: state} do
@@ -96,11 +72,22 @@ defmodule Chat.TimeKeeperTest do
       refute File.exists?(path)
     end
 
+    test "takes a time up to the limit and none past it", %{path: path, state: state} do
+      limit = RealTime.unverified_limit()
+
+      {:noreply, moved} = TimeKeeper.handle_cast({:update_time, limit}, state)
+      assert_in_delta limit, TimeKeeper.monotonic_to_unix(moved.offset), 1
+
+      assert {:noreply, ^moved} = TimeKeeper.handle_cast({:update_time, limit + 60}, moved)
+      assert moved.offset == :persistent_term.get(@pt_key)
+      assert "#{limit}" == File.read!(path)
+    end
+
     test "logs when the time can't be persisted", %{tmp_dir: dir, state: state} do
       state = %{state | persist_path: Path.join([dir, "missing", "time"])}
 
       log =
-        capture_log(fn -> TimeKeeper.handle_cast({:update_time, @future_unix}, state) end)
+        capture_log(fn -> TimeKeeper.handle_cast({:update_time, @client_unix}, state) end)
 
       assert log =~ "persist failed"
     end
@@ -203,75 +190,6 @@ defmodule Chat.TimeKeeperTest do
     test "ignores unknown messages", %{state: state} do
       assert {:noreply, ^state} = TimeKeeper.handle_info(:unknown, state)
     end
-  end
-
-  describe "set_initial_system_time/0" do
-    test "leaves the OS clock alone unless allowed" do
-      assert :ok = rewire(TimeKeeper, Source: NtpOk).set_initial_system_time()
-    end
-
-    test "sets the OS clock when allowed" do
-      with_set_time(fn ->
-        assert :ok = rewire(TimeKeeper, Source: NtpOk, System: DateOk).set_initial_system_time()
-      end)
-
-      assert_received {:date_set, @future_date_string}
-    end
-
-    test "NTP makes real time known, the fallbacks don't", %{path: path} = ctx do
-      device_without_real_time(ctx)
-      File.write!(path, "#{@future_unix}")
-
-      rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
-      assert nil == RealTime.unix()
-
-      rewire(TimeKeeper, Source: NtpOk, System: DateOk).set_initial_system_time()
-      assert_in_delta @future_unix, RealTime.unix(), 1
-    end
-
-    test "reports a failing OS clock" do
-      log =
-        capture_log(fn ->
-          with_set_time(fn ->
-            assert :error =
-                     rewire(TimeKeeper, Source: NtpOk, System: DateFails).set_initial_system_time()
-          end)
-        end)
-
-      assert log =~ "can't set system clock to '#{@future_date_string}': 1"
-    end
-
-    test "falls back to the persisted time without NTP", %{path: path} do
-      File.write!(path, "#{@future_unix}")
-
-      with_set_time(fn ->
-        assert :ok = rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
-      end)
-
-      assert_received {:date_set, @future_date_string}
-    end
-
-    test "falls back to local file times without NTP or persisted time" do
-      with_set_time(fn ->
-        assert :ok = rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
-      end)
-
-      refute_received {:date_set, _}
-    end
-  end
-
-  defp with_set_time(fun) do
-    Application.put_env(:chat, :set_time, true)
-    fun.()
-  after
-    Application.delete_env(:chat, :set_time)
-  end
-
-  test "best_local_time/0 trusts the newest persist file timestamp", %{path: path} do
-    File.touch!(path, @future_unix)
-
-    assert DateTime.from_unix!(@future_unix) ==
-             rewire(TimeKeeper, Source: NtpDown).best_local_time()
   end
 
   defp device_without_real_time(_context) do

@@ -10,7 +10,9 @@ defmodule Chat.Pq.Ingest do
   import Chat.Db, only: [repo: 0]
 
   alias Chat.Challenge
+  alias Chat.Data.Schemas.VouchToken
   alias Chat.Data.Shapes
+  alias Chat.Data.VouchToken.Changes
   alias Phoenix.Sync.Writer
   alias Phoenix.Sync.Writer.Format
 
@@ -24,11 +26,21 @@ defmodule Chat.Pq.Ingest do
   def apply(mutations, pop_context) do
     Writer.new()
     |> config_writer(pop_context)
-    |> Writer.apply(mutations, repo(),
-      format: Format.TanstackDB,
-      timeout: @ingest_timeout
-    )
+    |> write(mutations)
   end
+
+  @doc "Applies mutations with a writer from `config_writer/2`, all or none; returns as `apply/2`."
+  def write(writer, mutations) do
+    writer
+    |> Writer.apply(mutations, repo(), format: Format.TanstackDB, timeout: @ingest_timeout)
+    |> tap(&announce_vouches/1)
+  end
+
+  defp announce_vouches({:ok, _txid, changes}) do
+    for {_name, %VouchToken{subject_hash: subject}} <- changes, do: Changes.announce(subject)
+  end
+
+  defp announce_vouches(_error), do: :ok
 
   @doc """
   Builds a PoP context for a server-side caller that holds `sign_skey`.

@@ -407,9 +407,8 @@ that key. The endorsement goes over HTTP:
   They are sent first: `vouch_token` ingest is never chain-gated.
   - Without a live vouch from the owner for both, the endorsement is refused
     as `witness_not_vouched` and changes nothing. A wider vouch from the owner
-    that covers both counts. The vouches may take a moment to reach the unit
-    the check reads, so a client that gets this `403` right after posting them
-    waits about a second and sends the endorsement again.
+    that covers both counts. The check reads the unit the vouches are written
+    to, so an endorsement sent once their ingest has answered finds them.
   - It is required in every access mode, `open` included: a switch to
     `guarded` or `trust` must not silence the alerts.
   - It is a condition of running, not only of endorsing. Revoking it opts the
@@ -425,6 +424,9 @@ that key. The endorsement goes over HTTP:
     release is refused as `503 store_unavailable`: the last answer may be from
     before a revocation. A running node is not stopped for it, and the reads go
     by the last answer.
+  - The vouch is checked again when one for the KeyWitnessBot is written, by
+    ingest or by sync, when a drive is attached or ejected, as the vouches of
+    the new Default unit count from then on, and every 5 min.
 - **Only the device owner is the operator.** An endorsement by any other
   account is refused. On our servers, the owner is the account of our set
   that owns the server, and it endorses through the same screen.

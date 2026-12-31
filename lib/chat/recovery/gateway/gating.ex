@@ -7,10 +7,11 @@ defmodule Chat.Recovery.Gateway.Gating do
   Registration asks `vouched?/1`. This process re-asks it for every open
   tunnel's operator and closes the tunnels of operators no longer vouched for:
 
-  - whenever a vouch token row changes (`Chat.Data.VouchToken.Changes`), synced
-    ones included; changes that come close together are checked once;
-  - when it starts and every 5 min: a change made while nobody listened, here
-    restarting or the connection down, is not notified again.
+  - whenever a vouch token is written (`Chat.Data.VouchToken.Changes`), synced
+    ones included; those that come close together are checked once;
+  - after a switch of the Default unit, whose vouches it goes by;
+  - when it starts and every 5 min: a change made while this process was
+    restarting is not told again.
 
   A re-check the database fails keeps the tunnels and is retried in 5 s.
 
@@ -27,6 +28,7 @@ defmodule Chat.Recovery.Gateway.Gating do
   alias Chat.Pq.OwnerBootstrap
   alias Chat.Pq.WriteGate
   alias Chat.Recovery.Gateway.Tunnels
+  alias Chat.Storage.Default
 
   @defaults [
     debounce: 200,
@@ -64,7 +66,8 @@ defmodule Chat.Recovery.Gateway.Gating do
 
   @impl true
   def init(opts) do
-    :ok = Changes.listen()
+    :ok = Changes.subscribe()
+    :ok = Default.subscribe()
 
     state = @defaults |> Keyword.merge(opts) |> Map.new() |> Map.put(:scheduled, false)
     schedule_periodic(state)
@@ -83,13 +86,16 @@ defmodule Chat.Recovery.Gateway.Gating do
   @impl true
   def handle_info(message, state) do
     case message do
-      {:notification, _conn, _ref, _channel, _payload} when not state.scheduled ->
+      {:vouch_written, _subject} when not state.scheduled ->
         {:noreply, schedule(state, state.debounce)}
+
+      {:default_switched, _unit} ->
+        {:noreply, recheck_or_retry(state)}
 
       :recheck ->
         {:noreply, recheck_or_retry(%{state | scheduled: false})}
 
-      # Apart from `:recheck`: a notification must not start a cycle of its own
+      # Apart from `:recheck`: a written vouch must not start a cycle of its own
       :periodic_recheck ->
         schedule_periodic(state)
         {:noreply, recheck_or_retry(state)}

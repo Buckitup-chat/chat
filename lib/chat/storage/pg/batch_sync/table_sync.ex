@@ -20,17 +20,7 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
     unavailable, …); the caller should stop.
   """
   def sync_table(source_repo, target_repo, schema_module, batch_size, config) do
-    id_field = config.id_field
-
-    source_ids =
-      source_repo.all(build_select_query(schema_module, id_field))
-      |> MapSet.new()
-
-    target_ids =
-      target_repo.all(build_select_query(schema_module, id_field))
-      |> MapSet.new()
-
-    missing_ids = MapSet.difference(source_ids, target_ids)
+    missing_ids = missing_ids(source_repo, target_repo, schema_module, config)
     missing_count = MapSet.size(missing_ids)
 
     if missing_count == 0 do
@@ -71,6 +61,28 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
       )
 
       {:abort, e}
+  end
+
+  # Keys of the rows to copy: those the target lacks and, with `:diff_fields`,
+  # those it has with other values
+  defp missing_ids(source_repo, target_repo, schema_module, config) do
+    case config do
+      %{diff_fields: fields, id_field: id_fields} ->
+        query = from(s in schema_module, select: map(s, ^fields))
+
+        source_repo
+        |> rows_only_in(target_repo, query)
+        |> MapSet.new(fn row -> id_fields |> Enum.map(&row[&1]) |> List.to_tuple() end)
+
+      %{id_field: id_field} ->
+        rows_only_in(source_repo, target_repo, build_select_query(schema_module, id_field))
+    end
+  end
+
+  defp rows_only_in(source_repo, target_repo, query) do
+    [source, target] = Enum.map([source_repo, target_repo], &MapSet.new(&1.all(query)))
+
+    MapSet.difference(source, target)
   end
 
   # Copy missing rows batch by batch. A batch that Postgres rejects is skipped and we
@@ -172,6 +184,9 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
 
       {:update, fields} when is_list(fields) ->
         Keyword.put(base_opts, :on_conflict, {:replace, fields})
+
+      %Ecto.Query{} = query ->
+        Keyword.put(base_opts, :on_conflict, query)
 
       _ ->
         Keyword.put(base_opts, :on_conflict, :nothing)

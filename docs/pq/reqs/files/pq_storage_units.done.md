@@ -298,7 +298,7 @@ end
 }
 ```
 
-- **`bootstrap`** applies `schemas` and `rows` to `BatchSync`. `missing_chunks` are created only for `FileChunk` rows that made it through.
+- **`bootstrap`** applies `schemas` and `rows` to `BatchSync`. It copies the rows `to` lacks; of a vouch token both units have, the newer version wins. `missing_chunks` are created only for `FileChunk` rows that made it through.
 - **As built:** only `cub_scope` and `schemas` are applied. `rows` is defined but not applied yet, and no plan uses a filter: cargo and onliners still copy through `Platform.Storage.Copier` (`get_db_keys_from:`), not through a link.
 - **`replicate`** maps the filter to a PG publication row filter (`CREATE PUBLICATION … FOR TABLE t WHERE (…)`, PG ≥ 15). If a predicate is not expressible there, the link is bootstrap-only.
 - **The filter belongs to the link, not the role.** It describes this flow. The same role can receive different scopes from different plans.

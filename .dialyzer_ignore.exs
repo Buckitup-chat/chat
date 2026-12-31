@@ -3,9 +3,10 @@
 [
   # phoenix_sync 0.6.1: `transact_opts()` is typed `[parse_opts() | keyword()]`, i.e. a list
   # of lists, so any plain keyword opts (`format:`, `timeout:`) "break the contract" of
-  # `Phoenix.Sync.Writer.apply/4`. The no_return warnings cascade from that call.
+  # `Phoenix.Sync.Writer.apply/4`. The no_return and unused_fun warnings cascade from that call.
   {"lib/chat/pq/ingest.ex", :call},
   {"lib/chat/pq/ingest.ex", :no_return},
+  {"lib/chat/pq/ingest.ex", :unused_fun},
   {"lib/chat/review_bot/worker.ex", :no_return},
   {"lib/chat/pq/key_witness_bot/dialog.ex", :no_return},
 

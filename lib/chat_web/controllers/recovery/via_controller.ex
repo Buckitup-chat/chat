@@ -16,7 +16,8 @@ defmodule ChatWeb.Recovery.ViaController do
   | `504` | the device does not answer within `Chat.Recovery.Gateway.answer_timeout/0` |
 
   and otherwise the device's status and body. Its log line holds the node, the
-  client address and the status: metadata, never a body.
+  client address and the status: metadata, never a body. Behind a trusted
+  reverse proxy the client is the forwarded one (`ChatWeb.Utils.ClientIp`).
   """
 
   use ChatWeb, :controller
@@ -27,6 +28,7 @@ defmodule ChatWeb.Recovery.ViaController do
   alias Chat.Recovery.Gateway.Forwarding
   alias Chat.Recovery.Gateway.RateLimiter
   alias ChatWeb.Recovery.NotFoundController
+  alias ChatWeb.Utils.ClientIp
   alias Custodian.Id
 
   def forward(conn, %{"node_id" => node_id, "path" => segments} = params) do
@@ -49,7 +51,7 @@ defmodule ChatWeb.Recovery.ViaController do
 
   defp answer(conn, node_id, request) do
     with {:body_size, true} <- {:body_size, body_size(conn, request.body) <= Gateway.max_body()},
-         :ok <- RateLimiter.check_and_increment(node_id, Gateway.address_key(conn.remote_ip)),
+         :ok <- RateLimiter.check_and_increment(node_id, Gateway.address_key(ClientIp.of(conn))),
          {:ok, status, body} <- Forwarding.request(node_id, request, Gateway.answer_timeout()) do
       reply(conn, status, body)
     else
@@ -92,7 +94,7 @@ defmodule ChatWeb.Recovery.ViaController do
     Logger.info(fn ->
       [
         ["Recovery gateway: ", conn.method, " ", node_id],
-        [" from ", :inet.ntoa(conn.remote_ip), " → ", Integer.to_string(conn.status)]
+        [" from ", :inet.ntoa(ClientIp.of(conn)), " → ", Integer.to_string(conn.status)]
       ]
     end)
   end

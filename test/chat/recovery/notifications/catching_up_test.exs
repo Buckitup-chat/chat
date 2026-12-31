@@ -60,6 +60,7 @@ defmodule Chat.Recovery.Notifications.CatchingUpTest do
 
     RecoveryChain.stub(@head, logs)
     wait_until_indexed!(&(&1 == @last))
+    wait_until_caught_up!()
 
     assert 0 == deliver()
     assert {:ok, []} == ReadApi.alerts(owner)
@@ -114,6 +115,7 @@ defmodule Chat.Recovery.Notifications.CatchingUpTest do
 
       RecoveryChain.stub(@head + 5_000, logs)
       wait_until_indexed!(&(&1 == @last + 5_000))
+      wait_until_caught_up!()
 
       assert 0 == deliver()
       assert {:ok, []} == ReadApi.alerts(owner)

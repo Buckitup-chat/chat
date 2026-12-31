@@ -5,9 +5,10 @@ defmodule Chat.TimeKeeper do
   On boot, tries NTP briefly, then falls back to a persisted time file,
   then to file mtime heuristics. Sets system clock ONCE at boot.
 
-  After boot, tracks time as a monotonic offset. LiveView clients and
-  shape writers call `update_time/1` to refine the offset without
-  touching the system clock (avoiding Postgrex pool disruption).
+  After boot, tracks time as a monotonic offset. LiveView clients call
+  `update_time/1` to refine the offset without touching the system clock
+  (avoiding Postgrex pool disruption). Once real time is known, they can't
+  push the clock ahead of it (see `Chat.TimeKeeper.RealTime`).
 
   All non-Ecto code should use `now/0` or `now_unix/0` instead of
   `DateTime.utc_now()`.
@@ -18,6 +19,7 @@ defmodule Chat.TimeKeeper do
   use Toolbox.OriginLog
 
   alias Chat.Db
+  alias Chat.TimeKeeper.RealTime
   alias Chat.TimeKeeper.Source
 
   @persist_interval :timer.minutes(3)
@@ -56,7 +58,10 @@ defmodule Chat.TimeKeeper do
     System.monotonic_time(:second) + offset
   end
 
-  @doc "Accept a time update from a client. Updates offset only if newer."
+  @doc """
+  Accept a time update from a client. Updates offset only if newer, and not
+  far ahead of real time where that is known.
+  """
   def update_time(unix_timestamp) when is_integer(unix_timestamp) do
     case GenServer.whereis(__MODULE__) do
       nil -> :ok
@@ -84,6 +89,7 @@ defmodule Chat.TimeKeeper do
     case Source.try_ntp() do
       {:ok, unix} ->
         log("NTP time acquired", :info)
+        RealTime.put(unix)
         DateTime.from_unix!(unix)
 
       :error ->
@@ -127,8 +133,7 @@ defmodule Chat.TimeKeeper do
     path = Source.persist_path()
 
     offset =
-      DateTime.utc_now()
-      |> DateTime.to_unix()
+      (RealTime.unix() || System.os_time(:second))
       |> monotonic_offset()
 
     :persistent_term.put(@pt_key, offset)
@@ -144,7 +149,7 @@ defmodule Chat.TimeKeeper do
   def handle_cast({:update_time, unix_timestamp}, state) do
     current_unix = System.monotonic_time(:second) + state.offset
 
-    if unix_timestamp > current_unix do
+    if unix_timestamp > current_unix and RealTime.allows?(unix_timestamp) do
       new_offset = monotonic_offset(unix_timestamp)
       :persistent_term.put(@pt_key, new_offset)
 

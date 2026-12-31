@@ -5,9 +5,11 @@ defmodule Chat.TimeKeeperTest do
   import Support.Rewire
 
   alias Chat.TimeKeeper
+  alias Chat.TimeKeeper.RealTime
 
   @moduletag :tmp_dir
   @pt_key {TimeKeeper, :offset}
+  @real_time_key {RealTime, :offset}
   @future_unix 4_000_000_000
   @future_date_string "2096-10-02 07:06:40"
 
@@ -40,7 +42,11 @@ defmodule Chat.TimeKeeperTest do
     path = Path.join(dir, "timekeeper_time")
     Process.put(:persist_path, path)
 
-    on_exit(fn -> restore_offset(saved_offset) end)
+    on_exit(fn ->
+      restore_offset(saved_offset)
+      :persistent_term.erase(@real_time_key)
+      Application.delete_env(:chat, :set_time)
+    end)
 
     %{
       path: path,
@@ -66,7 +72,9 @@ defmodule Chat.TimeKeeperTest do
     end
   end
 
-  describe "update_time" do
+  describe "update_time on a device without real time" do
+    setup :device_without_real_time
+
     test "moves the offset forward and persists the new time", %{path: path, state: state} do
       {:noreply, updated} = TimeKeeper.handle_cast({:update_time, @future_unix}, state)
 
@@ -107,7 +115,73 @@ defmodule Chat.TimeKeeperTest do
     end
   end
 
+  describe "update_time on a device that knows real time" do
+    setup :device_without_real_time
+
+    setup %{state: state} do
+      RealTime.put(TimeKeeper.monotonic_to_unix(state.offset))
+    end
+
+    test "ignores a client far ahead", %{path: path, state: state} do
+      ten_minutes_ahead = TimeKeeper.monotonic_to_unix(state.offset) + 600
+
+      assert {:noreply, ^state} =
+               TimeKeeper.handle_cast({:update_time, ten_minutes_ahead}, state)
+
+      refute File.exists?(path)
+    end
+
+    test "lets a client correct a small lag", %{state: state} do
+      slightly_ahead = TimeKeeper.monotonic_to_unix(state.offset) + 30
+
+      {:noreply, updated} = TimeKeeper.handle_cast({:update_time, slightly_ahead}, state)
+
+      assert_in_delta slightly_ahead, TimeKeeper.monotonic_to_unix(updated.offset), 1
+    end
+
+    test "small pushes don't add up", %{state: state} do
+      pushed = Enum.reduce(1..10, state, &push_ahead_by(30, &1, &2))
+
+      assert_in_delta state.offset, pushed.offset, 61
+    end
+
+    defp push_ahead_by(seconds, _round, state) do
+      ahead = TimeKeeper.monotonic_to_unix(state.offset) + seconds
+      {:noreply, updated} = TimeKeeper.handle_cast({:update_time, ahead}, state)
+      updated
+    end
+  end
+
+  describe "update_time where the OS keeps the clock" do
+    test "ignores a client far ahead", %{state: state} do
+      ten_minutes_ahead = System.os_time(:second) + 600
+
+      assert {:noreply, ^state} =
+               TimeKeeper.handle_cast({:update_time, ten_minutes_ahead}, state)
+    end
+
+    test "lets a client bring a lagging clock up to the OS clock", %{state: state} do
+      now = System.os_time(:second)
+      lagging = %{state | offset: TimeKeeper.monotonic_offset(now - 600)}
+
+      {:noreply, updated} = TimeKeeper.handle_cast({:update_time, now}, lagging)
+
+      assert_in_delta now, TimeKeeper.monotonic_to_unix(updated.offset), 1
+    end
+  end
+
   describe "process" do
+    test "init/1 starts from the NTP time, even when the system clock is ahead" do
+      Application.put_env(:chat, :set_time, true)
+      an_hour_ago = System.os_time(:second) - 3600
+      RealTime.put(an_hour_ago)
+
+      {:ok, state} = TimeKeeper.init([])
+      Process.cancel_timer(state.persist_timer)
+
+      assert_in_delta an_hour_ago, TimeKeeper.now_unix(), 1
+    end
+
     test "init/1 seeds the offset from the system clock" do
       {:ok, state} = TimeKeeper.init([])
       Process.cancel_timer(state.persist_timer)
@@ -142,6 +216,17 @@ defmodule Chat.TimeKeeperTest do
       end)
 
       assert_received {:date_set, @future_date_string}
+    end
+
+    test "NTP makes real time known, the fallbacks don't", %{path: path} = ctx do
+      device_without_real_time(ctx)
+      File.write!(path, "#{@future_unix}")
+
+      rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
+      assert nil == RealTime.unix()
+
+      rewire(TimeKeeper, Source: NtpOk, System: DateOk).set_initial_system_time()
+      assert_in_delta @future_unix, RealTime.unix(), 1
     end
 
     test "reports a failing OS clock" do
@@ -187,6 +272,12 @@ defmodule Chat.TimeKeeperTest do
 
     assert DateTime.from_unix!(@future_unix) ==
              rewire(TimeKeeper, Source: NtpDown).best_local_time()
+  end
+
+  defp device_without_real_time(_context) do
+    Application.put_env(:chat, :set_time, true)
+    :persistent_term.erase(@real_time_key)
+    :ok
   end
 
   defp restore_offset(nil), do: :persistent_term.erase(@pt_key)

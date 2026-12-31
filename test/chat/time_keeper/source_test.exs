@@ -36,7 +36,7 @@ defmodule Chat.TimeKeeper.SourceTest do
     def open(_port, _opts), do: {:ok, :socket}
     def send(_socket, _addr, _port, _packet), do: :ok
     def recv(_socket, _length, _timeout), do: {:error, :timeout}
-    def close(_socket), do: :ok
+    def close(_socket), do: send(self(), :socket_closed)
   end
 
   defmodule UdpExit do
@@ -68,8 +68,9 @@ defmodule Chat.TimeKeeper.SourceTest do
       assert :error = rewire(Source, inet: InetRaise, gen_udp: UdpReply).try_ntp(10)
     end
 
-    test "fails when the reply times out" do
+    test "fails when the reply times out, and closes the socket" do
       assert :error = rewire(Source, inet: InetOk, gen_udp: UdpTimeout).try_ntp(10)
+      assert_received :socket_closed
     end
 
     test "fails when the socket exits" do

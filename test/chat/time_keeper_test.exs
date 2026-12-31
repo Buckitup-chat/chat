@@ -9,6 +9,7 @@ defmodule Chat.TimeKeeperTest do
   @moduletag :tmp_dir
   @pt_key {TimeKeeper, :offset}
   @real_time_key {RealTime, :offset}
+  @chain_key {TimeKeeper, :chain_time_taken}
   @future_unix 4_000_000_000
   # Ahead, and within the 10 years a time that no network source gave may be
   @client_unix 2_000_000_000
@@ -21,6 +22,7 @@ defmodule Chat.TimeKeeperTest do
     on_exit(fn ->
       restore_offset(saved_offset)
       :persistent_term.erase(@real_time_key)
+      :persistent_term.erase(@chain_key)
       Application.delete_env(:chat, :set_time)
     end)
 
@@ -139,6 +141,74 @@ defmodule Chat.TimeKeeperTest do
     end
   end
 
+  describe "network_time on a device without real time" do
+    setup :device_without_real_time
+
+    test "NTP moves the clock forward by any size and makes real time known", %{state: state} do
+      refute TimeKeeper.synced?()
+
+      updated = take_time(state, :ntp, @future_unix)
+
+      assert_in_delta @future_unix, TimeKeeper.monotonic_to_unix(updated.offset), 1
+      assert_in_delta @future_unix, RealTime.unix(), 1
+      assert TimeKeeper.synced?()
+    end
+
+    test "NTP behind a clock that was pushed ahead stops further pushes, and leaves the clock",
+         %{state: state} do
+      now = TimeKeeper.monotonic_to_unix(state.offset)
+      {:noreply, pushed} = TimeKeeper.handle_cast({:update_time, now + 600}, state)
+
+      assert pushed == take_time(pushed, :ntp, now)
+      assert {:noreply, ^pushed} = TimeKeeper.handle_cast({:update_time, now + 1_200}, pushed)
+    end
+
+    test "a block moves the clock and counts as synced, but clients can still correct it",
+         %{state: state} do
+      an_hour_later = TimeKeeper.monotonic_to_unix(state.offset) + 3_600
+      updated = take_time(state, :chain, an_hour_later)
+
+      assert_in_delta an_hour_later, TimeKeeper.monotonic_to_unix(updated.offset), 1
+      assert TimeKeeper.synced?()
+      assert nil == RealTime.unix()
+
+      {:noreply, corrected} =
+        TimeKeeper.handle_cast({:update_time, an_hour_later + 7_200}, updated)
+
+      assert_in_delta 7_200, corrected.offset - updated.offset, 1
+    end
+
+    test "a block more than a year ahead is ignored and doesn't count", %{state: state} do
+      two_years_later = TimeKeeper.monotonic_to_unix(state.offset) + 2 * 366 * 86_400
+
+      assert capture_log(fn -> assert state == take_time(state, :chain, two_years_later) end) =~
+               "block time ignored"
+
+      refute TimeKeeper.synced?()
+    end
+
+    test "an old block never holds back the NTP time", %{state: state} do
+      synced = take_time(state, :ntp, @future_unix)
+
+      assert synced == take_time(synced, :chain, @future_unix - 86_400)
+    end
+
+    test "of two answers the bigger one wins, a block within what a client may add",
+         %{state: state} do
+      synced = take_time(state, :ntp, @future_unix)
+
+      assert_in_delta 20, take_time(synced, :chain, @future_unix + 20).offset - synced.offset, 1
+      assert synced == take_time(synced, :chain, @future_unix + 600)
+    end
+
+    defp take_time(state, source, unix) do
+      {:noreply, updated} = TimeKeeper.handle_cast({:network_time, source, unix}, state)
+      updated
+    end
+  end
+
+  test "synced?/0 is true where the OS keeps the clock", do: assert(TimeKeeper.synced?())
+
   describe "update_time where the OS keeps the clock" do
     test "ignores a client far ahead", %{state: state} do
       ten_minutes_ahead = System.os_time(:second) + 600
@@ -195,6 +265,7 @@ defmodule Chat.TimeKeeperTest do
   defp device_without_real_time(_context) do
     Application.put_env(:chat, :set_time, true)
     :persistent_term.erase(@real_time_key)
+    :persistent_term.erase(@chain_key)
     :ok
   end
 

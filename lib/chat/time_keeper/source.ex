@@ -34,11 +34,8 @@ defmodule Chat.TimeKeeper.Source do
 
   defp ntp_query(server, timeout) do
     with {:ok, addr} <- resolve_host(server, timeout),
-         {:ok, socket} <- :gen_udp.open(0, [:binary, active: false]),
-         :ok <- :gen_udp.send(socket, addr, 123, ntp_request_packet()),
-         {:ok, {_, _, response}} <- :gen_udp.recv(socket, 0, timeout) do
-      :gen_udp.close(socket)
-      parse_ntp_response(response)
+         {:ok, socket} <- :gen_udp.open(0, [:binary, active: false]) do
+      exchange(socket, addr, timeout)
     else
       _ -> :error
     end
@@ -46,6 +43,18 @@ defmodule Chat.TimeKeeper.Source do
     _ -> :error
   catch
     :exit, _ -> :error
+  end
+
+  # Closed whatever comes: the asking process lives on (`NetworkTime`)
+  defp exchange(socket, addr, timeout) do
+    with :ok <- :gen_udp.send(socket, addr, 123, ntp_request_packet()),
+         {:ok, {_, _, response}} <- :gen_udp.recv(socket, 0, timeout) do
+      parse_ntp_response(response)
+    else
+      _ -> :error
+    end
+  after
+    :gen_udp.close(socket)
   end
 
   defp resolve_host(server, timeout) do

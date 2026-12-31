@@ -730,6 +730,14 @@ none of them. The read API stays up regardless.
 - **Nonces across a stop.** Single-use nonces are stored in Postgres, not in
   memory, so a nonce seen before a stop is still refused after it. The
   timestamp window bounds how long they are kept.
+- **The clock.** A device that booted offline may lag, and would refuse valid
+  requests as being from the future. Once online it asks NTP and the chain's
+  latest block, then again every hour, or every minute while NTP does not
+  answer; the bigger time wins and the clock only moves forward.
+  - NTP is real time. From then on a client cannot push the clock more than
+    60 s past it.
+  - A block may be long past, so its time is only a lower bound: clients can
+    still correct the clock. One more than a year ahead of the clock is ignored.
 
 ---
 

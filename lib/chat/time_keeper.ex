@@ -5,9 +5,10 @@ defmodule Chat.TimeKeeper do
   On boot, tries NTP briefly, then falls back to a persisted time file,
   then to file mtime heuristics. Sets system clock ONCE at boot.
 
-  After boot, tracks time as a monotonic offset. LiveView clients and
-  shape writers call `update_time/1` to refine the offset without
-  touching the system clock (avoiding Postgrex pool disruption).
+  After boot, tracks time as a monotonic offset. LiveView clients call
+  `update_time/1` to refine the offset without touching the system clock
+  (avoiding Postgrex pool disruption). Once real time is known, they can't
+  push the clock ahead of it (see `Chat.TimeKeeper.RealTime`).
 
   All non-Ecto code should use `now/0` or `now_unix/0` instead of
   `DateTime.utc_now()`.
@@ -18,10 +19,10 @@ defmodule Chat.TimeKeeper do
   use Toolbox.OriginLog
 
   alias Chat.Db
+  alias Chat.TimeKeeper.RealTime
   alias Chat.TimeKeeper.Source
 
   @persist_interval :timer.minutes(3)
-  @build_timestamp System.os_time(:second)
   @pt_key {__MODULE__, :offset}
 
   # --- Public API (lock-free reads via :persistent_term) ---
@@ -56,7 +57,10 @@ defmodule Chat.TimeKeeper do
     System.monotonic_time(:second) + offset
   end
 
-  @doc "Accept a time update from a client. Updates offset only if newer."
+  @doc """
+  Accept a time update from a client. Updates offset only if newer, and not
+  far ahead of real time where that is known (`RealTime.allows?/1`).
+  """
   def update_time(unix_timestamp) when is_integer(unix_timestamp) do
     case GenServer.whereis(__MODULE__) do
       nil -> :ok
@@ -70,21 +74,31 @@ defmodule Chat.TimeKeeper do
   Set system time on first boot. Tries NTP, falls back to persisted time
   or DB file mtimes. Only advances the clock forward.
 
+  An NTP time older than this build is wrong, for example from a router whose
+  own clock is not set: it counts as no answer.
+
   Ensure that your vm.args allows for timewarps:
 
     `+C multi_time_warp`
   """
   def set_initial_system_time do
-    @build_timestamp
+    built_at = RealTime.build_timestamp()
+
+    built_at
     |> DateTime.from_unix!()
     |> advance_system_time()
 
     path = Source.persist_path()
 
     case Source.try_ntp() do
-      {:ok, unix} ->
+      {:ok, unix} when unix >= built_at ->
         log("NTP time acquired", :info)
+        RealTime.put(unix)
         DateTime.from_unix!(unix)
+
+      {:ok, unix} ->
+        ["NTP time ignored, older than this build: ", Integer.to_string(unix)] |> log(:warning)
+        best_known_time(path)
 
       :error ->
         best_known_time(path)
@@ -127,8 +141,7 @@ defmodule Chat.TimeKeeper do
     path = Source.persist_path()
 
     offset =
-      DateTime.utc_now()
-      |> DateTime.to_unix()
+      (RealTime.unix() || System.os_time(:second))
       |> monotonic_offset()
 
     :persistent_term.put(@pt_key, offset)
@@ -144,7 +157,7 @@ defmodule Chat.TimeKeeper do
   def handle_cast({:update_time, unix_timestamp}, state) do
     current_unix = System.monotonic_time(:second) + state.offset
 
-    if unix_timestamp > current_unix do
+    if unix_timestamp > current_unix and RealTime.allows?(unix_timestamp) do
       new_offset = monotonic_offset(unix_timestamp)
       :persistent_term.put(@pt_key, new_offset)
 
@@ -184,9 +197,9 @@ defmodule Chat.TimeKeeper do
     persisted = Source.read_persisted_time(path)
     decided = best_local_time()
 
-    [persisted, decided]
-    |> Enum.reject(&is_nil/1)
-    |> Enum.max_by(&DateTime.to_unix/1, fn -> decided end)
+    if persisted && DateTime.to_unix(persisted) <= RealTime.unverified_limit(),
+      do: Enum.max([persisted, decided], DateTime),
+      else: decided
   end
 
   defp advance_system_time(%DateTime{} = time) do
@@ -248,7 +261,7 @@ defmodule Chat.TimeKeeper do
     |> path_time()
   end
 
-  defp static_time, do: [@build_timestamp]
+  defp static_time, do: [RealTime.build_timestamp()]
 
   defp path_time(wildcard) do
     wildcard

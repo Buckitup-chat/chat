@@ -37,16 +37,7 @@ defmodule Chat.Recovery.Indexer.Reader do
           {:ok, :idle | :waiting | :behind | :caught_up} | Rpc.error()
   def pass(repo, source, rewind?, range \\ @max_range) do
     with {:ok, head} <- Rpc.block_number(source.rpc_url, source.rpc_opts) do
-      cursor = Store.cursor(repo, source.deployment)
-      from = next_block(cursor, source, rewind?)
-      last = head - @blocks_behind
-
-      if behind_index?(last, cursor) or from > last do
-        Store.saw_head(repo, source.deployment, head)
-        {:ok, if(match?(%{indexed_block: ^last}, cursor), do: :idle, else: :waiting)}
-      else
-        index(repo, source, from..min(from + range - 1, last), {last, head})
-      end
+      index_up_to(repo, source, head, rewind?, range)
     end
   end
 
@@ -65,6 +56,25 @@ defmodule Chat.Recovery.Indexer.Reader do
 
   @doc "The most blocks one pass reads; a provider may allow fewer"
   def max_range, do: @max_range
+
+  defp index_up_to(repo, source, head, rewind?, range) do
+    cursor = Store.cursor(repo, source.deployment)
+    from = next_block(cursor, source, rewind?)
+    last = head - @blocks_behind
+
+    cond do
+      from <= last and not behind_index?(last, cursor) ->
+        index(repo, source, from..min(from + range - 1, last), {last, head})
+
+      match?(%{indexed_block: ^last}, cursor) ->
+        Store.saw_head(repo, source.deployment, head)
+        {:ok, :idle}
+
+      true ->
+        Store.saw_head(repo, source.deployment, head)
+        {:ok, :waiting}
+    end
+  end
 
   defp index(repo, source, _from..to//_ = range, {last, head}) do
     with {:ok, events} <- read(source, range) do

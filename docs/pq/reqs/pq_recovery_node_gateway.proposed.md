@@ -269,6 +269,10 @@ secret:
   direct URL or another operator's gateway) must reach the node threshold.
   Otherwise the client refuses the set and says which gateway to add or
   replace.
+- **A direct URL on *G*'s own host goes down with *G*.** A gateway server can
+  run a node itself, and the client's own server is often both. Such a URL
+  does not count as one not through *G*: a node is lost with *G* when all of
+  its URLs are on *G*'s host, whether they are gateway URLs or direct ones.
 - **A gateway's operator** is the owner of the gateway server, as for nodes.
   Until the client knows it, each gateway host counts as its own operator.
 - **The default set** prefers nodes whose gateways differ from each other,
@@ -281,10 +285,17 @@ secret:
 - **Offering.** A node is offered when at least one of its `urls` answered
   `/health` recently (`pq_recovery_services` § Choosing nodes).
 - **Calling.** For a deposit, a release or a holding check, the client tries
-  the node's `urls` in order. On `503`, `504`, a network error or a timeout it
-  moves to the next. A retry through another URL is a **new request with a
-  new nonce**, so a request that reached the node through a slow gateway
-  cannot be counted twice.
+  the node's `urls` in order. When one gives no answer, a refusal of any
+  status or an answer the client cannot use, such as a release that does not
+  open, it moves to the next. A retry through another URL is a **new request
+  with a new nonce**, so a request that reached the node through a slow
+  gateway cannot be counted twice.
+- **No refusal is final while a URL is left.** A refusal through a gateway is
+  not authenticated: a gateway that is switched off, limits the rate or lies
+  answers in the node's place. Asking `/health` or `/info` first does not tell
+  them apart, since a gateway can answer those itself. When every URL fails,
+  the client reports the first refusal that is more than "not reached"
+  (`429`, `503`, `504` or no answer), otherwise the last failure.
 - **Holdings.** A node is *holding* when any URL answers `{version}`, *lost*
   when one answers `404`, and *unknown* when none answers.
 
@@ -348,8 +359,11 @@ URL today.
   answers `404` at the gateway.
 - With two gateways and one stopped, the client falls through to the other
   with a new nonce, and the operation completes.
+- With two URLs and the first one refusing, with any status, the operation
+  completes through the second.
 - The client refuses a node set in which one gateway operator cuts the
-  threshold.
+  threshold, also when it does so by a node that runs on the gateway's own
+  host.
 - A recovering device whose committed URLs include one live gateway fetches
   the newest descriptor through it and uses its `urls`.
 - On a device, tunnels open when it comes online and close when it goes

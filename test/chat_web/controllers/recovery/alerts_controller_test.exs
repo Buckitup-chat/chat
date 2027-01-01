@@ -8,6 +8,7 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
   import Chat.Test.RecoveryReadApiFixtures, only: [configure_chain: 0]
   import Custodian.Test.ReleaseFixtures, only: [wallet: 0, personal_sign: 2]
 
+  alias Chat.Recovery.Indexer.CaughtUp
   alias Chat.Recovery.Indexer.IndexedEvent
   alias Chat.Recovery.OwnerProof
   alias Chat.Repo
@@ -146,6 +147,15 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
 
   test "nothing indexed answers 503, not an empty list", %{conn: conn, owner: owner} do
     assert conn |> alerts(owner) |> json_response(503)
+  end
+
+  test "an index behind the chain answers 503, not a round that may be over",
+       %{conn: conn, owner: owner, events: events} do
+    index(events)
+    CaughtUp.forget()
+
+    assert %{"message" => "The index is catching up"} =
+             conn |> alerts(owner) |> json_response(503)
   end
 
   defp alerts(conn, owner, opts \\ []) do

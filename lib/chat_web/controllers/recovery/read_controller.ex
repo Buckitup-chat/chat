@@ -129,6 +129,7 @@ defmodule ChatWeb.Recovery.ReadController do
       {:error, :bad_answer} -> conn |> refuse(502, "Unusable answer from the chain's RPC")
       {:error, :unreachable} -> conn |> refuse(503, "The chain is unreachable")
       {:error, :not_indexed} -> conn |> refuse(503, "Not indexed yet")
+      {:error, :catching_up} -> conn |> refuse(503, "The index is catching up")
       {:error, :not_configured} -> conn |> refuse(503, "No recovery contracts configured")
     end
   end

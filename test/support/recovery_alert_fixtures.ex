@@ -4,15 +4,22 @@ defmodule Chat.Test.RecoveryAlertFixtures do
   the indexer saves them, under the deployment of `Chat.Test.RecoveryChain`.
   """
 
+  alias Chat.Recovery.Indexer.CaughtUp
   alias Chat.Recovery.Indexer.Store
   alias Chat.Repo
   alias Chat.Test.RecoveryChain
   alias Custodian.Test.ReleaseFixtures
 
-  @doc "Saves `events` (from the builders below) as the index of blocks `range`"
+  @doc """
+  Saves `events` (from the builders below) as the index of blocks `range`, and
+  that as all there is on the chain
+  """
   def index(events, range \\ 1..1_000) do
     rows = Enum.filter(events, &(&1.block_number in range))
-    Store.save(Repo, RecoveryChain.deployment(1), rows, range, range.last)
+    :ok = Store.save(Repo, RecoveryChain.deployment(1), rows, range, range.last)
+
+    ExUnit.Callbacks.on_exit(&CaughtUp.forget/0)
+    CaughtUp.mark(Repo)
   end
 
   @doc "The events of a secret `owner` added, then of each round `rounds` describes"

@@ -29,9 +29,14 @@ defmodule Chat.Test.RecoveryChain do
 
   def logs, do: @fixture |> File.read!() |> Jason.decode!() |> Enum.map(& &1["raw"])
 
-  @doc "The chain as it is with `head` the latest block, holding `logs`"
-  def stub(head, logs \\ logs()) do
+  @doc """
+  The chain as it is with `head` the latest block, holding `logs`. The RPC fails
+  to give logs of a range that reaches `opts[:refuse_from]`.
+  """
+  def stub(head, logs \\ logs(), opts \\ []) do
     owner = self()
+    # Any integer sorts before an atom: by default nothing is refused
+    refuse_from = Keyword.get(opts, :refuse_from, :never)
 
     stub_answers(fn
       %{"method" => "eth_blockNumber"} ->
@@ -47,7 +52,9 @@ defmodule Chat.Test.RecoveryChain do
         range = number(filter["fromBlock"])..number(filter["toBlock"])//1
         send(owner, {:read, range})
 
-        %{"result" => Enum.filter(logs, &(number(&1["blockNumber"]) in range))}
+        if range.last >= refuse_from,
+          do: %{"error" => %{"code" => -32_000, "message" => "busy"}},
+          else: %{"result" => Enum.filter(logs, &(number(&1["blockNumber"]) in range))}
     end)
   end
 

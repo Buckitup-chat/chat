@@ -27,22 +27,17 @@ defmodule Chat.Recovery.Indexer.Reader do
   it starts `reorg_depth` blocks before the cursor, though never before the
   start block.
 
-  `:idle` when there is no block to read yet, `:behind` when more are left
-  after this range, `:caught_up` when none are.
+  `:behind` when more blocks are left after this range, `:caught_up` when none
+  are. With no block to read: `:idle` when all up to the head are indexed, and
+  `:waiting` when the RPC node's head is before that, as of a node that lags, or
+  before the start block. A rewind waits too then: it would only read blocks
+  the index has had, and take that node's head for the chain's.
   """
   @spec pass(module(), source(), boolean(), pos_integer()) ::
-          {:ok, :idle | :behind | :caught_up} | Rpc.error()
+          {:ok, :idle | :waiting | :behind | :caught_up} | Rpc.error()
   def pass(repo, source, rewind?, range \\ @max_range) do
     with {:ok, head} <- Rpc.block_number(source.rpc_url, source.rpc_opts) do
-      from = repo |> Store.cursor(source.deployment) |> next_block(source, rewind?)
-      last = head - @blocks_behind
-
-      if from > last do
-        Store.saw_head(repo, source.deployment, head)
-        {:ok, :idle}
-      else
-        index(repo, source, from..min(from + range - 1, last), {last, head})
-      end
+      index_up_to(repo, source, head, rewind?, range)
     end
   end
 
@@ -62,12 +57,35 @@ defmodule Chat.Recovery.Indexer.Reader do
   @doc "The most blocks one pass reads; a provider may allow fewer"
   def max_range, do: @max_range
 
+  defp index_up_to(repo, source, head, rewind?, range) do
+    cursor = Store.cursor(repo, source.deployment)
+    from = next_block(cursor, source, rewind?)
+    last = head - @blocks_behind
+
+    cond do
+      from <= last and not behind_index?(last, cursor) ->
+        index(repo, source, from..min(from + range - 1, last), {last, head})
+
+      match?(%{indexed_block: ^last}, cursor) ->
+        Store.saw_head(repo, source.deployment, head)
+        {:ok, :idle}
+
+      true ->
+        Store.saw_head(repo, source.deployment, head)
+        {:ok, :waiting}
+    end
+  end
+
   defp index(repo, source, _from..to//_ = range, {last, head}) do
     with {:ok, events} <- read(source, range) do
       Store.save(repo, source.deployment, events, range, head)
       {:ok, if(to < last, do: :behind, else: :caught_up)}
     end
   end
+
+  defp behind_index?(_last, nil), do: false
+  defp behind_index?(_last, %{indexed_block: nil}), do: false
+  defp behind_index?(last, %{indexed_block: indexed}), do: last < indexed
 
   defp next_block(cursor, %{deployment: %{start_block: start_block}} = source, rewind?) do
     case cursor do

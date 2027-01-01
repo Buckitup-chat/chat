@@ -2,7 +2,9 @@ defmodule Chat.Test.ReviewBotFixtures do
   @moduledoc """
   Origin + review bot setup for HTTP integration tests: origin bot row,
   origin→bot and owner→bot vouches, a running `Worker`, token create/bind
-  through `/r/api/token/*`. Call `start_bot_registry!/0` from `setup` first.
+  through `/r/api/token/*` (reusable roots, which the API no longer creates, via
+  `TokenCreator`).
+  Call `start_bot_registry!/0` from `setup` first.
   """
 
   import ExUnit.Callbacks, only: [start_supervised!: 1]
@@ -20,6 +22,7 @@ defmodule Chat.Test.ReviewBotFixtures do
   alias Chat.Data.Schemas.Review
   alias Chat.Data.Schemas.VouchToken
   alias Chat.Data.Types.OriginBotSignHash
+  alias Chat.Data.Types.OriginOrderHash
   alias Chat.Data.Types.ReviewHash
   alias Chat.Data.Types.ReviewSignHash
   alias Chat.Data.User
@@ -29,6 +32,7 @@ defmodule Chat.Test.ReviewBotFixtures do
   alias Chat.Pq.ServerIdentity
   alias Chat.ReviewBot.Identity
   alias Chat.ReviewBot.RowBuilder
+  alias Chat.ReviewBot.TokenCreator
   alias Chat.ReviewBot.Worker
   alias Chat.Test.ReviewFixtures
 
@@ -136,12 +140,13 @@ defmodule Chat.Test.ReviewBotFixtures do
     DynamicSupervisor.terminate_child(Chat.ReviewBot.WorkerSupervisor, pid)
   end
 
-  def create_token!(ctx, opts \\ []) do
-    body =
-      case Keyword.get(opts, :origin_order_hash) do
-        nil -> %{"bot_hash" => ctx.bot_hash}
-        order_hash -> %{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash}
-      end
+  @doc """
+  A single-use token through `POST /r/api/token/create`, as production creates it,
+  for a fresh random order.
+  """
+  def create_token!(ctx) do
+    order_hash = 64 |> :crypto.strong_rand_bytes() |> OriginOrderHash.from_binary()
+    body = %{"bot_hash" => ctx.bot_hash, "origin_order_hash" => order_hash}
 
     %{"nonce" => nonce} =
       ctx.conn
@@ -150,6 +155,16 @@ defmodule Chat.Test.ReviewBotFixtures do
       |> post("/r/api/token/create", Jason.encode!(body))
       |> json_response(200)
 
+    nonce
+  end
+
+  @doc """
+  A reusable root (no order hash) straight from `TokenCreator`. The API no longer
+  creates these; this stands in for roots created before creation was disabled,
+  which still bind (one copy per reviewer).
+  """
+  def create_reusable_root!(ctx) do
+    {:ok, nonce} = TokenCreator.create(ctx.bot_hash)
     nonce
   end
 

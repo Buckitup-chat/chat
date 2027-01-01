@@ -3,6 +3,7 @@ defmodule Chat.TimeKeeper.Source do
 
   @ntp_timeout 3_000
   @ntp_servers ["pool.ntp.org", "time.google.com", "time.cloudflare.com"]
+  @ntp_port 123
   @ntp_epoch_offset 2_208_988_800
 
   @doc "Try to get time from NTP servers. Returns `{:ok, unix}` or `:error`."
@@ -45,11 +46,16 @@ defmodule Chat.TimeKeeper.Source do
     :exit, _ -> :error
   end
 
+  # Connected, the socket takes packets from the asked server only, and the
+  # random timestamp ties the reply to this request: the first packet is taken.
   # Closed whatever comes: the asking process lives on (`NetworkTime`)
   defp exchange(socket, addr, timeout) do
-    with :ok <- :gen_udp.send(socket, addr, 123, ntp_request_packet()),
+    transmit_timestamp = :crypto.strong_rand_bytes(8)
+
+    with :ok <- :gen_udp.connect(socket, addr, @ntp_port),
+         :ok <- :gen_udp.send(socket, ntp_request_packet(transmit_timestamp)),
          {:ok, {_, _, response}} <- :gen_udp.recv(socket, 0, timeout) do
-      parse_ntp_response(response)
+      parse_ntp_response(response, transmit_timestamp)
     else
       _ -> :error
     end
@@ -66,14 +72,18 @@ defmodule Chat.TimeKeeper.Source do
     _ -> :error
   end
 
-  defp ntp_request_packet do
-    <<0x1B>> <> :binary.copy(<<0>>, 47)
+  # Leap indicator 0, version 3, mode 3 (client)
+  defp ntp_request_packet(transmit_timestamp) do
+    <<0x1B, 0::size(39 * 8), transmit_timestamp::binary-size(8)>>
   end
 
-  # Leap indicator 3 and stratum 0 are of a server that has no time itself
-  defp parse_ntp_response(response) do
+  # Mode 4 is a server's reply, which returns the request's timestamp as the
+  # originate one. Leap indicator 3 and stratum 0 are of a server that has no
+  # time itself
+  defp parse_ntp_response(response, transmit_timestamp) do
     case response do
-      <<leap::2, _version::3, _mode::3, stratum, _::binary-size(38), seconds::32, _fraction::32,
+      <<leap::2, _version::3, 4::3, stratum, _::binary-size(22),
+        ^transmit_timestamp::binary-size(8), _receive_timestamp::64, seconds::32, _fraction::32,
         _::binary>>
       when leap != 3 and stratum != 0 and seconds > @ntp_epoch_offset ->
         {:ok, seconds - @ntp_epoch_offset}

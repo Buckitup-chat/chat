@@ -738,6 +738,10 @@ none of them. The read API stays up regardless.
     60 s past it.
   - A block may be long past, so its time is only a lower bound: clients can
     still correct the clock. One more than a year ahead of the clock is ignored.
+  - TLS checks certificates against the system clock, which is set only at boot.
+    So on a device whose system clock lags, HTTPS to a server with a newer
+    certificate fails until a reboot, the block's time over an `https` `RPC_URL`
+    included ([#1095](https://github.com/Buckitup-chat/chat/issues/1095)).
 
 ---
 

@@ -1,6 +1,7 @@
 defmodule RecoveryCore.Eth.PersonalTest do
   use ExUnit.Case, async: true
 
+  alias Enigma.Secp256k1
   alias RecoveryCore.Eth.Personal
 
   # Made by ethers.js v6 `Wallet.signMessage` with a throwaway key.
@@ -25,6 +26,20 @@ defmodule RecoveryCore.Eth.PersonalTest do
 
     assert {:ok, @address} = Personal.recover_address(@message, <<rs::binary, v - 27>>)
   end
+
+  test "recovers the signer of an OpenSSL signature by one of the two v" do
+    {private, public} = Secp256k1.generate_keys()
+    signature = @message |> Personal.hash() |> Secp256k1.sign_digest(private)
+
+    signers =
+      for v <- [27, 28],
+          {:ok, signer} <- [Personal.recover_public_key(@message, <<signature::binary, v>>)],
+          do: compress(signer)
+
+    assert public in signers
+  end
+
+  defp compress(<<4, x::binary-size(32), y::256>>), do: <<2 + rem(y, 2), x::binary>>
 
   test "another message recovers another address" do
     assert {:ok, address} = Personal.recover_address("tampered", @signature)

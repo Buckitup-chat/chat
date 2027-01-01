@@ -941,7 +941,10 @@ avoids.
   only while it is online. A device that opts out of custody runs none.
 
 - **Ethereum:**
-  - `curvy` (already a dependency) for secp256k1 signing and recovery;
+  - OpenSSL, through `:crypto`, for every secp256k1 operation with a secret
+    key: key generation, ECDH and signing. `curvy` (already a dependency) is
+    pure Elixir and its timing depends on its input, so it gets public data
+    only: it recovers the signer of a wallet's signature and parses points;
   - Keccak-256 and ABI encoding from `ex_abi` and `ex_keccak`, or the `ethers`
     package that bundles them. Before choosing, check that their native code
     builds for the Raspberry Pi target (aarch64), or keep to pure-Elixir

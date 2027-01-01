@@ -1,6 +1,8 @@
 defmodule Enigma.Secp256k1Test do
   use ExUnit.Case, async: true
 
+  alias Enigma.Secp256k1
+
   @half_order div(0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141, 2)
 
   # Vectors made with Curvy 0.3.1, which produced the keys and signatures already stored
@@ -85,6 +87,39 @@ defmodule Enigma.Secp256k1Test do
         assert Enigma.valid_sign?(signature, message, @alice_public)
       end
     end
+  end
+
+  describe "sign_digest" do
+    test "signs the digest itself, not a hash of it" do
+      signature = @message |> sha256() |> Secp256k1.sign_digest(@alice_private)
+
+      assert Enigma.valid_sign?(signature, @message, @alice_public)
+    end
+
+    test "produces valid 64 byte signatures with low S for any key" do
+      for index <- 1..200 do
+        {private, public} = Enigma.generate_keys()
+        message = "message #{index}"
+        signature = message |> sha256() |> Secp256k1.sign_digest(private)
+
+        assert <<_r::binary-size(32), s::unsigned-size(256)>> = signature
+        assert s <= @half_order
+        assert Enigma.valid_sign?(signature, message, public)
+      end
+    end
+
+    test "keeps the leading zero byte of r and of s" do
+      digest = sha256(@message)
+      signatures = Stream.repeatedly(fn -> Secp256k1.sign_digest(digest, @alice_private) end)
+
+      zero_r = Enum.find(signatures, &match?(<<0, _::binary-size(63)>>, &1))
+      zero_s = Enum.find(signatures, &match?(<<_r::binary-size(32), 0, _::binary-size(31)>>, &1))
+
+      assert Enigma.valid_sign?(zero_r, @message, @alice_public)
+      assert Enigma.valid_sign?(zero_s, @message, @alice_public)
+    end
+
+    defp sha256(message), do: :crypto.hash(:sha256, message)
   end
 
   describe "valid_sign? rejects" do

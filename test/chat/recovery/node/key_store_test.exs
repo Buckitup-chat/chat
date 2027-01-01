@@ -5,6 +5,7 @@ defmodule Chat.Recovery.Node.KeyStoreTest do
 
   alias Chat.AdminDb
   alias Chat.Recovery.Node.KeyStore
+  alias Custodian.Descriptor
   alias Enigma.Secp256k1
   alias RecoveryCore.Ecies
 
@@ -119,11 +120,11 @@ defmodule Chat.Recovery.Node.KeyStoreTest do
       assert @vectors["id"] == KeyStore.id()
     end
 
-    test "signs as the SDK does, 64 bytes with a low s" do
-      for %{"message" => message, "signature" => expected} <- @vectors["signatures"] do
+    test "signs in the SDK's form, 64 bytes with a low s" do
+      for %{"message" => message} <- @vectors["signatures"] do
         assert <<_r::256, s::256>> = signature = KeyStore.sign(message)
         assert s <= @half_n
-        assert expected == Base.encode16(signature, case: :lower)
+        assert Descriptor.node_signature?(message, signature, KeyStore.public_key())
       end
     end
   end

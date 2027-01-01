@@ -153,7 +153,9 @@ device  → gateway  {req_id, status, body}
   are not forwarded: the node protocol carries everything in the body and the
   query.
 - **The gateway answers:**
-  - `503` when no tunnel for `<id>` is open here;
+  - `503` when no tunnel for `<id>` is open here, and `gateway_down` on every
+    node route and on `/recovery/tunnel` while the gateway is enabled but not
+    running, as during a start; a server that is no gateway answers `404`;
   - `504` when the device does not answer in time (default 20 s);
   - `413` when a body exceeds the limit (default 64 KiB);
   - `429` when a limit of § Limits is hit, with `retry-after` in seconds;

@@ -67,7 +67,10 @@ defmodule Chat.Application do
         ChatWeb.RateLimiter,
         Chat.Turn.RateLimiter,
         Chat.Turn.AllocationTracker,
-        # Recovery services follow the internet (always online on host)
+        # Start the Endpoint (http/https)
+        {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},
+        # Recovery services follow the internet (always online on host).
+        # After the Endpoint: the gateway takes its host from the endpoint's URL
         {Chat.Recovery.Connectivity.Supervisor,
          services:
            [
@@ -75,8 +78,6 @@ defmodule Chat.Application do
              RecoveryGateway.service(),
              RecoveryTelegramBot.service()
            ] ++ RecoveryNode.services() ++ RecoverySender.services()},
-        # Start the Endpoint (http/https)
-        {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},
         # Device relay listeners are driven by platform via Chat.Turn.LanRelay
         Chat.Turn.Supervisor |> if_on_host(),
         # Staged boot: Repo → Electric check → ChunkPipeline (host only)

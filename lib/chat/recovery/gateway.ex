@@ -27,7 +27,8 @@ defmodule Chat.Recovery.Gateway do
   | `:answer_timeout` | 20 s for the device to answer a forwarded request |
 
   The host is resolved once, at start: a config that names none fails the
-  gateway service instead of every upgrade.
+  gateway service instead of every upgrade. The endpoint's URL is known once the
+  endpoint has started, so `Chat.Application` starts the services after it.
   """
 
   use Supervisor
@@ -61,7 +62,9 @@ defmodule Chat.Recovery.Gateway do
     limits = config |> Keyword.take(@limits) |> Keyword.merge(Keyword.take(opts, @limits))
     request_limits = config |> Keyword.merge(opts) |> Keyword.take(@request_limits)
 
-    Supervisor.init([{Tunnels, limits}, {RateLimiter, request_limits} | gating(policy())],
+    # `running?/0` looks at `Tunnels`: what a forwarded request needs starts
+    # before it and stops after it
+    Supervisor.init([{RateLimiter, request_limits}, {Tunnels, limits} | gating(policy())],
       strategy: :one_for_one
     )
   end

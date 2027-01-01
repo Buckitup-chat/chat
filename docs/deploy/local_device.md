@@ -6,8 +6,17 @@ arm64 / x86_64 box) runs the whole server: the web app at
 and a publicly trusted certificate. Clients reach it over the local network,
 and after the build it keeps working without internet.
 
-This is the scheme that was built and run on a Raspberry Pi
-([reference run](#reference-run)), with the device-specific parts left out.
+There are two ways to build it, both run on a Raspberry Pi
+([reference runs](#reference-runs)):
+
+- **Debian with nginx** (sections 3–10): the server is a release on a general
+  purpose OS, behind nginx, as a systemd service.
+- **Nerves firmware** from [`platform`](https://github.com/Buckitup-chat/platform):
+  the whole device is one image on a microSD card, with its own PostgreSQL,
+  Wi-Fi access point and DNS. See [Nerves firmware](#nerves-firmware-platform).
+
+Sections 1 and 2 (name resolution, certificate) apply to both. The Debian
+scheme:
 
 ```
 client ──LAN / the device's Wi-Fi──► device
@@ -20,8 +29,9 @@ client ──LAN / the device's Wi-Fi──► device
 
 ## Requirements
 
-- **64-bit OS with OpenSSL 3.5 or newer**, e.g. Debian 13 (Trixie) or
-  Raspberry Pi OS based on it. The server signs with ML-DSA-87 and encapsulates
+- **64-bit OS with OpenSSL 3.5 or newer** for the Debian scheme, e.g.
+  Debian 13 (Trixie) or Raspberry Pi OS based on it. The Nerves system brings
+  its own. The server signs with ML-DSA-87 and encapsulates
   with ML-KEM-1024 through Erlang's `crypto`, which only has them over
   OpenSSL 3.5+. Debian 12 (Bookworm) is too old.
 - **4 GB RAM** for running the server. The web app's build needs more: RAM plus
@@ -410,6 +420,172 @@ sudo -u postgres pg_dump -Fc buckitup > buckitup-$(date +%F).dump
 sudo tar -czf buckitup-files-$(date +%F).tgz -C /var/lib/buckitup data/priv
 ```
 
+## Nerves firmware (`platform`)
+
+`platform` builds a Nerves firmware for the `buckitup_rpi4` system
+(Raspberry Pi 4). The image holds the OS, PostgreSQL, the chat release and the
+web app. It boots from a microSD card and keeps its data on the card's data
+partition, mounted at `/root`.
+
+### What the device does
+
+- **Wi-Fi (`wlan0`) is an access point** with DHCP for its clients. The
+  defaults in `config/platform/target.exs` are SSID `BuckitUp.app`, WPA2
+  password `buckitup` and address `192.168.25.1`. Change them there before
+  building.
+- **DNS.** The device answers `<domain>` with the access point's address and
+  forwards other names to a public resolver. Clients on its Wi-Fi find the
+  server without the public A record. Clients with their own resolver (Private
+  DNS, DoH) still need it (section 1).
+- **Ethernet (`eth0`)** connects to the local network. In the internet profile,
+  the device passes its Wi-Fi clients through to that network with NAT.
+- **chat listens on port 80, and on 443 if a certificate is built in**
+  ([Certificate](#certificate)). There is no proxy in front of it, so every
+  chat route is reachable from the clients' network: the table viewers
+  (`/electric/*`), which show every table without signing in, and the debug
+  pages ([#826](https://github.com/Buckitup-chat/chat/issues/826)).
+- **TURN** as in the Debian scheme: udp and tcp 3478, relay udp 49152–50175.
+
+### Build host
+
+- Linux (arm64 or x86_64) or macOS. A Raspberry Pi under Raspberry Pi OS can
+  build its own firmware: the Nerves toolchain has an aarch64 Linux build.
+  Plan for about 8 GB of free disk.
+- **Erlang/OTP of the same version as the Nerves system.** `buckitup_rpi4`
+  v1.33.0-b1 ships OTP 28.3. Elixir as `platform/mix.exs` requires (1.19+).
+  Node.js as in section 3.
+- `fwup` and `squashfs-tools`, and the `nerves_bootstrap` archive:
+  `mix archive.install hex nerves_bootstrap`.
+- **An SSH public key** in `~/.ssh/id_{rsa,ecdsa,ed25519}.pub`.
+  `config/target.exs` refuses to build without one. The key is built into the
+  firmware and is the only way to log in to the device.
+
+Run long builds in `tmux`, as in the Debian scheme.
+
+### Checkouts
+
+`platform/mix.exs` takes `chat` and `pg_query` by relative path, so the
+checkouts sit side by side:
+
+```
+<dir>/platform
+<dir>/chat
+<dir>/chat-frontend
+<dir>/pg_query        # pg_query_ex at the version chat's mix.lock pins, with submodules
+<dir>/cert/<domain>/  # optional, see Certificate
+```
+
+For `pg_query`, clone `electric-sql/pg_query_ex` at the tag of the version in
+chat's `mix.lock` (`v0.9.0` at the time of writing), then run
+`git submodule update --init --recursive`.
+
+### Settings in `config/platform/target.exs`
+
+- **`secret_key_base`** is a fixed value in the public repository. A firmware
+  built without changing it signs sessions with a key anyone can read. Put the
+  device's own value there before building, generated once and kept as in
+  section 5.
+- **`DOMAIN`** comes from the environment at build time. Without it the
+  firmware is built for `demo.buckitup.org`. The domain is chosen once, as
+  stated in [Requirements](#requirements).
+- The access point settings described above.
+
+### Certificate
+
+`config/platform/target.exs` looks in `../cert/<domain>/` for three files.
+`<domain with dots as underscores>` is written `<name>` below.
+
+| File | What it holds | acme.sh option that writes it |
+|---|---|---|
+| `<name>.crt` | the certificate | `--cert-file` |
+| `<name>.ca-bundle` | the intermediate chain | `--ca-file` |
+| `priv.key` | the private key | `--key-file` |
+
+When all three are present, they are copied into the firmware and chat serves
+HTTPS on 443 itself. Otherwise the firmware serves HTTP only. The web app
+needs HTTPS for passkeys, so a device without a certificate is reachable but
+nobody can sign in.
+
+**The device does not renew the certificate.** A Let's Encrypt certificate
+lasts 90 days, and that lifetime keeps shrinking. Renew it on the build host
+with section 2's setup, then rebuild the firmware and update the device before
+the certificate expires.
+
+### Build
+
+Build in this order: the firmware takes the web app and chat's compiled static
+files from the `chat` checkout.
+
+```sh
+# 1. Web app into chat's static files.
+cd <dir>/chat-frontend
+npm ci --legacy-peer-deps --no-audit --no-fund
+DOMAIN=chat.example.org npm run build
+rm -rf ../chat/priv/static/app && cp -r dist ../chat/priv/static/app
+
+# 2. chat's own static files (the LiveView pages), built on the host.
+#    A throwaway key: this host build is never run as a server. Remove the
+#    host's compiled chat first, so the build does not mix it with a different
+#    key.
+cd <dir>/chat
+rm -rf _build/prod/lib/chat
+env MIX_TARGET=host MIX_ENV=prod SECRET_KEY_BASE="$(head -c 48 /dev/urandom | base64)" \
+  sh -c 'mix deps.get && mix compile && mix assets.setup && mix assets.deploy'
+
+# 3. Firmware.
+cd <dir>/platform
+export MIX_TARGET=buckitup_rpi4 MIX_ENV=prod DOMAIN=chat.example.org
+mix deps.get
+mix firmware      # _build/buckitup_rpi4_prod/nerves/images/platform.fw
+```
+
+The first `mix deps.get` for the target downloads the Nerves system and
+toolchain artifacts. Once those and the dependencies are in place, the whole
+build on a Raspberry Pi 4 from a clean `_build` takes about 17 minutes.
+
+### Flashing and updates
+
+- **First install:** `fwup -a -i platform.fw -t complete -d /dev/mmcblk0`
+  (or `mix burn`). It erases the whole card, including the data partition.
+  Check the device name first: it must not be the disk the build host runs
+  from.
+- **Update a running device:** `mix upload <address>` sends the firmware over
+  SSH. It writes the inactive firmware slot and keeps the data partition.
+- A Raspberry Pi 4 tries the boot devices in its `BOOT_ORDER`, and USB often
+  comes before the SD card. Take other bootable disks off before booting the
+  card.
+
+### Access
+
+- `ssh <address>` on the Ethernet address, with the built-in key, opens an
+  IEx shell on the device (the user name does not matter).
+- Logs: `RingLogger.next`, or `RingLogger.grep(~r/…/)` to search.
+- Readiness: `ChatWeb.Plugs.ElectricReadiness.check_readiness()` returns
+  `:ready`. `/electric/v1/status` answers the same over HTTP.
+- The [owner rule](#8-owner) is the same: create the first account right after
+  the first start.
+
+### USB drives
+
+The database lives on the card (`/root/db`). USB drives change where the
+server writes:
+
+- **A blank drive becomes the main drive.** This follows the media settings in
+  the admin room, where `main` is on by default. `platform` creates a role
+  directory (`main_db/`) on the drive's first partition. It then copies the
+  data both ways and makes the drive the database the server uses. From then
+  on, the card is the drive's mirror. If a main drive is already attached, a
+  second drive gets the backup role.
+- **A drive is formatted only** when the media settings' `optimize` is on and
+  the drive is empty.
+- **Do not plug in a disk that holds another system.** Its first partition
+  becomes the main database. On a Raspberry Pi OS disk, that is the FAT boot
+  partition.
+- **Pulling the main drive out without ejecting it** leaves the server on the
+  drive that is gone: `/electric/v1/status` answers `db_initializing` and
+  writes fail. The data is safe on the card, which was the drive's mirror.
+  Reboot the device without drives ([#1053](https://github.com/Buckitup-chat/chat/issues/1053)).
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -422,6 +598,10 @@ sudo tar -czf buckitup-files-$(date +%F).tgz -C /var/lib/buckitup data/priv
 | `rateLimited: too many certificates (50)` | the registered domain's weekly limit | [Rate limits](#rate-limits) |
 | The app does not open on one phone | a VPN on the phone | turn the VPN off |
 | `perl: warning: Setting locale failed` over SSH | the SSH client sends a locale the device does not have (macOS sends `LC_CTYPE=UTF-8`) | harmless |
+| Nerves: `No SSH public keys found in ~/.ssh` | the build host has no public key | create one; it becomes the device's login |
+| Nerves: `sh: 1: vue-tsc: not found` during `mix assets.deploy` | chat's `assets/` has no `node_modules` | `mix assets.setup` before `mix assets.deploy` |
+| Nerves: the host build of chat's static files fails on the endpoint's `secret_key_base` | the host's compiled chat was built with a different key | step 2 of [Build](#build): remove `_build/prod/lib/chat`, use a throwaway key |
+| Nerves: `/electric/v1/status` answers `db_initializing` after a USB drive was pulled | the server is still on the removed main drive | reboot without drives ([USB drives](#usb-drives)) |
 
 Practical notes:
 
@@ -431,9 +611,14 @@ Practical notes:
 - Keep the project and its secrets in a directory on the device with mode
   `600` files, not on the FAT boot partition, which any computer can read.
 
-## Reference run
+## Reference runs
 
-Built and run on 2026-12-17: Raspberry Pi 4 Model B with 4 GB RAM, booting
-from a USB SSD, Raspberry Pi OS Lite 64-bit (Trixie), OpenSSL 3.5.10, wired
-Ethernet. The device also served as the Wi-Fi access point for clients.
-Building Erlang from source took about 12 minutes.
+Both were built and run on a Raspberry Pi 4 Model B with 4 GB RAM and wired
+Ethernet. In both, the device was also the Wi-Fi access point for clients.
+
+- **Debian with nginx**, 2026-12-17: booting from a USB SSD with Raspberry
+  Pi OS Lite 64-bit (Trixie) and OpenSSL 3.5.10. Building Erlang from source
+  took about 12 minutes.
+- **Nerves firmware**, 2026-12-19: built on the same Pi under that system,
+  booting from a microSD card. `buckitup_rpi4` v1.33.0-b1 (OTP 28.3),
+  pg_query_ex v0.9.0, and `platform` with the device's own settings.

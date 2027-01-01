@@ -16,7 +16,7 @@ defmodule ChatWeb.Endpoint do
 
   # WebRTC signaling socket (check_origin: false for cross-domain bridge clients)
   socket "/webrtc-socket", ChatWeb.WebRTCSocket,
-    websocket: [check_origin: false, connect_info: [:peer_data]],
+    websocket: [check_origin: false, connect_info: [:peer_data, :x_headers]],
     longpoll: false
 
   # Serve at "/" the static files from "priv/static" directory.

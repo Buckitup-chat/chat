@@ -6,6 +6,7 @@ defmodule ChatWeb.TurnCredentialsController do
   alias Chat.Turn.Credentials
   alias Chat.Turn.LanRelay
   alias Chat.Turn.RateLimiter
+  alias ChatWeb.Utils.ClientIp
 
   def create(conn, params) do
     case relay_uris(conn) do
@@ -37,7 +38,7 @@ defmodule ChatWeb.TurnCredentialsController do
   defp issue_credentials(conn, params, uris) do
     with {:ok, _sign_pkey} <-
            ReadGate.verify_user(params["user_hash"], params["challenge_id"], params["signature"]),
-         :ok <- RateLimiter.check_and_increment(conn.remote_ip) do
+         :ok <- RateLimiter.check_and_increment(ClientIp.of(conn)) do
       {username, credential, ttl} = Credentials.issue()
       json(conn, %{username: username, credential: credential, ttl: ttl, uris: uris})
     else

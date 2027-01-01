@@ -40,15 +40,14 @@ defmodule Chat.TimeKeeper.BootTest do
 
   defmodule DateOk do
     def cmd("date", ["-u", "-s", time]), do: {send(self(), {:date_set, time}), 0}
-    defdelegate monotonic_time(unit), to: System
-    defdelegate os_time(unit), to: System
   end
 
   defmodule DateFails do
     def cmd("date", _args), do: {"date: cannot set date: Operation not permitted\n", 1}
-    defdelegate monotonic_time(unit), to: System
-    defdelegate os_time(unit), to: System
   end
+
+  rewire(Chat.TimeKeeper.SystemClock, System: DateOk, as: ClockSet)
+  rewire(Chat.TimeKeeper.SystemClock, System: DateFails, as: ClockFails)
 
   setup %{tmp_dir: dir} do
     saved_offset = :persistent_term.get(@pt_key)
@@ -72,7 +71,8 @@ defmodule Chat.TimeKeeper.BootTest do
 
     test "sets the OS clock when allowed" do
       with_set_time(fn ->
-        assert :ok = rewire(TimeKeeper, Source: NtpOk, System: DateOk).set_initial_system_time()
+        assert :ok =
+                 rewire(TimeKeeper, Source: NtpOk, SystemClock: ClockSet).set_initial_system_time()
       end)
 
       assert_received {:date_set, @future_date_string}
@@ -82,16 +82,16 @@ defmodule Chat.TimeKeeper.BootTest do
       Application.put_env(:chat, :set_time, true)
       File.write!(path, "#{@client_unix}")
 
-      rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
+      rewire(TimeKeeper, Source: NtpDown, SystemClock: ClockSet).set_initial_system_time()
       assert nil == RealTime.unix()
 
-      rewire(TimeKeeper, Source: NtpOk, System: DateOk).set_initial_system_time()
+      rewire(TimeKeeper, Source: NtpOk, SystemClock: ClockSet).set_initial_system_time()
       assert_in_delta @future_unix, RealTime.unix(), 1
     end
 
     test "an NTP answer older than the build is ignored" do
       Application.put_env(:chat, :set_time, true)
-      keeper = rewire(TimeKeeper, Source: NtpBeforeBuild, System: DateOk)
+      keeper = rewire(TimeKeeper, Source: NtpBeforeBuild, SystemClock: ClockSet)
 
       log = capture_log(fn -> keeper.set_initial_system_time() end)
       {:ok, state} = TimeKeeper.init([])
@@ -107,7 +107,7 @@ defmodule Chat.TimeKeeper.BootTest do
         capture_log(fn ->
           with_set_time(fn ->
             assert :error =
-                     rewire(TimeKeeper, Source: NtpOk, System: DateFails).set_initial_system_time()
+                     rewire(TimeKeeper, Source: NtpOk, SystemClock: ClockFails).set_initial_system_time()
           end)
         end)
 
@@ -118,7 +118,8 @@ defmodule Chat.TimeKeeper.BootTest do
       File.write!(path, "#{@client_unix}")
 
       with_set_time(fn ->
-        assert :ok = rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
+        assert :ok =
+                 rewire(TimeKeeper, Source: NtpDown, SystemClock: ClockSet).set_initial_system_time()
       end)
 
       assert_received {:date_set, @client_date_string}
@@ -130,7 +131,7 @@ defmodule Chat.TimeKeeper.BootTest do
 
         with_set_time(fn ->
           assert :ok =
-                   rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
+                   rewire(TimeKeeper, Source: NtpDown, SystemClock: ClockSet).set_initial_system_time()
         end)
 
         refute_received {:date_set, _}
@@ -139,7 +140,8 @@ defmodule Chat.TimeKeeper.BootTest do
 
     test "falls back to local file times without NTP or persisted time" do
       with_set_time(fn ->
-        assert :ok = rewire(TimeKeeper, Source: NtpDown, System: DateOk).set_initial_system_time()
+        assert :ok =
+                 rewire(TimeKeeper, Source: NtpDown, SystemClock: ClockSet).set_initial_system_time()
       end)
 
       refute_received {:date_set, _}

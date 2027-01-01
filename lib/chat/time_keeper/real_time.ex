@@ -4,8 +4,8 @@ defmodule Chat.TimeKeeper.RealTime do
 
   Where the OS keeps the clock (no `:set_time`: a server), real time is the OS
   clock. A device sets its own clock, so it knows real time only once a network
-  source answered and `put/1` recorded it. NTP at boot does so today; a source
-  asked later reports here too.
+  source it trusts answered and `put/1` recorded it: NTP, at boot or later while
+  there is internet (`Chat.TimeKeeper.NetworkTime`).
   """
 
   @key {__MODULE__, :offset}
@@ -18,6 +18,10 @@ defmodule Chat.TimeKeeper.RealTime do
 
   # Ten years, more than a firmware stays in use
   @unverified_lead 3_653 * 24 * 60 * 60
+
+  # How far one block may move the clock: a device can lie unused for months, and
+  # a wrong block would move the clock for good
+  @block_lead 366 * 24 * 60 * 60
 
   @doc "When this firmware was built, in unix seconds: real time can't be before it"
   def build_timestamp, do: @build_timestamp
@@ -50,12 +54,20 @@ defmodule Chat.TimeKeeper.RealTime do
     end
   end
 
+  @doc """
+  Whether a block's time may move a clock that shows `current_unix`: held to the
+  limits of a client, and to a year ahead
+  """
+  def plausible_block?(block_unix, current_unix),
+    do: allows?(block_unix) and block_unix <= current_unix + @block_lead
+
+  @doc "Whether this is a device, which sets its clock itself"
+  def device_sets_clock?, do: Application.get_env(:chat, :set_time, false)
+
   defp network_time do
     case :persistent_term.get(@key, nil) do
       nil -> nil
       offset -> System.monotonic_time(:second) + offset
     end
   end
-
-  defp device_sets_clock?, do: Application.get_env(:chat, :set_time, false)
 end

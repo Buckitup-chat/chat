@@ -36,11 +36,11 @@ defmodule RecoveryCore.Eth.Rpc do
     end
   end
 
-  @doc "When block `number` was produced, in unix seconds."
-  @spec block_timestamp(String.t(), non_neg_integer(), keyword()) ::
+  @doc "When `block` (number or tag) was produced, in unix seconds."
+  @spec block_timestamp(String.t(), non_neg_integer() | String.t(), keyword()) ::
           {:ok, non_neg_integer()} | error()
-  def block_timestamp(url, number, opts \\ []) do
-    case request(url, "eth_getBlockByNumber", [to_quantity(number), false], opts) do
+  def block_timestamp(url, block, opts \\ []) do
+    case request(url, "eth_getBlockByNumber", [to_block(block), false], opts) do
       {:ok, %{"timestamp" => timestamp}} -> from_quantity(timestamp)
       {:ok, _} -> {:error, :unreachable}
       error -> error
@@ -72,9 +72,7 @@ defmodule RecoveryCore.Eth.Rpc do
   @spec call(String.t(), String.t(), String.t(), non_neg_integer() | String.t(), keyword()) ::
           {:ok, String.t()} | error()
   def call(url, to, data, block \\ "latest", opts \\ []) do
-    block_tag = if is_integer(block), do: to_quantity(block), else: block
-
-    case request(url, "eth_call", [%{"to" => to, "data" => data}, block_tag], opts) do
+    case request(url, "eth_call", [%{"to" => to, "data" => data}, to_block(block)], opts) do
       {:ok, "0x" <> _ = result} -> {:ok, result}
       {:ok, _} -> {:error, :unreachable}
       error -> error
@@ -109,6 +107,9 @@ defmodule RecoveryCore.Eth.Rpc do
       _ -> {:error, :unreachable}
     end
   end
+
+  defp to_block(tag) when is_binary(tag), do: tag
+  defp to_block(number), do: to_quantity(number)
 
   defp to_quantity(n), do: "0x" <> Integer.to_string(n, 16)
 end

@@ -8,7 +8,8 @@ defmodule Chat.TimeKeeper do
   After boot, tracks time as a monotonic offset. LiveView clients call
   `update_time/1` to refine the offset without touching the system clock
   (avoiding Postgrex pool disruption). Once real time is known, they can't
-  push the clock ahead of it (see `Chat.TimeKeeper.RealTime`).
+  push the clock ahead of it (see `Chat.TimeKeeper.RealTime`). On a device
+  `Chat.TimeKeeper.NetworkTime` asks the network while there is internet.
 
   All non-Ecto code should use `now/0` or `now_unix/0` instead of
   `DateTime.utc_now()`.
@@ -21,9 +22,11 @@ defmodule Chat.TimeKeeper do
   alias Chat.Db
   alias Chat.TimeKeeper.RealTime
   alias Chat.TimeKeeper.Source
+  alias Chat.TimeKeeper.SystemClock
 
   @persist_interval :timer.minutes(3)
   @pt_key {__MODULE__, :offset}
+  @chain_key {__MODULE__, :chain_time_taken}
 
   # --- Public API (lock-free reads via :persistent_term) ---
 
@@ -68,6 +71,26 @@ defmodule Chat.TimeKeeper do
     end
   end
 
+  @doc """
+  Takes the time a network source answered; the clock only moves forward.
+
+  - `:ntp` is real time: trusted as is, and from now on it limits the clients.
+  - `:chain`, the time of the latest block, is a lower bound that may be long
+    past. It never makes real time known, so clients can still correct the
+    clock, and a block implausibly far ahead is ignored.
+  """
+  @spec network_time(:ntp | :chain, integer()) :: :ok
+  def network_time(source, unix_timestamp)
+      when source in [:ntp, :chain] and is_integer(unix_timestamp),
+      do: GenServer.cast(__MODULE__, {:network_time, source, unix_timestamp})
+
+  @doc """
+  Whether the clock had a time from a network source since boot: NTP, or the
+  chain. Always true on a server, whose OS keeps the clock.
+  """
+  @spec synced?() :: boolean()
+  def synced?, do: RealTime.unix() != nil or :persistent_term.get(@chain_key, false)
+
   # --- Boot-time API (callable before GenServer starts) ---
 
   @doc """
@@ -86,7 +109,7 @@ defmodule Chat.TimeKeeper do
 
     built_at
     |> DateTime.from_unix!()
-    |> advance_system_time()
+    |> SystemClock.advance()
 
     path = Source.persist_path()
 
@@ -103,7 +126,7 @@ defmodule Chat.TimeKeeper do
       :error ->
         best_known_time(path)
     end
-    |> advance_system_time()
+    |> SystemClock.advance()
   end
 
   @doc "Accept a DateTime from a client and update the offset."
@@ -154,22 +177,20 @@ defmodule Chat.TimeKeeper do
   end
 
   @impl true
-  def handle_cast({:update_time, unix_timestamp}, state) do
-    current_unix = System.monotonic_time(:second) + state.offset
+  def handle_cast(message, state) do
+    state =
+      case message do
+        {:update_time, unix} ->
+          if RealTime.allows?(unix), do: move_forward(state, unix), else: state
 
-    if unix_timestamp > current_unix and RealTime.allows?(unix_timestamp) do
-      new_offset = monotonic_offset(unix_timestamp)
-      :persistent_term.put(@pt_key, new_offset)
+        {:network_time, :ntp, unix} ->
+          state |> move_forward(unix) |> tap(fn _ -> RealTime.put(unix) end)
 
-      persist_time(unix_timestamp, state.persist_path)
+        {:network_time, :chain, unix} ->
+          take_block_time(state, unix)
+      end
 
-      ["offset updated, delta=", Integer.to_string(unix_timestamp - current_unix), "s"]
-      |> log(:debug)
-
-      {:noreply, %{state | offset: new_offset}}
-    else
-      {:noreply, state}
-    end
+    {:noreply, state}
   end
 
   @impl true
@@ -186,6 +207,35 @@ defmodule Chat.TimeKeeper do
 
   # --- Private ---
 
+  defp move_forward(state, unix_timestamp) do
+    current_unix = monotonic_to_unix(state.offset)
+
+    if unix_timestamp > current_unix do
+      new_offset = monotonic_offset(unix_timestamp)
+      :persistent_term.put(@pt_key, new_offset)
+
+      persist_time(unix_timestamp, state.persist_path)
+
+      ["offset updated, delta=", Integer.to_string(unix_timestamp - current_unix), "s"]
+      |> log(:debug)
+
+      %{state | offset: new_offset}
+    else
+      state
+    end
+  end
+
+  defp take_block_time(state, unix_timestamp) do
+    if RealTime.plausible_block?(unix_timestamp, monotonic_to_unix(state.offset)) do
+      state
+      |> move_forward(unix_timestamp)
+      |> tap(fn _ -> :persistent_term.put(@chain_key, true) end)
+    else
+      ["block time ignored, too far ahead: ", Integer.to_string(unix_timestamp)] |> log(:warning)
+      state
+    end
+  end
+
   defp persist_time(unix, path) do
     case File.write(path, Integer.to_string(unix)) do
       :ok -> :ok
@@ -200,55 +250,6 @@ defmodule Chat.TimeKeeper do
     if persisted && DateTime.to_unix(persisted) <= RealTime.unverified_limit(),
       do: Enum.max([persisted, decided], DateTime),
       else: decided
-  end
-
-  defp advance_system_time(%DateTime{} = time) do
-    case DateTime.compare(time, DateTime.utc_now()) do
-      :gt ->
-        time
-        |> DateTime.shift_zone!("Etc/UTC")
-        |> DateTime.to_naive()
-        |> NaiveDateTime.truncate(:second)
-        |> NaiveDateTime.to_string()
-        |> set_system_time()
-
-      _ ->
-        :ok
-    end
-  end
-
-  defp set_system_time(string_time) do
-    case Application.get_env(:chat, :set_time, false) do
-      true ->
-        set_os_clock(string_time)
-
-      false ->
-        log(["Set clock to ", string_time, " UTC"], :debug)
-        :ok
-    end
-  end
-
-  defp set_os_clock(string_time) do
-    case System.cmd("date", ["-u", "-s", string_time]) do
-      {_result, 0} ->
-        log(["system clock set to ", string_time, " UTC"], :info)
-        :ok
-
-      {message, code} ->
-        log(
-          [
-            "can't set system clock to '",
-            string_time,
-            "': ",
-            Integer.to_string(code),
-            " ",
-            inspect(message)
-          ],
-          :error
-        )
-
-        :error
-    end
   end
 
   defp persist_file_time do

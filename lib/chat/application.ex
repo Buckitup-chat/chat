@@ -18,6 +18,7 @@ defmodule Chat.Application do
   alias Chat.Recovery.Node, as: RecoveryNode
   alias Chat.Recovery.Notifications.Delivery.Sender, as: RecoverySender
   alias Chat.Recovery.Notifications.Telegram.Bot, as: RecoveryTelegramBot
+  alias Chat.TimeKeeper.NetworkTime
   alias Chat.Turn.Config, as: TurnConfig
 
   @impl true
@@ -69,11 +70,13 @@ defmodule Chat.Application do
         Chat.Turn.AllocationTracker,
         # Start the Endpoint (http/https)
         {ChatWeb.Endpoint, phoenix_sync: Phoenix.Sync.plug_opts()},
-        # Recovery services follow the internet (always online on host).
+        # Recovery services follow the internet (always online on host), and so
+        # does a device's network time.
         # After the Endpoint: the gateway takes its host from the endpoint's URL
         {Chat.Recovery.Connectivity.Supervisor,
          services:
            [
+             NetworkTime.service(),
              RecoveryIndexer.service(),
              RecoveryGateway.service(),
              RecoveryTelegramBot.service()

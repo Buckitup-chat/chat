@@ -9,15 +9,10 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
 
   import Ecto.Query
 
+  alias Chat.Storage.Pg.BatchSync.Fault
   alias Chat.Storage.Pg.BatchSync.KeyQueries
 
-  # Faults of single rows: the others of their batch can still be copied
-  @row_faults [
-    :foreign_key_violation,
-    :check_violation,
-    :unique_violation,
-    :not_null_violation
-  ]
+  @attempts 3
 
   @doc """
   Syncs a single table. Returns one of:
@@ -29,8 +24,43 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
     are skipped, after any other one their whole batch.
   - `{:abort, reason}` — the sync cannot make progress (connection lost, repo
     unavailable, …); the caller should stop.
+
+  After a transient error (`Chat.Storage.Pg.BatchSync.Fault`: a query timeout, a
+  deadlock, a lost connection) the table is diffed and synced again, #{@attempts} attempts in
+  all, and `count` sums them up. If the last one fails so too, the sync aborts.
+  The pause between attempts is `config :chat, #{inspect(__MODULE__)}, retry_pause_ms: 1_000`.
   """
   def sync_table(source_repo, target_repo, schema_module, batch_size, config) do
+    fn -> sync_missing(source_repo, target_repo, schema_module, batch_size, config) end
+    |> retry_transient(schema_module, 0, @attempts)
+  end
+
+  # `copied` is what the earlier attempts have committed
+  defp retry_transient(sync, schema_module, copied, attempts_left) do
+    case sync.() do
+      {:ok, count} ->
+        {:ok, copied + count}
+
+      {:partial, count, reason} ->
+        {:partial, copied + count, reason}
+
+      {:transient, count, reason} when attempts_left > 1 ->
+        log("retrying schema=#{inspect(schema_module)} reason=#{inspect(reason)}", :warning)
+        Process.sleep(retry_pause_ms())
+        retry_transient(sync, schema_module, copied + count, attempts_left - 1)
+
+      {:transient, _count, reason} ->
+        {:abort, reason}
+
+      {:abort, reason} ->
+        {:abort, reason}
+    end
+  end
+
+  defp retry_pause_ms,
+    do: :chat |> Application.get_env(__MODULE__, []) |> Keyword.get(:retry_pause_ms, 1_000)
+
+  defp sync_missing(source_repo, target_repo, schema_module, batch_size, config) do
     missing_ids = missing_ids(source_repo, target_repo, schema_module, config)
     missing_count = MapSet.size(missing_ids)
 
@@ -53,25 +83,17 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
       )
     end
   rescue
-    e in Postgrex.Error ->
+    e ->
       log(
         "exception during sync schema=#{inspect(schema_module)} error=#{inspect(e)}",
         :error
       )
 
-      if match?(%Postgrex.Error{postgres: %{}}, e) do
-        {:partial, 0, e}
-      else
-        {:abort, e}
+      case Fault.classify(e) do
+        {:transient, reason} -> {:transient, 0, reason}
+        {:fatal, reason} -> {:abort, reason}
+        {_row_or_batch, reason} -> {:partial, 0, reason}
       end
-
-    e ->
-      log(
-        "connection error during sync schema=#{inspect(schema_module)} error=#{inspect(e)}",
-        :error
-      )
-
-      {:abort, e}
   end
 
   # Keys of the rows to copy: those the target lacks and, with `:diff_fields`,
@@ -97,7 +119,8 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
   end
 
   # Copy missing rows batch by batch. What Postgres rejects is skipped and we
-  # continue with the remaining batches; a connection-level failure halts the table.
+  # continue with the remaining batches; a transient or connection-level failure
+  # halts the table.
   defp copy_missing_batches(
          source_repo,
          target_repo,
@@ -113,11 +136,13 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
       case copy_batch(source_repo, target_repo, schema_module, batch_ids, config) do
         {:ok, count} -> {:cont, {:copied, total + count, first_error}}
         {:partial, count, reason} -> {:cont, {:copied, total + count, first_error || reason}}
+        {:transient, count, reason} -> {:halt, {:transient, total + count, reason}}
         {:abort, reason} -> {:halt, {:abort, reason}}
       end
     end)
     |> case do
       {:abort, reason} -> {:abort, reason}
+      {:transient, total, reason} -> {:transient, total, reason}
       {:copied, total, nil} -> {:ok, total}
       {:copied, total, reason} -> {:partial, total, reason}
     end
@@ -128,14 +153,17 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
       {:ok, count} ->
         {:ok, count}
 
-      {:error, %Postgrex.Error{postgres: %{code: code}}} when code in @row_faults ->
+      {:row, _reason} ->
         copy_row_by_row(source_repo, target_repo, schema_module, batch_ids, config)
 
-      {:error, %Postgrex.Error{postgres: %{}} = reason} ->
+      {:batch, reason} ->
         log("skipping batch schema=#{inspect(schema_module)} reason=#{inspect(reason)}", :error)
         {:partial, 0, reason}
 
-      {:error, reason} ->
+      {:transient, reason} ->
+        {:transient, 0, reason}
+
+      {:fatal, reason} ->
         {:abort, reason}
     end
   end
@@ -146,21 +174,16 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
     batch_ids
     |> Enum.reduce_while({0, []}, fn id, {copied, rejected} ->
       case sync_batch(source_repo, target_repo, schema_module, [id], config) do
-        {:ok, count} ->
-          {:cont, {copied + count, rejected}}
-
-        {:error, %Postgrex.Error{postgres: %{code: code}} = reason} when code in @row_faults ->
-          {:cont, {copied, [{id, reason} | rejected]}}
-
-        {:error, %Postgrex.Error{postgres: %{}} = reason} ->
-          {:halt, {copied, [{id, reason} | rejected]}}
-
-        {:error, reason} ->
-          {:halt, {:abort, reason}}
+        {:ok, count} -> {:cont, {copied + count, rejected}}
+        {:row, reason} -> {:cont, {copied, [{id, reason} | rejected]}}
+        {:batch, reason} -> {:halt, {copied, [{id, reason} | rejected]}}
+        {:transient, reason} -> {:halt, {:transient, copied, reason}}
+        {:fatal, reason} -> {:halt, {:abort, reason}}
       end
     end)
     |> case do
       {:abort, reason} -> {:abort, reason}
+      {:transient, copied, reason} -> {:transient, copied, reason}
       {copied, []} -> {:ok, copied}
       {copied, rejected} -> {:partial, copied, log_rejected(rejected, schema_module)}
     end
@@ -179,7 +202,8 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
     first_error
   end
 
-  # Sync a batch of rows
+  # Sync a batch of rows. An error, of the read too, comes back tagged by `Fault`,
+  # so that what earlier batches copied stays counted
   defp sync_batch(source_repo, target_repo, schema_module, batch_ids, config) do
     id_field = config.id_field
 
@@ -196,26 +220,16 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
         |> maybe_add_timestamps(schema_module)
       end)
 
-    insert_all_safe(target_repo, schema_module, entries, config)
-  end
-
-  # Safe wrapper for insert_all that handles conflicts
-  defp insert_all_safe(_repo, _schema_module, entries, _config) when entries == [] do
-    {:ok, 0}
-  end
-
-  defp insert_all_safe(repo, schema_module, entries, config) do
-    opts = build_insert_opts(config)
-
-    {count, _} = repo.insert_all(schema_module, entries, opts)
-
-    {:ok, count}
+    {:ok, insert_rows(target_repo, schema_module, entries, config)}
   rescue
-    e in Postgrex.Error ->
-      {:error, e}
+    e -> Fault.classify(e)
+  end
 
-    e ->
-      {:error, e}
+  defp insert_rows(_repo, _schema_module, [], _config), do: 0
+
+  defp insert_rows(repo, schema_module, entries, config) do
+    {count, _} = repo.insert_all(schema_module, entries, build_insert_opts(config))
+    count
   end
 
   defp build_insert_opts(config) do

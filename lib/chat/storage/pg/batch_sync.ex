@@ -57,7 +57,8 @@ defmodule Chat.Storage.Pg.BatchSync do
     their rows (constraint/data errors); `stats` holds what was copied, `failures` maps
     the skipped schemas to their error. The other tables synced normally.
   - `{:error, {:aborted, details}}` — the sync stopped early because it could not make
-    progress (connection lost, repo unavailable); `details` carries `:synced`, `:failed`,
+    progress (repo unavailable, or a query timeout or lost connection that outlasted the
+    retries of `TableSync.sync_table/5`); `details` carries `:synced`, `:failed`,
     `:aborted_at`, and `:reason`.
 
   ## Options

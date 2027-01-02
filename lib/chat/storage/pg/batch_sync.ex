@@ -6,7 +6,8 @@ defmodule Chat.Storage.Pg.BatchSync do
   between internal and main PostgreSQL clusters. It uses:
   - Set-based diffing for identifying missing rows
   - Batch inserts with `insert_all` for performance
-  - `ON CONFLICT DO NOTHING` for CRDT-like conflict resolution
+  - `ON CONFLICT DO NOTHING` for CRDT-like conflict resolution, except for vouch
+    tokens: their newer row wins (`Chat.Data.VouchToken.batch_sync_config/0`)
 
   Direction is determined by the current mode:
   - `:internal_to_main` - sync from internal → main
@@ -18,14 +19,17 @@ defmodule Chat.Storage.Pg.BatchSync do
   use Toolbox.OriginLog
 
   alias __MODULE__.TableSync
+  alias Chat.Data.Schemas.VouchToken
   alias Chat.Data.Shapes
+  alias Chat.Data.VouchToken, as: VouchTokenData
 
   # Batch size for insert_all operations
   @batch_size 500
 
   @type repo :: module()
-  @type conflict_strategy :: :nothing | :replace_all | {:update, [atom()]}
+  @type conflict_strategy :: :nothing | :replace_all | {:update, [atom()]} | Ecto.Query.t()
   @type schema_config :: %{
+          optional(:diff_fields) => [atom()],
           id_field: atom() | [atom()],
           conflict_target: [atom()],
           on_conflict: conflict_strategy()
@@ -53,7 +57,8 @@ defmodule Chat.Storage.Pg.BatchSync do
     their rows (constraint/data errors); `stats` holds what was copied, `failures` maps
     the skipped schemas to their error. The other tables synced normally.
   - `{:error, {:aborted, details}}` — the sync stopped early because it could not make
-    progress (connection lost, repo unavailable); `details` carries `:synced`, `:failed`,
+    progress (repo unavailable, or a query timeout or lost connection that outlasted the
+    retries of `TableSync.sync_table/5`); `details` carries `:synced`, `:failed`,
     `:aborted_at`, and `:reason`.
 
   ## Options
@@ -77,6 +82,10 @@ defmodule Chat.Storage.Pg.BatchSync do
   - `:nothing` - Skip conflicting rows (CRDT-like, default)
   - `:replace_all` - Replace entire row on conflict
   - `{:update, fields}` - Update only specified fields on conflict
+  - an `Ecto.Query` - An `ON CONFLICT DO UPDATE` query
+
+  With `:diff_fields` a row is also copied when the target has its key but another
+  value of one of those fields; what the conflict strategy then does decides.
   """
   @spec sync(sync_opts()) :: {:ok, map()} | {:partial, map(), map()} | {:error, term()}
   def sync(opts) do
@@ -168,6 +177,11 @@ defmodule Chat.Storage.Pg.BatchSync do
           %{id_field: multiple, conflict_target: multiple, on_conflict: :nothing}
       end
 
-    Map.merge(default, Map.get(custom_config, schema_module, %{}))
+    default
+    |> Map.merge(schema_defaults(schema_module))
+    |> Map.merge(Map.get(custom_config, schema_module, %{}))
   end
+
+  defp schema_defaults(VouchToken), do: VouchTokenData.batch_sync_config()
+  defp schema_defaults(_schema_module), do: %{}
 end

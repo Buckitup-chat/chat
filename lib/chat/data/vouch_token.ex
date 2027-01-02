@@ -1,10 +1,14 @@
 defmodule Chat.Data.VouchToken do
-  @moduledoc "Data access for vouch_tokens."
+  @moduledoc """
+  Data access for vouch_tokens, on the Default unit: a vouch or a revoke counts in
+  every check as soon as its write returns.
+  """
 
+  import Chat.Db, only: [repo: 0]
   import Ecto.Query
 
   alias Chat.Data.Schemas.VouchToken
-  alias Chat.Repo
+  alias Chat.Data.VouchToken.Changes
 
   @default_max_depth 7
 
@@ -35,7 +39,7 @@ defmodule Chat.Data.VouchToken do
   end
 
   def get_vouch_token(kind, issuer_hash, subject_hash) do
-    Repo.get_by(VouchToken, kind: kind, issuer_hash: issuer_hash, subject_hash: subject_hash)
+    repo().get_by(VouchToken, kind: kind, issuer_hash: issuer_hash, subject_hash: subject_hash)
   end
 
   def chain_distance(owner_hash, subject_hash, scope_prefix, max_depth \\ @default_max_depth) do
@@ -43,9 +47,9 @@ defmodule Chat.Data.VouchToken do
 
     params = [owner_hash, scope_prefix, max_depth, subject_hash, root_segment]
 
-    case Repo.query(chain_distance_sql(), params) do
-      {:ok, %{rows: [[distance]]}} when is_integer(distance) -> {:ok, distance}
-      {:ok, _} -> :unreachable
+    case repo().query!(chain_distance_sql(), params) do
+      %{rows: [[distance]]} when is_integer(distance) -> {:ok, distance}
+      _ -> :unreachable
     end
   end
 
@@ -134,7 +138,7 @@ defmodule Chat.Data.VouchToken do
           (vt.kind == ^scope_prefix or like(vt.kind, ^(like_escape(scope_prefix) <> ".%"))),
       select: vt.kind
     )
-    |> Repo.all()
+    |> repo().all()
   end
 
   @doc "Which of `kinds` `issuer_hash` holds live vouches of for `subject_hash`."
@@ -145,7 +149,7 @@ defmodule Chat.Data.VouchToken do
           vt.kind in ^kinds and vt.deleted_flag == false,
       select: vt.kind
     )
-    |> Repo.all()
+    |> repo().all()
   end
 
   @doc "Kinds of live vouches for `subject_hash` under `scope_prefix`."
@@ -153,7 +157,7 @@ defmodule Chat.Data.VouchToken do
     subject_hash
     |> live_scoped_query(scope_prefix)
     |> select([vt], vt.kind)
-    |> Repo.all()
+    |> repo().all()
   end
 
   defp live_scoped_query(subject_hash, scope_prefix) do
@@ -168,11 +172,28 @@ defmodule Chat.Data.VouchToken do
   defp like_escape(text), do: String.replace(text, ["\\", "%", "_"], &("\\" <> &1))
 
   def upsert_vouch_token(changeset) do
-    Repo.insert(changeset,
+    changeset
+    |> repo().insert(
       on_conflict: vouch_token_upsert_query(),
       conflict_target: [:kind, :issuer_hash, :subject_hash],
       allow_stale: true
     )
+    |> tap(&announce/1)
+  end
+
+  defp announce({:ok, vouch}), do: Changes.announce(vouch.subject_hash)
+  defp announce(_error), do: :ok
+
+  @doc """
+  How `Chat.Storage.Pg.BatchSync` copies vouch tokens between units: a newer row
+  replaces the older one, or a drive with an old grant would bring back a vouch
+  revoked while it was away.
+  """
+  def batch_sync_config do
+    %{
+      diff_fields: [:kind, :issuer_hash, :subject_hash, :owner_timestamp, :deleted_flag],
+      on_conflict: vouch_token_upsert_query()
+    }
   end
 
   # Only a newer row replaces the stored one: a peer snapshot replays old rows

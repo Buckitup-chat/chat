@@ -52,6 +52,10 @@ defmodule Chat.Storage.Default do
     |> tap(fn _ -> Phoenix.PubSub.broadcast(Chat.PubSub, @topic, {:default_switched, new}) end)
   end
 
+  @doc "Has `{:default_switched, unit}` sent to the calling process after every switch"
+  @spec subscribe() :: :ok | {:error, term()}
+  def subscribe, do: Phoenix.PubSub.subscribe(Chat.PubSub, @topic)
+
   defp same?(%Unit{id: id, role: role}, %Unit{id: id, role: role}), do: true
   defp same?(_old, _new), do: false
 end

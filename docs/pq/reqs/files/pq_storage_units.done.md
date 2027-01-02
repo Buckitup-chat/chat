@@ -298,7 +298,7 @@ end
 }
 ```
 
-- **`bootstrap`** applies `schemas` and `rows` to `BatchSync`. `missing_chunks` are created only for `FileChunk` rows that made it through.
+- **`bootstrap`** applies `schemas` and `rows` to `BatchSync`. It copies the rows `to` lacks; of a vouch token both units have, the newer version wins. Rows a constraint rejects are skipped (`{:partial, _}`, the plan goes on). A query timeout, a deadlock or a lost connection is tried again, 3 attempts per table, and then fails the link, which halts the plan. `missing_chunks` are created only for `FileChunk` rows that made it through.
 - **As built:** only `cub_scope` and `schemas` are applied. `rows` is defined but not applied yet, and no plan uses a filter: cargo and onliners still copy through `Platform.Storage.Copier` (`get_db_keys_from:`), not through a link.
 - **`replicate`** maps the filter to a PG publication row filter (`CREATE PUBLICATION … FOR TABLE t WHERE (…)`, PG ≥ 15). If a predicate is not expressible there, the link is bootstrap-only.
 - **The filter belongs to the link, not the role.** It describes this flow. The same role can receive different scopes from different plans.
@@ -313,9 +313,12 @@ def plan(:main_attach, internal, main), do: [
   {:replicate, internal ~> main},     # keep USB fresh while internal is still Default
   {:bootstrap, main ~> internal},     # pull USB-only data back
   {:stop,      internal ~> main},
+  {:bootstrap, vouches},              # vouches written on internal meanwhile, a revoke above all
+  {:stop,      vouches},
   {:replicate, main ~> internal},     # internal becomes the mirror of main
   {:switch_default, main}
 ]
+# vouches = internal ~> main, filtered to [UserCard, VouchToken] and no CubDB keys
 
 def plan(:main_eject, internal, main), do: [
   {:stop, main ~> internal},
@@ -360,6 +363,7 @@ MainDbSupervisor (rest_for_one)
 └─ MainPlan                          on exit: plan(:main_eject)
      └─ PlanRunner  plan(:main_attach)
           ├─ LinkRunner internal~>main    bootstrap → replicate → stop
+          ├─ LinkRunner internal~>main    vouches only: bootstrap → stop
           └─ LinkRunner main~>internal    bootstrap → replicate
 ```
 

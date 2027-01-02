@@ -104,30 +104,30 @@ defmodule Chat.Recovery.Gateway.GatingTest do
       assert_receive {^socket, {:refuse, :not_vouched}}
     end
 
-    test "re-checks once for changes notified close together", ctx do
+    test "re-checks once for vouches written close together", ctx do
+      restart_gating(debounce: 100)
       socket = open_tunnel(ctx.operator.user_hash)
-      vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 2, deleted_flag: true)
 
-      for _ <- 1..3, do: send(Gating, {:notification, nil, nil, "vouch_token_changed", ""})
+      for ts <- 2..4,
+          do: vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: ts, deleted_flag: true)
 
-      assert_receive {^socket, {:refuse, :not_vouched}}
-      refute_receive {^socket, {:refuse, _}}, 50
-    end
-
-    test "the database notifies every vouch token change, synced rows included" do
-      assert %{rows: [["A"]]} =
-               Repo.query!(
-                 "SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'vouch_token_changed_trigger'"
-               )
+      assert_receive {^socket, {:refuse, :not_vouched}}, 1_000
+      refute_receive {^socket, {:refuse, _}}, 200
     end
 
     test "a database error keeps the tunnels, and the re-check is retried", ctx do
+      stop_supervised!(Gating)
       socket = open_tunnel(ctx.operator.user_hash)
-      gating = Process.whereis(Gating)
       vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 2, deleted_flag: true)
       Repo.query!("ALTER TABLE vouch_tokens RENAME TO vouch_tokens_away")
 
-      assert capture_log(fn -> Gating.recheck() end) =~ "re-check failed"
+      start_gating = fn ->
+        start_supervised!({Gating, retry_after: 20})
+        Gating.recheck()
+      end
+
+      assert capture_log(start_gating) =~ "re-check failed"
+      gating = Process.whereis(Gating)
       refute_receive {^socket, {:refuse, _}}, 50
       assert Process.whereis(Gating) == gating
 
@@ -144,9 +144,8 @@ defmodule Chat.Recovery.Gateway.GatingTest do
       assert_receive {^socket, {:refuse, :not_vouched}}, 1_000
     end
 
-    test "a change nobody notified is found by the periodic re-check", ctx do
-      stop_supervised!(Gating)
-      start_supervised!({Gating, recheck_every: 20})
+    test "a change nobody was told of is found by the periodic re-check", ctx do
+      restart_gating(debounce: 60_000, recheck_every: 20)
       socket = open_tunnel(ctx.operator.user_hash)
       vouch(ctx.parties, :owner, :operator, Gating.scope(), ts: 2, deleted_flag: true)
 
@@ -185,6 +184,11 @@ defmodule Chat.Recovery.Gateway.GatingTest do
       frame = Jason.encode!(%{descriptor: ctx.descriptor, sig: proof})
 
       Tunnel.handle_in({frame, opcode: :text}, state)
+    end
+
+    defp restart_gating(opts) do
+      stop_supervised!(Gating)
+      start_supervised!({Gating, opts})
     end
 
     # A stand-in socket: claims a tunnel and relays what it gets to the test

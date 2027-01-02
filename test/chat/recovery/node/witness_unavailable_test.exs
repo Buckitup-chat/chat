@@ -74,11 +74,10 @@ defmodule Chat.Recovery.Node.WitnessUnavailableTest do
 
       database_down()
       revoke_witness(ctx.owner)
-      send(HookedWatcher, {:notification, self(), make_ref(), "vouch_token_changed", ""})
       assert_receive :database_asked
       assert :vouched == HookedWitness.known()
 
-      # No further notification comes
+      # No further vouch is written
       database_up()
       retry_until(1_000, fn -> assert :not_vouched == HookedWitness.known() end)
     end

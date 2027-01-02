@@ -13,8 +13,8 @@ defmodule Chat.Recovery.Node.Witness do
   - `refresh/0` asks and keeps the answer, for `Witness.Watcher` and an endorsement;
   - `known/0` is the last kept answer. The connectivity switch and the read routes
     go by it, so a restart of Postgres does not stop the node;
-  - `Witness.Watcher` checks on every vouch change and has the switch start or
-    stop the node;
+  - `Witness.Watcher` checks when a vouch for the bot is written or the Default
+    unit switches, and has the switch start or stop the node;
   - `guard/3` keeps a request from a node that lacks the vouch.
   """
 

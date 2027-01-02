@@ -3,7 +3,8 @@ defmodule Chat.Storage.Link.Bootstrap do
   One-shot catch-up of `to` from `from`, layer by layer:
 
   1. `:cub` — `Chat.Db.Copying.await_copied/3`, scoped by the filter's `cub_scope`
-  2. `:rows` — `Chat.Storage.Pg.BatchSync` diff+copy of the filter's schemas
+  2. `:rows` — `Chat.Storage.Pg.BatchSync` diff+copy of the filter's schemas; copied
+     vouch tokens are announced to those who check them
   3. `:chunks` — `missing_chunks` on `to` for every `file_chunks` row whose blob `to`
      lacks, with `source_drive_id = from.system_id` (spec §5 invariant 6); new rows
      nudge the chunk pipelines (`{:chunk_pipeline, :pg_diff_copied}`) so `to` pulls
@@ -20,6 +21,8 @@ defmodule Chat.Storage.Link.Bootstrap do
   alias Chat.Data.File.ChunkStore
   alias Chat.Data.Schemas.FileChunk
   alias Chat.Data.Schemas.MissingChunk
+  alias Chat.Data.Schemas.VouchToken
+  alias Chat.Data.VouchToken.Changes
   alias Chat.Db.Copying
   alias Chat.Storage.Link
   alias Chat.Storage.Link.Filter
@@ -74,6 +77,7 @@ defmodule Chat.Storage.Link.Bootstrap do
   defp run_step(:rows, %Link{from: from, to: to, filter: filter}) do
     [source_repo: Unit.repo(from), target_repo: Unit.repo(to), schemas: Filter.schemas(filter)]
     |> BatchSync.sync()
+    |> tap(&if(may_hold_new_vouches?(&1), do: Changes.announce_copy()))
     |> case do
       {:ok, _stats} -> :done
       {:partial, _stats, failures} -> {:partial, failures}
@@ -89,6 +93,16 @@ defmodule Chat.Storage.Link.Bootstrap do
     |> then(fn _count -> :done end)
   rescue
     e in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, e}
+  end
+
+  # The stats of an aborted or failed table miss the batches it did copy
+  defp may_hold_new_vouches?(result) do
+    case result do
+      {:ok, stats} -> Map.get(stats, VouchToken, 0) > 0
+      {:partial, _stats, %{VouchToken => _reason}} -> true
+      {:partial, stats, _failures} -> Map.get(stats, VouchToken, 0) > 0
+      {:error, _reason} -> true
+    end
   end
 
   defp backfill_chunks(%Link{from: from, to: to}) do

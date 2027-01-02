@@ -3,10 +3,11 @@ defmodule Chat.Recovery.Node.Witness.Watcher do
   Has the connectivity switch start or stop the node and its tunnels as the
   owner vouches for the KeyWitnessBot or revokes it (`Chat.Recovery.Node.Witness`).
 
-  Checks when it starts, on every vouch token change (`Chat.Data.VouchToken.Changes`,
-  those close together once) and every 5 min, for a change nobody was told of.
-  When the database gives no answer, as at boot, it asks again every 5 s until
-  it does.
+  Checks when it starts, after a vouch for the bot is written
+  (`Chat.Data.VouchToken.Changes`, those close together once), after a switch of the
+  Default unit, whose vouches it goes by, and every 5 min, for a change nobody was
+  told of. When the database gives no answer, as at boot, it asks again every 5 s
+  until it does.
 
   A service of the switch that runs offline too, so the last answer is never one
   from before the device lost the internet.
@@ -15,8 +16,10 @@ defmodule Chat.Recovery.Node.Witness.Watcher do
   use GenServer
 
   alias Chat.Data.VouchToken.Changes
+  alias Chat.Pq.KeyWitnessBot
   alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Node.Witness
+  alias Chat.Storage.Default
 
   @defaults [
     debounce: 200,
@@ -29,7 +32,8 @@ defmodule Chat.Recovery.Node.Witness.Watcher do
 
   @impl true
   def init(opts) do
-    :ok = Changes.listen()
+    :ok = Changes.subscribe(KeyWitnessBot.user_hash())
+    :ok = Default.subscribe()
     state = @defaults |> Keyword.merge(opts) |> Map.new() |> Map.put(:scheduled, false)
     schedule_periodic(state)
 
@@ -42,8 +46,11 @@ defmodule Chat.Recovery.Node.Witness.Watcher do
   @impl true
   def handle_info(message, state) do
     case message do
-      {:notification, _conn, _ref, _channel, _payload} ->
+      {:vouch_written, _subject} ->
         {:noreply, schedule(state, state.debounce)}
+
+      {:default_switched, _unit} ->
+        {:noreply, check(state)}
 
       :check ->
         {:noreply, check(%{state | scheduled: false})}

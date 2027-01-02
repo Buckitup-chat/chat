@@ -14,7 +14,6 @@ defmodule Chat.Recovery.Node.WitnessTest do
   alias Chat.Recovery.Connectivity
   alias Chat.Recovery.Node
   alias Chat.Recovery.Node.Witness
-  alias Chat.Recovery.Node.Witness.Watcher
   alias Chat.Recovery.TunnelClients
   alias Custodian.Endorsement
   alias Custodian.KeyStore
@@ -83,12 +82,10 @@ defmodule Chat.Recovery.Node.WitnessTest do
     id = KeyStore.id()
 
     revoke_witness(ctx.owner, [:dialog_messages])
-    notify_change()
     retry_until(1_000, fn -> refute Process.whereis(Runner) || Process.whereis(TunnelClients) end)
     assert {:error, :not_running, :witness_not_vouched} == Node.call(:release)
 
     vouch_for_witness(ctx.owner, [:dialog_messages])
-    notify_change()
     retry_until(1_000, fn -> assert {:ok, %{nodeId: ^id, secrets: 1}} = Node.call(:health) end)
     assert {:ok, %{version: 1}} = Node.call(:holding, %{"id" => @secret_id})
     retry_until(1_000, fn -> assert Process.whereis(TunnelClients) end)
@@ -104,7 +101,6 @@ defmodule Chat.Recovery.Node.WitnessTest do
     internet(false)
     retry_until(1_000, fn -> refute Process.whereis(Runner) end)
     store_vouch(ctx.owner, write_scope("dialog_keys"), true)
-    notify_change()
     retry_until(1_000, fn -> assert :not_vouched == Witness.known() end)
 
     internet(true)
@@ -117,7 +113,7 @@ defmodule Chat.Recovery.Node.WitnessTest do
   test "a deposit or release reaches no node still up after the revocation", ctx do
     vouch_for_witness(ctx.owner)
     endorse_node(ctx.owner)
-    start_switch()
+    start_switch([always_online: true], debounce: 60_000)
     retry_until(1_000, fn -> assert {:ok, _} = Node.call(:health) end)
 
     revoke_witness(ctx.owner)
@@ -130,18 +126,13 @@ defmodule Chat.Recovery.Node.WitnessTest do
 
   # Helpers
 
-  # What Postgres sends once the row is committed, which the sandbox never does
-  # (`Chat.Recovery.Gateway.GatingNotifyTest`)
-  defp notify_change,
-    do: send(Watcher, {:notification, self(), make_ref(), "vouch_token_changed", ""})
-
   defp endorse_node(owner) do
     {:ok, draft} = Endorsement.draft()
     :ok = owner |> endorsement(draft) |> Endorsement.accept()
   end
 
-  defp start_switch(opts \\ [always_online: true]) do
-    services = Node.services(switch: @switch, debounce: 10)
+  defp start_switch(opts \\ [always_online: true], watcher_opts \\ [debounce: 10]) do
+    services = Node.services([switch: @switch] ++ watcher_opts)
     start_supervised!({Connectivity.Supervisor, [name: @switch, services: services] ++ opts})
 
     Connectivity.online?(@switch)

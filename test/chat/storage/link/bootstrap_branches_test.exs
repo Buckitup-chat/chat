@@ -6,6 +6,8 @@ defmodule Chat.Storage.Link.BootstrapBranchesTest do
 
   alias Chat.Data.Schemas.FileChunk
   alias Chat.Data.Schemas.UserCard
+  alias Chat.Data.Schemas.VouchToken
+  alias Chat.Data.VouchToken.Changes
   alias Chat.Storage.Link
   alias Chat.Storage.Link.Bootstrap
   alias Chat.Storage.Link.Filter
@@ -45,6 +47,17 @@ defmodule Chat.Storage.Link.BootstrapBranchesTest do
 
   defmodule BatchSyncDiskFull do
     def sync(_opts), do: {:error, {:aborted, %Postgrex.Error{postgres: %{code: :disk_full}}}}
+  end
+
+  defmodule BatchSyncAbortsAfterVouches do
+    def sync(_opts) do
+      details = %{synced: %{VouchToken => 1}, failed: %{}, aborted_at: FileChunk, reason: :closed}
+      {:error, {:aborted, details}}
+    end
+  end
+
+  defmodule BatchSyncVouchesFail do
+    def sync(_opts), do: {:partial, %{VouchToken => 0}, %{VouchToken => :rejected}}
   end
 
   defmodule RepoDown do
@@ -116,6 +129,34 @@ defmodule Chat.Storage.Link.BootstrapBranchesTest do
       bootstrap = rewire(Bootstrap, BatchSync: BatchSyncDiskFull)
 
       assert {:error, :disk_full} = bootstrap.run(link)
+    end
+  end
+
+  describe "run/1 announcing vouches" do
+    setup do
+      Changes.subscribe("u_any")
+      {:ok, link: Link.new(@main, @backup, filter: %Filter{schemas: [UserCard, VouchToken]})}
+    end
+
+    test "tells of them when the copy aborts on a later table", %{link: link} do
+      bootstrap = rewire(Bootstrap, BatchSync: BatchSyncAbortsAfterVouches)
+
+      assert {:error, {:aborted, %{aborted_at: FileChunk}}} = bootstrap.run(link)
+      assert_receive {:vouch_written, :many}
+    end
+
+    test "tells of them when some were rejected", %{link: link} do
+      bootstrap = rewire(Bootstrap, BatchSync: BatchSyncVouchesFail)
+
+      assert {:partial, %{VouchToken => :rejected}} = bootstrap.run(link)
+      assert_receive {:vouch_written, :many}
+    end
+
+    test "stays silent when only another table failed", %{link: link} do
+      bootstrap = rewire(Bootstrap, BatchSync: BatchSyncPartial)
+
+      assert {:partial, %{UserCard => :timeout}} = bootstrap.run(link)
+      refute_receive {:vouch_written, _}, 20
     end
   end
 

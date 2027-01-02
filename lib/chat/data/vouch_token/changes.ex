@@ -1,30 +1,41 @@
 defmodule Chat.Data.VouchToken.Changes do
   @moduledoc """
-  Tells a process of every change of a vouch token row, synced ones included: a
-  database trigger sends `NOTIFY vouch_token_changed`.
+  Tells processes that vouch tokens were written to the Default unit, by ingest,
+  by sync from a peer or by a copy from another unit.
 
-  A change made while nobody listened, the process restarting or the connection
-  down, is not notified again: re-check at start and from time to time.
+  A subscriber gets `{:vouch_written, subject_hash}`, once the row is committed, or
+  `{:vouch_written, :many}` after a copy, which may hold a vouch for anybody.
+
+  A write made while the subscriber was down is not told again: re-check at start
+  and from time to time. A switch of the Default unit is told by
+  `Chat.Storage.Default`.
   """
 
-  @channel "vouch_token_changed"
+  alias Phoenix.PubSub
 
-  @doc """
-  Has `{:notification, _, _, #{inspect(@channel)}, _}` sent to the calling process, which
-  is linked to the connection
-  """
-  @spec listen() :: :ok
-  def listen do
-    {:ok, conn} = Postgrex.Notifications.start_link(listen_opts())
-    # `:eventually` while not connected: the listen is replayed once connected
-    {_ok_or_eventually, _ref} = Postgrex.Notifications.listen(conn, @channel)
+  @topic "vouch_tokens"
+  @copies "vouch_tokens:copies"
 
-    :ok
-  end
+  @doc "Every vouch token written"
+  @spec subscribe() :: :ok
+  def subscribe, do: subscribe_to([@topic, @copies])
 
-  defp listen_opts do
-    Chat.Repo.config()
-    |> Keyword.take([:hostname, :port, :database, :username, :password, :socket_dir])
-    |> Keyword.merge(auto_reconnect: true, sync_connect: false)
-  end
+  @doc "The vouch tokens written for `subject_hash` only"
+  @spec subscribe(String.t()) :: :ok
+  def subscribe(subject_hash), do: subscribe_to([subject_topic(subject_hash), @copies])
+
+  @spec announce(String.t()) :: :ok
+  def announce(subject_hash),
+    do: broadcast([@topic, subject_topic(subject_hash)], {:vouch_written, subject_hash})
+
+  @doc "Tells every subscriber that rows were copied from another unit"
+  @spec announce_copy() :: :ok
+  def announce_copy, do: broadcast([@copies], {:vouch_written, :many})
+
+  defp subscribe_to(topics), do: Enum.each(topics, &(:ok = PubSub.subscribe(Chat.PubSub, &1)))
+
+  defp broadcast(topics, message),
+    do: Enum.each(topics, &PubSub.broadcast(Chat.PubSub, &1, message))
+
+  defp subject_topic(subject_hash), do: "#{@topic}:#{subject_hash}"
 end

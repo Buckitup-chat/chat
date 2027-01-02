@@ -323,9 +323,10 @@ URL today.
   would serve it, with the same statuses; a path that is not a public node
   route answers `404` on the device too, whatever the gateway sent.
 - **Gating** (`Chat.Recovery.Gateway.Gating`) runs only under `vouched`. It
-  listens for `NOTIFY vouch_token_changed` and coalesces changes that come
-  close together into one re-check. A re-check the database fails keeps the
-  tunnels and is retried in 5 s.
+  is told of every vouch token written, by ingest or by sync, and coalesces
+  those that come close together into one re-check. It re-checks after a switch
+  of the Default unit too. A re-check the database fails keeps the tunnels and
+  is retried in 5 s.
 - **The tunnel tables are in memory.** Nothing about tunnels is stored or
   synced. A gateway restart drops the tunnels, and the devices re-register.
 

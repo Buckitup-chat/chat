@@ -29,9 +29,7 @@ defmodule ChatWeb.ElectricController do
   alias ChatWeb.Utils.IngestPop
   alias ChatWeb.Utils.IngestUtil
   alias Phoenix.Sync.Writer
-  alias Phoenix.Sync.Writer.Format
 
-  @ingest_timeout 60_000
   @hex_suffixes ~w[]
   @base64_suffixes ~w[_pkey _cert _b64 _hashes]
 
@@ -79,11 +77,7 @@ defmodule ChatWeb.ElectricController do
 
   defp apply_single_mutation(writer, {index, decode_result}) do
     with {:ok, mutation} <- decode_result,
-         {:ok, txid, changes} <-
-           Writer.apply(writer, [mutation], repo(),
-             format: Format.TanstackDB,
-             timeout: @ingest_timeout
-           ) do
+         {:ok, txid, changes} <- Ingest.write(writer, [mutation]) do
       maybe_capture_owner(changes)
       %{index: index, status: "ok", txid: txid}
     else

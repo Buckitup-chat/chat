@@ -39,6 +39,8 @@ config :chat,
 
 config :chat, Chat.Db.ChangeTracker, expire_seconds: 3
 
+config :chat, Chat.Storage.Pg.BatchSync.TableSync, retry_pause_ms: 1
+
 # The app's switch must not start registered services behind a test's back
 config :chat, Chat.Recovery.Connectivity, tick_every: :timer.hours(24)
 

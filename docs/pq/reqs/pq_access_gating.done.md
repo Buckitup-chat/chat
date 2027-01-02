@@ -134,6 +134,8 @@ The owner's trusted contacts (established via the [optical handshake flow](../fl
 
 In `guarded` and `trust` modes, access decisions are driven by **chain distance** — the shortest path in the vouch token graph from the owner to the user. The owner sets a maximum depth; users reachable within that depth can ingest, users beyond it (or unreachable) are rejected.
 
+Vouch tokens are read from and written to the **Default unit** (`Chat.Db.repo()`), whether they come by ingest or by sync from a peer. A vouch or a revoke counts in every check as soon as its write returns, and does not wait for replication between units. After a drive is attached or ejected, the vouches of the new Default count. When units are caught up with each other, the newer of two versions of a vouch token wins, so a drive with an older grant does not bring back a vouch revoked while it was away.
+
 The chain distance is computed by the recursive CTE defined in [Vouch Tokens § Graph Traversal](pq_vouch_tokens.in_progress.md#graph-traversal-via-recursive-cte). That query walks `issuer_hash → subject_hash` edges with bidirectional scope matching (a vouch at a wider scope covers narrower queries and vice versa), filters by `deleted_flag` with tombstone sub-selects, and returns `MIN(distance)` for the target user.
 
 ### Max Depth

@@ -7,9 +7,15 @@ defmodule Chat.Storage.PlanRunner do
         {:replicate, internal ~> main},
         {:bootstrap, main ~> internal},
         {:stop, internal ~> main},
+        {:bootstrap, vouches},
+        {:stop, vouches},
         {:replicate, main ~> internal},
         {:switch_default, main}
       ]
+
+  where `vouches` is an `internal ~> main` link with a filter. Runners are kept by
+  `Link.id/1`, which does not see the filter: a link with another filter needs the
+  running one stopped first.
 
   Steps:
   - `{:bootstrap, link}`, `{:replicate, link}` — run in the link's `LinkRunner`,

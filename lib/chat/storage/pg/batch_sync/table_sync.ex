@@ -1,13 +1,23 @@
 defmodule Chat.Storage.Pg.BatchSync.TableSync do
   @moduledoc """
   Table-level synchronization operations.
-  Handles diffing, batch copying, query building, and conflict resolution
-  for individual Ecto schema tables.
+  Handles diffing, batch copying, and conflict resolution for individual Ecto
+  schema tables. Its queries by key are in `Chat.Storage.Pg.BatchSync.KeyQueries`.
   """
 
   use Toolbox.OriginLog
 
   import Ecto.Query
+
+  alias Chat.Storage.Pg.BatchSync.KeyQueries
+
+  # Faults of single rows: the others of their batch can still be copied
+  @row_faults [
+    :foreign_key_violation,
+    :check_violation,
+    :unique_violation,
+    :not_null_violation
+  ]
 
   @doc """
   Syncs a single table. Returns one of:
@@ -15,7 +25,8 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
   - `{:ok, count}` — all missing rows were copied
   - `{:partial, count, reason}` — some rows were skipped because Postgres rejected
     them (constraint/data error); `count` is the number actually copied. The caller
-    should keep syncing other tables.
+    should keep syncing other tables. After a constraint error only the rejected rows
+    are skipped, after any other one their whole batch.
   - `{:abort, reason}` — the sync cannot make progress (connection lost, repo
     unavailable, …); the caller should stop.
   """
@@ -75,7 +86,7 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
         |> MapSet.new(fn row -> id_fields |> Enum.map(&row[&1]) |> List.to_tuple() end)
 
       %{id_field: id_field} ->
-        rows_only_in(source_repo, target_repo, build_select_query(schema_module, id_field))
+        rows_only_in(source_repo, target_repo, KeyQueries.keys(schema_module, id_field))
     end
   end
 
@@ -85,7 +96,7 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
     MapSet.difference(source, target)
   end
 
-  # Copy missing rows batch by batch. A batch that Postgres rejects is skipped and we
+  # Copy missing rows batch by batch. What Postgres rejects is skipped and we
   # continue with the remaining batches; a connection-level failure halts the table.
   defp copy_missing_batches(
          source_repo,
@@ -99,20 +110,10 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
     |> MapSet.to_list()
     |> Stream.chunk_every(batch_size)
     |> Enum.reduce_while({:copied, 0, nil}, fn batch_ids, {:copied, total, first_error} ->
-      case sync_batch(source_repo, target_repo, schema_module, batch_ids, config) do
-        {:ok, count} ->
-          {:cont, {:copied, total + count, first_error}}
-
-        {:error, %Postgrex.Error{postgres: %{}} = reason} ->
-          log(
-            "skipping batch schema=#{inspect(schema_module)} reason=#{inspect(reason)}",
-            :error
-          )
-
-          {:cont, {:copied, total, first_error || reason}}
-
-        {:error, reason} ->
-          {:halt, {:abort, reason}}
+      case copy_batch(source_repo, target_repo, schema_module, batch_ids, config) do
+        {:ok, count} -> {:cont, {:copied, total + count, first_error}}
+        {:partial, count, reason} -> {:cont, {:copied, total + count, first_error || reason}}
+        {:abort, reason} -> {:halt, {:abort, reason}}
       end
     end)
     |> case do
@@ -122,12 +123,68 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
     end
   end
 
+  defp copy_batch(source_repo, target_repo, schema_module, batch_ids, config) do
+    case sync_batch(source_repo, target_repo, schema_module, batch_ids, config) do
+      {:ok, count} ->
+        {:ok, count}
+
+      {:error, %Postgrex.Error{postgres: %{code: code}}} when code in @row_faults ->
+        copy_row_by_row(source_repo, target_repo, schema_module, batch_ids, config)
+
+      {:error, %Postgrex.Error{postgres: %{}} = reason} ->
+        log("skipping batch schema=#{inspect(schema_module)} reason=#{inspect(reason)}", :error)
+        {:partial, 0, reason}
+
+      {:error, reason} ->
+        {:abort, reason}
+    end
+  end
+
+  # A rejection that is not about the row itself (a full disk) ends the retry:
+  # the rows after it would fail the same way
+  defp copy_row_by_row(source_repo, target_repo, schema_module, batch_ids, config) do
+    batch_ids
+    |> Enum.reduce_while({0, []}, fn id, {copied, rejected} ->
+      case sync_batch(source_repo, target_repo, schema_module, [id], config) do
+        {:ok, count} ->
+          {:cont, {copied + count, rejected}}
+
+        {:error, %Postgrex.Error{postgres: %{code: code}} = reason} when code in @row_faults ->
+          {:cont, {copied, [{id, reason} | rejected]}}
+
+        {:error, %Postgrex.Error{postgres: %{}} = reason} ->
+          {:halt, {copied, [{id, reason} | rejected]}}
+
+        {:error, reason} ->
+          {:halt, {:abort, reason}}
+      end
+    end)
+    |> case do
+      {:abort, reason} -> {:abort, reason}
+      {copied, []} -> {:ok, copied}
+      {copied, rejected} -> {:partial, copied, log_rejected(rejected, schema_module)}
+    end
+  end
+
+  # One line per batch; returns the first error
+  defp log_rejected(rejected, schema_module) do
+    [{_id, first_error} | _] = rejected = Enum.reverse(rejected)
+    ids = Enum.map(rejected, fn {id, _reason} -> id end)
+
+    log(
+      "skipping rows schema=#{inspect(schema_module)} count=#{length(ids)} ids=#{inspect(ids)} first_reason=#{inspect(first_error)}",
+      :error
+    )
+
+    first_error
+  end
+
   # Sync a batch of rows
   defp sync_batch(source_repo, target_repo, schema_module, batch_ids, config) do
     id_field = config.id_field
 
     rows =
-      source_repo.all(build_where_query(schema_module, id_field, batch_ids))
+      source_repo.all(KeyQueries.rows(schema_module, id_field, batch_ids))
 
     db_fields = schema_module.__schema__(:fields)
 
@@ -139,18 +196,7 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
         |> maybe_add_timestamps(schema_module)
       end)
 
-    case insert_all_safe(target_repo, schema_module, entries, config) do
-      {:ok, count} ->
-        {:ok, count}
-
-      {:error, reason} ->
-        log(
-          "batch insert failed reason=#{inspect(reason)}",
-          :error
-        )
-
-        {:error, reason}
-    end
+    insert_all_safe(target_repo, schema_module, entries, config)
   end
 
   # Safe wrapper for insert_all that handles conflicts
@@ -213,46 +259,5 @@ defmodule Chat.Storage.Pg.BatchSync.TableSync do
 
   defp has_field?(schema_module, field) do
     field in schema_module.__schema__(:fields)
-  end
-
-  # Query builders
-
-  defp build_select_query(schema_module, id_field) when is_atom(id_field) do
-    from(s in schema_module, select: field(s, ^id_field))
-  end
-
-  defp build_select_query(schema_module, id_fields) when is_list(id_fields) do
-    case id_fields do
-      [field1, field2] ->
-        from(s in schema_module, select: {field(s, ^field1), field(s, ^field2)})
-
-      [field1, field2, field3] ->
-        from(s in schema_module,
-          select: {field(s, ^field1), field(s, ^field2), field(s, ^field3)}
-        )
-
-      _ ->
-        raise "Composite keys with #{length(id_fields)} fields not yet supported"
-    end
-  end
-
-  defp build_where_query(schema_module, id_field, batch_ids) when is_atom(id_field) do
-    from(s in schema_module,
-      where: field(s, ^id_field) in ^batch_ids
-    )
-  end
-
-  defp build_where_query(schema_module, id_fields, batch_ids) when is_list(id_fields) do
-    Enum.reduce(batch_ids, from(s in schema_module, where: false), fn id_tuple, query ->
-      conditions =
-        id_fields
-        |> Enum.zip(Tuple.to_list(id_tuple))
-        |> Enum.map(fn {field, value} ->
-          dynamic([s], field(s, ^field) == ^value)
-        end)
-        |> Enum.reduce(&dynamic([s], ^&1 and ^&2))
-
-      from(s in query, or_where: ^conditions)
-    end)
   end
 end

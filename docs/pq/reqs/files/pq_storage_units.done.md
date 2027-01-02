@@ -313,9 +313,12 @@ def plan(:main_attach, internal, main), do: [
   {:replicate, internal ~> main},     # keep USB fresh while internal is still Default
   {:bootstrap, main ~> internal},     # pull USB-only data back
   {:stop,      internal ~> main},
+  {:bootstrap, vouches},              # vouches written on internal meanwhile, a revoke above all
+  {:stop,      vouches},
   {:replicate, main ~> internal},     # internal becomes the mirror of main
   {:switch_default, main}
 ]
+# vouches = internal ~> main, filtered to [UserCard, VouchToken] and no CubDB keys
 
 def plan(:main_eject, internal, main), do: [
   {:stop, main ~> internal},
@@ -360,6 +363,7 @@ MainDbSupervisor (rest_for_one)
 └─ MainPlan                          on exit: plan(:main_eject)
      └─ PlanRunner  plan(:main_attach)
           ├─ LinkRunner internal~>main    bootstrap → replicate → stop
+          ├─ LinkRunner internal~>main    vouches only: bootstrap → stop
           └─ LinkRunner main~>internal    bootstrap → replicate
 ```
 

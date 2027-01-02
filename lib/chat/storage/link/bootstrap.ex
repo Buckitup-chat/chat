@@ -77,17 +77,11 @@ defmodule Chat.Storage.Link.Bootstrap do
   defp run_step(:rows, %Link{from: from, to: to, filter: filter}) do
     [source_repo: Unit.repo(from), target_repo: Unit.repo(to), schemas: Filter.schemas(filter)]
     |> BatchSync.sync()
+    |> tap(&if(may_hold_new_vouches?(&1), do: Changes.announce_copy()))
     |> case do
-      {:ok, stats} ->
-        announce_vouches(stats)
-        :done
-
-      {:partial, stats, failures} ->
-        announce_vouches(stats)
-        {:partial, failures}
-
-      {:error, _reason} = error ->
-        error
+      {:ok, _stats} -> :done
+      {:partial, _stats, failures} -> {:partial, failures}
+      {:error, _reason} = error -> error
     end
   end
 
@@ -101,8 +95,15 @@ defmodule Chat.Storage.Link.Bootstrap do
     e in [Postgrex.Error, DBConnection.ConnectionError] -> {:error, e}
   end
 
-  defp announce_vouches(stats),
-    do: if(Map.get(stats, VouchToken, 0) > 0, do: Changes.announce_copy())
+  # The stats of an aborted or failed table miss the batches it did copy
+  defp may_hold_new_vouches?(result) do
+    case result do
+      {:ok, stats} -> Map.get(stats, VouchToken, 0) > 0
+      {:partial, _stats, %{VouchToken => _reason}} -> true
+      {:partial, stats, _failures} -> Map.get(stats, VouchToken, 0) > 0
+      {:error, _reason} -> true
+    end
+  end
 
   defp backfill_chunks(%Link{from: from, to: to}) do
     repo = Unit.repo(to)

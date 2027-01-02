@@ -12,9 +12,11 @@ defmodule Chat.Data.VouchToken.UnitCopyTest do
   import Chat.Test.DefaultUnitFixtures
   import Chat.Test.VouchChainFixtures
 
+  alias Chat.Data.Schemas.UserCard
   alias Chat.Data.Schemas.VouchToken
   alias Chat.Data.VouchToken.Changes
   alias Chat.Storage.Link
+  alias Chat.Storage.Link.Filter
 
   @moduletag :capture_log
 
@@ -61,6 +63,45 @@ defmodule Chat.Data.VouchToken.UnitCopyTest do
     :ok = Link.bootstrap(ctx.unit_b ~> ctx.unit_a)
     refute_receive {:vouch_written, _}, 20
   end
+
+  test "a vouch whose card the drive lacks does not hold back a newer revoke", ctx do
+    vouch_on(ctx.unit_a, ctx, ts: 1)
+    vouch_on(ctx.unit_b, ctx, ts: 2, deleted_flag: true)
+    vouch(ctx, :owner, :carol, @scope)
+    remove_card(UnitARepo, ctx.hashes.carol)
+    vouches_only = Link.new(ctx.unit_b, ctx.unit_a, filter: %Filter{schemas: [VouchToken]})
+
+    assert {:partial, %{VouchToken => %Postgrex.Error{postgres: %{code: :foreign_key_violation}}}} =
+             Link.bootstrap(vouches_only)
+
+    assert [%{owner_timestamp: 2, deleted_flag: true}] = UnitARepo.all(VouchToken)
+  end
+
+  describe "with the filter of the last copy before a main drive becomes the Default" do
+    setup ctx do
+      filter = %Filter{schemas: [UserCard, VouchToken], cub_scope: fn _link -> [] end}
+      {:ok, link: Link.new(ctx.unit_b, ctx.unit_a, filter: filter)}
+    end
+
+    test "a revoke replaces the drive's older grant", %{link: link} = ctx do
+      vouch_on(ctx.unit_a, ctx, ts: 1)
+      vouch_on(ctx.unit_b, ctx, ts: 2, deleted_flag: true)
+
+      assert :ok = Link.bootstrap(link)
+      assert [%{owner_timestamp: 2, deleted_flag: true}] = UnitARepo.all(VouchToken)
+    end
+
+    test "a vouch is copied together with a card the drive lacks", %{link: link} = ctx do
+      vouch_on(ctx.unit_b, ctx, ts: 1)
+      remove_card(UnitARepo, ctx.hashes.alice)
+
+      assert :ok = Link.bootstrap(link)
+      assert [%{owner_timestamp: 1}] = UnitARepo.all(VouchToken)
+      assert %UserCard{} = UnitARepo.get(UserCard, ctx.hashes.alice)
+    end
+  end
+
+  defp remove_card(repo, user_hash), do: UserCard |> repo.get!(user_hash) |> repo.delete!()
 
   defp vouch_on(unit, ctx, opts) do
     switch_default(unit)

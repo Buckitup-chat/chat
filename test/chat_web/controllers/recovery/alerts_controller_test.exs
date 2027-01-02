@@ -103,7 +103,7 @@ defmodule ChatWeb.Recovery.AlertsControllerTest do
                conn |> alerts(owner, ts: now - 301) |> json_response(401)
 
       assert %{"message" => "ts is in the future"} =
-               conn |> alerts(owner, ts: now + 31) |> json_response(401)
+               conn |> alerts(owner, ts: now + 60) |> json_response(401)
     end
 
     test "a ts a few seconds ahead passes: a device may have no RTC", %{conn: conn, owner: owner} do

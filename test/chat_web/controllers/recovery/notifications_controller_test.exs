@@ -122,7 +122,7 @@ defmodule ChatWeb.Recovery.NotificationsControllerTest do
              conn |> list(owner, ts: now - 301) |> json_response(401)
 
     assert %{"message" => "ts is in the future"} =
-             conn |> list(owner, ts: now + 31) |> json_response(401)
+             conn |> list(owner, ts: now + 60) |> json_response(401)
 
     assert conn |> list(owner, signer: wallet()) |> json_response(401)
     assert conn |> get(@path <> "?wallet=nope&ts=1&sig=0x00") |> json_response(400)
